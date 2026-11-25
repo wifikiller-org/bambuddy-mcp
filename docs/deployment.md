@@ -1,7 +1,7 @@
 # Initial integration (draft)
 
 Run inside the 3dprint network with BAMBUDDY_URL=http://bambuddy:8000,
-BAMBUDDY_API_KEY (library read and upload only), MCP_TOKEN (random at least
+BAMBUDDY_API_KEY (library:read_own and library:upload; use library:read_all only if access to existing other-owned files is required), MCP_TOKEN (random at least
 32 characters), LISTEN_ADDR=:8080. Do not expose BamBuddy or the slicer.
 MCP uses stateless Streamable HTTP at /mcp with a static bearer token.
 This is not OAuth discovery; verify client compatibility before exposing
@@ -22,8 +22,7 @@ First-layer estimates outside (0,total] are null.
 
 Before deployment: generate and commit go.sum (go mod tidy), format source,
 review auth, test actual API with restricted key, verify preset discovery,
-job concurrency/queue policy and file transfer compatibility. The HTTP
-request concurrency limit is not a background slice-job limit.
+job concurrency across restarts and file transfer compatibility. The process-local guard admits one outstanding MCP slice job and fails closed on ambiguous submissions. It does not survive restart or constrain jobs submitted outside MCP. Inspect BamBuddy before restarting after an ambiguous submission.
 No automated Portainer deploy until these checks pass.
 
 Upstream:
