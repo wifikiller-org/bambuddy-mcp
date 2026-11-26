@@ -21,7 +21,7 @@ type LayerStat struct {
  OtherMM float64 `json:"other_path_mm"`
  TravelMM float64 `json:"travel_mm"`
  ExtrusionMoves int `json:"extrusion_moves"`
- Tools map[int]int `json:"extrusion_moves_by_tool"`
+ Tools map[string]int `json:"extrusion_moves_by_tool"`
 }
 type LayerReport struct {
  Layers []LayerStat `json:"layers"`
@@ -56,7 +56,7 @@ func ParseLayers(ctx context.Context,data []byte,selected int)(LayerReport,[]seg
   if comment=="CHANGE_LAYER"||comment=="LAYER_CHANGE" {
    if len(out.Layers)>=10000{return out,nil,fmt.Errorf("layer limit exceeded")}
    layer++;feature=""
-   out.Layers=append(out.Layers,LayerStat{Index:layer,Z:z,Tools:map[int]int{}})
+   out.Layers=append(out.Layers,LayerStat{Index:layer,Z:z,Tools:map[string]int{}})
   }
   if layer>0&&strings.HasPrefix(comment,"Z_HEIGHT:"){if v,ok:=number(strings.TrimSpace(strings.TrimPrefix(comment,"Z_HEIGHT:")));ok{out.Layers[layer-1].Z=v}}
   if layer>0&&strings.HasPrefix(comment,"Z:"){if v,ok:=number(strings.TrimSpace(strings.TrimPrefix(comment,"Z:")));ok{out.Layers[layer-1].Z=v}}
@@ -82,7 +82,7 @@ func ParseLayers(ctx context.Context,data []byte,selected int)(LayerReport,[]seg
    if dist>1e-6 {
     st:=&out.Layers[layer-1];kind:="travel"
     if ne-e>1e-7 {
-     st.ExtrusionMoves++;st.Tools[tool]++
+     st.ExtrusionMoves++;st.Tools[strconv.Itoa(tool)]++
      switch {case strings.Contains(feature,"support"):kind="support";st.SupportMM+=dist
      case feature==""||strings.Contains(feature,"prime")||strings.Contains(feature,"wipe")||strings.Contains(feature,"skirt")||strings.Contains(feature,"brim")||strings.Contains(feature,"purge")||strings.Contains(feature,"custom"):kind="other";st.OtherMM+=dist
      default:kind="model";st.ModelMM+=dist}
