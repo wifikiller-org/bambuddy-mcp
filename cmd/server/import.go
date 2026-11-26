@@ -27,10 +27,14 @@ type ImportInput struct {
  Name string `json:"name,omitempty"`
 }
 
+func allowedFileHost(host string) bool {
+ return strings.EqualFold(host,"files.oaiusercontent.com") || strings.EqualFold(host,"oaisdmntprdenmarkeast.blob.core.windows.net")
+}
+
 func allowedFileURL(raw string) bool {
  u, err := url.Parse(raw)
  return err == nil && u.Scheme == "https" && u.User == nil && u.Fragment == "" &&
- strings.EqualFold(u.Hostname(), "files.oaiusercontent.com") && (u.Port() == "" || u.Port() == "443")
+ allowedFileHost(u.Hostname()) && (u.Port() == "" || u.Port() == "443")
 }
 
 func publicIP(ip netip.Addr) bool {
@@ -49,7 +53,7 @@ func downloadChatFile(ctx context.Context, raw string) ([]byte,error) {
  tr := &http.Transport{
   DialContext: func(ctx context.Context, network, address string) (net.Conn,error) {
    host, port, err := net.SplitHostPort(address)
-   if err != nil || !strings.EqualFold(host,"files.oaiusercontent.com") || port != "443" { return nil,fmt.Errorf("invalid download destination") }
+   if err != nil || !allowedFileHost(host) || port != "443" { return nil,fmt.Errorf("invalid download destination") }
    ips,err := net.DefaultResolver.LookupNetIP(ctx,"ip",host)
    if err != nil { return nil,fmt.Errorf("file host lookup failed") }
    d := net.Dialer{Timeout:10*time.Second}
