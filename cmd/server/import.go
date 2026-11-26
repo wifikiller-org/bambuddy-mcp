@@ -39,7 +39,13 @@ func publicIP(ip netip.Addr) bool {
 }
 
 func downloadChatFile(ctx context.Context, raw string) ([]byte,error) {
- if !allowedFileURL(raw) { return nil, fmt.Errorf("unsupported file download origin") }
+ if !allowedFileURL(raw) {
+  u,err:=url.Parse(raw)
+  if err==nil && u.Hostname()!="" {
+   return nil,fmt.Errorf("unsupported file download origin (scheme=%q, host=%q, port=%q)",u.Scheme,u.Hostname(),u.Port())
+  }
+  return nil,fmt.Errorf("unsupported or missing file download origin")
+ }
  tr := &http.Transport{
   DialContext: func(ctx context.Context, network, address string) (net.Conn,error) {
    host, port, err := net.SplitHostPort(address)
