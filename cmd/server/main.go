@@ -36,7 +36,7 @@ func main(){
  u,e:=url.Parse(base);if e!=nil||u.Host==""||u.User!=nil||u.RawQuery!=""||u.Fragment!=""||(u.Scheme!="http"&&u.Scheme!="https")||len(key)==0||len(token)<32{log.Fatal("configure BAMBUDDY_URL, BAMBUDDY_API_KEY and MCP_TOKEN (at least 32 characters)")}
  c:=bambuddy.New(base,key)
  gate:=&sliceGate{}
- s:=mcp.NewServer(&mcp.Implementation{Name:"bambuddy-mcp",Version:"0.4.1"},nil)
+ s:=mcp.NewServer(&mcp.Implementation{Name:"bambuddy-mcp",Version:"0.4.2"},nil)
  mcp.AddTool(s,&mcp.Tool{Name:"list_files",Description:"List library files"},func(ctx context.Context,_ *mcp.CallToolRequest,_ Empty)(*mcp.CallToolResult,Output,error){v,e:=c.JSON(ctx,"GET","/library/files?recursive=true",nil);return nil,Output{v},e})
  mcp.AddTool(s,&mcp.Tool{Name:"list_profiles",Description:"List available slicer presets; use local or standard references for slice_model"},func(ctx context.Context,_ *mcp.CallToolRequest,_ Empty)(*mcp.CallToolResult,Output,error){v,e:=c.JSON(ctx,"GET","/slicer/presets",nil);return nil,Output{v},e})
  mcp.AddTool(s,&mcp.Tool{Name:"slice_model",Description:"Slice a 3MF with embedded settings, no auto arrangement or orientation. Requires matching local or standard preset references. Does not print."},func(ctx context.Context,_ *mcp.CallToolRequest,in Slice)(*mcp.CallToolResult,Output,error){
