@@ -4,6 +4,7 @@ import (
  "context"
  "fmt"
  "io"
+ "log/slog"
  "net"
  "net/http"
  "net/netip"
@@ -73,9 +74,9 @@ func downloadChatFile(ctx context.Context, raw string) ([]byte,error) {
  req,err := http.NewRequestWithContext(ctx,http.MethodGet,raw,nil)
  if err != nil { return nil,fmt.Errorf("invalid file reference") }
  res,err := client.Do(req)
- if err != nil { return nil,fmt.Errorf("file download failed") }
+ if err != nil { slog.Warn("3mf download", "stage", "transport_failed"); return nil,fmt.Errorf("file download failed") }
  defer res.Body.Close()
- if res.StatusCode != http.StatusOK { return nil,fmt.Errorf("file download HTTP %d",res.StatusCode) }
+ if res.StatusCode != http.StatusOK { slog.Warn("3mf download", "stage", "http_rejected", "status", res.StatusCode); return nil,fmt.Errorf("file download HTTP %d",res.StatusCode) }
  if res.ContentLength > bambuddy.MaxFile { return nil,fmt.Errorf("file exceeds 64 MiB") }
  b,err := io.ReadAll(io.LimitReader(res.Body,bambuddy.MaxFile+1))
  if err != nil || len(b)==0 || len(b)>bambuddy.MaxFile { return nil,fmt.Errorf("invalid file size or download failed") }
@@ -89,14 +90,22 @@ func registerImport(s *mcp.Server,c *bambuddy.Client) {
   Meta:mcp.Meta{"openai/fileParams":[]string{"file"}},
   Annotations:&mcp.ToolAnnotations{DestructiveHint: new(bool),OpenWorldHint: new(bool)},
  },func(ctx context.Context,_ *mcp.CallToolRequest,in ImportInput)(*mcp.CallToolResult,Output,error){
+  started := time.Now()
+  host := ""
+  if u, err := url.Parse(in.File.DownloadURL); err == nil { host = u.Hostname() }
+  slog.Info("3mf import", "stage", "received", "has_file_id", in.File.FileID != "", "has_download_url", in.File.DownloadURL != "", "has_filename", in.File.FileName != "", "host", host, "origin_allowed", allowedFileURL(in.File.DownloadURL))
   name:=in.Name
   if name=="" { name=in.File.FileName }
-  if name=="" || !strings.HasSuffix(strings.ToLower(name),".3mf") || strings.ContainsAny(name,"/\\\r\n") || in.File.FileID=="" { return nil,Output{},fmt.Errorf("valid 3MF filename and file reference required") }
+  if name=="" || !strings.HasSuffix(strings.ToLower(name),".3mf") || strings.ContainsAny(name,"/\\\r\n") || in.File.FileID=="" { slog.Warn("3mf import", "stage", "reference_rejected"); return nil,Output{},fmt.Errorf("valid 3MF filename and file reference required") }
+  slog.Info("3mf import", "stage", "download_started")
   b,err:=downloadChatFile(ctx,in.File.DownloadURL)
-  if err!=nil{return nil,Output{},err}
-  if _,err=analysis.Member(b,"[Content_Types].xml",1<<20);err!=nil{return nil,Output{},fmt.Errorf("invalid 3MF package")}
-  if _,err=analysis.Member(b,"3D/3dmodel.model",32<<20);err!=nil{return nil,Output{},fmt.Errorf("missing or oversized 3MF model")}
+  if err!=nil { slog.Warn("3mf import", "stage", "download_failed", "elapsed_ms", time.Since(started).Milliseconds()); return nil,Output{},err }
+  slog.Info("3mf import", "stage", "download_completed", "bytes", len(b), "elapsed_ms", time.Since(started).Milliseconds())
+  if _,err=analysis.Member(b,"[Content_Types].xml",1<<20);err!=nil{slog.Warn("3mf import", "stage", "package_rejected"); return nil,Output{},fmt.Errorf("invalid 3MF package")}
+  if _,err=analysis.Member(b,"3D/3dmodel.model",32<<20);err!=nil{slog.Warn("3mf import", "stage", "model_rejected"); return nil,Output{},fmt.Errorf("missing or oversized 3MF model")}
+  slog.Info("3mf import", "stage", "upload_started")
   v,err:=c.Upload(ctx,name,b)
+  if err != nil { slog.Warn("3mf import", "stage", "upload_failed", "elapsed_ms", time.Since(started).Milliseconds()) } else { slog.Info("3mf import", "stage", "upload_completed", "elapsed_ms", time.Since(started).Milliseconds()) }
   return nil,Output{v},err
  })
 }
