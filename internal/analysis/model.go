@@ -4,6 +4,8 @@ import (
  "encoding/xml"
  "fmt"
  "reflect"
+ "math"
+ "strconv"
  "sort"
  "strings"
 )
@@ -61,6 +63,7 @@ type ObjectDifference struct {
 type ModelComparison struct {
  Matching string `json:"matching"`
  Differences []ObjectDifference `json:"differences"`
+ IgnoredMatrixNoise int `json:"ignored_matrix_noise"`
  OriginalObjects int `json:"original_objects"`
  ResultObjects int `json:"result_objects"`
 }
@@ -83,6 +86,13 @@ func CompareModels(a,b ModelSettings) ModelComparison {
  }
  x,y:=flatten(a),flatten(b);keys:=map[string]bool{};for k:=range x{keys[k]=true};for k:=range y{keys[k]=true}
  sorted:=make([]string,0,len(keys));for k:=range keys{sorted=append(sorted,k)};sort.Strings(sorted)
- for _,k:=range sorted {if !reflect.DeepEqual(x[k],y[k]){out.Differences=append(out.Differences,ObjectDifference{k,x[k],y[k]})}}
+ for _,k:=range sorted {if !reflect.DeepEqual(x[k],y[k]){if strings.HasSuffix(k,"/settings/matrix")&&matrixNear(x[k],y[k]){out.IgnoredMatrixNoise++;continue};out.Differences=append(out.Differences,ObjectDifference{k,x[k],y[k]})}}
  return out
+}
+
+func matrixNear(a,b any)bool{
+ x,ok:=a.(string);if !ok{return false};y,ok:=b.(string);if !ok{return false}
+ p,q:=strings.Fields(x),strings.Fields(y);if len(p)!=16||len(q)!=16{return false}
+ for i:=range p{u,e:=strconv.ParseFloat(p[i],64);v,f:=strconv.ParseFloat(q[i],64);if e!=nil||f!=nil||math.IsNaN(u)||math.IsNaN(v)||math.IsInf(u,0)||math.IsInf(v,0)||math.Abs(u-v)>1e-6{return false}}
+ return true
 }
