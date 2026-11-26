@@ -8,3 +8,8 @@ func TestPublicIP(t *testing.T){
  for _,v:=range []string{"127.0.0.1","10.0.0.1","192.168.1.1","169.254.169.254","100.64.0.1","::1","fc00::1","::ffff:127.0.0.1"}{if publicIP(netip.MustParseAddr(v)){t.Errorf("accepted private address %s",v)}}
  if !publicIP(netip.MustParseAddr("8.8.8.8")){t.Error("rejected public address")}
 }
+
+func TestAzureFileOrigin(t *testing.T) {
+ if !allowedFileURL("https://oaisdmntprdenmarkeast.blob.core.windows.net/container/file?sig=test") { t.Fatal("rejected observed ChatGPT storage origin") }
+ for _,v:=range []string{"https://other.blob.core.windows.net/a","https://oaisdmntprdenmarkeast.blob.core.windows.net.evil.test/a","http://oaisdmntprdenmarkeast.blob.core.windows.net/a","https://oaisdmntprdenmarkeast.blob.core.windows.net:8443/a"} { if allowedFileURL(v) { t.Errorf("accepted disallowed origin: %s",v) } }
+}
