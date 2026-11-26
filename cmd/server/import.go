@@ -1,0 +1,92 @@
+package main
+
+import (
+ "context"
+ "fmt"
+ "io"
+ "net"
+ "net/http"
+ "net/netip"
+ "net/url"
+ "strings"
+ "time"
+
+ "github.com/modelcontextprotocol/go-sdk/mcp"
+ "github.com/wifikiller-org/bambuddy-mcp/internal/analysis"
+ "github.com/wifikiller-org/bambuddy-mcp/internal/bambuddy"
+)
+
+type OpenAIFile struct {
+ DownloadURL string `json:"download_url"`
+ FileID string `json:"file_id"`
+ MimeType string `json:"mime_type,omitempty"`
+ FileName string `json:"file_name,omitempty"`
+}
+type ImportInput struct {
+ File OpenAIFile `json:"file"`
+ Name string `json:"name,omitempty"`
+}
+
+func allowedFileURL(raw string) bool {
+ u, err := url.Parse(raw)
+ return err == nil && u.Scheme == "https" && u.User == nil && u.Fragment == "" &&
+ strings.EqualFold(u.Hostname(), "files.oaiusercontent.com") && (u.Port() == "" || u.Port() == "443")
+}
+
+func publicIP(ip netip.Addr) bool {
+ ip = ip.Unmap()
+ return ip.IsGlobalUnicast() && !ip.IsPrivate() && !netip.MustParsePrefix("100.64.0.0/10").Contains(ip)
+}
+
+func downloadChatFile(ctx context.Context, raw string) ([]byte,error) {
+ if !allowedFileURL(raw) { return nil, fmt.Errorf("unsupported file download origin") }
+ tr := &http.Transport{
+  DialContext: func(ctx context.Context, network, address string) (net.Conn,error) {
+   host, port, err := net.SplitHostPort(address)
+   if err != nil || !strings.EqualFold(host,"files.oaiusercontent.com") || port != "443" { return nil,fmt.Errorf("invalid download destination") }
+   ips,err := net.DefaultResolver.LookupNetIP(ctx,"ip",host)
+   if err != nil { return nil,fmt.Errorf("file host lookup failed") }
+   d := net.Dialer{Timeout:10*time.Second}
+   for _,ip := range ips {
+    if !publicIP(ip) { continue }
+    conn,err := d.DialContext(ctx,network,net.JoinHostPort(ip.String(),port))
+    if err == nil { return conn,nil }
+   }
+   return nil,fmt.Errorf("file host unavailable")
+  },
+  TLSHandshakeTimeout:10*time.Second,
+  ResponseHeaderTimeout:20*time.Second,
+  DisableCompression:true,
+ }
+ defer tr.CloseIdleConnections()
+ client := &http.Client{Transport:tr,Timeout:60*time.Second,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
+ req,err := http.NewRequestWithContext(ctx,http.MethodGet,raw,nil)
+ if err != nil { return nil,fmt.Errorf("invalid file reference") }
+ res,err := client.Do(req)
+ if err != nil { return nil,fmt.Errorf("file download failed") }
+ defer res.Body.Close()
+ if res.StatusCode != http.StatusOK { return nil,fmt.Errorf("file download HTTP %d",res.StatusCode) }
+ if res.ContentLength > bambuddy.MaxFile { return nil,fmt.Errorf("file exceeds 64 MiB") }
+ b,err := io.ReadAll(io.LimitReader(res.Body,bambuddy.MaxFile+1))
+ if err != nil || len(b)==0 || len(b)>bambuddy.MaxFile { return nil,fmt.Errorf("invalid file size or download failed") }
+ return b,nil
+}
+
+func registerImport(s *mcp.Server,c *bambuddy.Client) {
+ mcp.AddTool(s,&mcp.Tool{
+  Name:"import_3mf",
+  Description:"Import a ChatGPT-authorized 3MF file into the BamBuddy library. Creates a library file; does not slice or print. Maximum 64 MiB. Optional name overrides the file name.",
+  Meta:mcp.Meta{"openai/fileParams":[]string{"file"}},
+  Annotations:&mcp.ToolAnnotations{DestructiveHint: new(bool),OpenWorldHint: new(bool)},
+ },func(ctx context.Context,_ *mcp.CallToolRequest,in ImportInput)(*mcp.CallToolResult,Output,error){
+  name:=in.Name
+  if name=="" { name=in.File.FileName }
+  if name=="" || !strings.HasSuffix(strings.ToLower(name),".3mf") || strings.ContainsAny(name,"/\\\r\n") || in.File.FileID=="" { return nil,Output{},fmt.Errorf("valid 3MF filename and file reference required") }
+  b,err:=downloadChatFile(ctx,in.File.DownloadURL)
+  if err!=nil{return nil,Output{},err}
+  if _,err=analysis.Member(b,"[Content_Types].xml",1<<20);err!=nil{return nil,Output{},fmt.Errorf("invalid 3MF package")}
+  if _,err=analysis.Member(b,"3D/3dmodel.model",32<<20);err!=nil{return nil,Output{},fmt.Errorf("missing or oversized 3MF model")}
+  v,err:=c.Upload(ctx,name,b)
+  return nil,Output{v},err
+ })
+}
