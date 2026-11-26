@@ -36,7 +36,7 @@ func main(){
  u,e:=url.Parse(base);if e!=nil||u.Host==""||u.User!=nil||u.RawQuery!=""||u.Fragment!=""||(u.Scheme!="http"&&u.Scheme!="https")||len(key)==0||len(token)<32{log.Fatal("configure BAMBUDDY_URL, BAMBUDDY_API_KEY and MCP_TOKEN (at least 32 characters)")}
  c:=bambuddy.New(base,key)
  gate:=&sliceGate{}
- s:=mcp.NewServer(&mcp.Implementation{Name:"bambuddy-mcp",Version:"0.1.0"},nil)
+ s:=mcp.NewServer(&mcp.Implementation{Name:"bambuddy-mcp",Version:"0.2.0"},nil)
  mcp.AddTool(s,&mcp.Tool{Name:"list_files",Description:"List library files"},func(ctx context.Context,_ *mcp.CallToolRequest,_ Empty)(*mcp.CallToolResult,Output,error){v,e:=c.JSON(ctx,"GET","/library/files?recursive=true",nil);return nil,Output{v},e})
  mcp.AddTool(s,&mcp.Tool{Name:"list_profiles",Description:"List available slicer presets; use local or standard references for slice_model"},func(ctx context.Context,_ *mcp.CallToolRequest,_ Empty)(*mcp.CallToolResult,Output,error){v,e:=c.JSON(ctx,"GET","/slicer/presets",nil);return nil,Output{v},e})
  mcp.AddTool(s,&mcp.Tool{Name:"slice_model",Description:"Slice a 3MF with embedded settings, no auto arrangement or orientation. Requires matching local or standard preset references. Does not print."},func(ctx context.Context,_ *mcp.CallToolRequest,in Slice)(*mcp.CallToolResult,Output,error){
@@ -50,6 +50,7 @@ func main(){
  mcp.AddTool(s,&mcp.Tool{Name:"inspect_3mf",Description:"Read embedded project settings"},func(ctx context.Context,_ *mcp.CallToolRequest,in ID)(*mcp.CallToolResult,Output,error){v,e:=settings(ctx,c,in.ID);return nil,Output{v},e})
  mcp.AddTool(s,&mcp.Tool{Name:"compare_settings",Description:"Compare embedded project setting values, not geometry or object overrides"},func(ctx context.Context,_ *mcp.CallToolRequest,in Compare)(*mcp.CallToolResult,Output,error){a,e:=settings(ctx,c,in.Original);if e!=nil{return nil,Output{},e};b,e:=settings(ctx,c,in.Result);if e!=nil{return nil,Output{},e};d:=map[string]any{};for k,v:=range a{w,ok:=b[k];if !ok||string(v)!=string(w){d[k]=map[string]any{"original":v,"result":w}}};for k,w:=range b{if _,ok:=a[k];!ok{d[k]=map[string]any{"original":nil,"result":w}}};return nil,Output{d},nil})
  mcp.AddTool(s,&mcp.Tool{Name:"get_plate_preview",Description:"Return embedded PNG plate preview, not a layer rendering"},func(ctx context.Context,_ *mcp.CallToolRequest,in Preview)(*mcp.CallToolResult,Empty,error){if in.Plate<1{return nil,Empty{},fmt.Errorf("invalid plate")};b,e:=c.Download(ctx,in.ID);if e!=nil{return nil,Empty{},e};p,e:=analysis.Member(b,fmt.Sprintf("Metadata/plate_%d.png",in.Plate),2<<20);if e!=nil{return nil,Empty{},e};return &mcp.CallToolResult{Content:[]mcp.Content{&mcp.ImageContent{Data:p,MIMEType:"image/png"}}},Empty{},nil})
+ registerImport(s,c)
  handler:=mcp.NewStreamableHTTPHandler(func(*http.Request)*mcp.Server{return s},&mcp.StreamableHTTPOptions{Stateless:true,JSONResponse:true})
  mux:=http.NewServeMux()
  mux.Handle("/mcp",handler)
