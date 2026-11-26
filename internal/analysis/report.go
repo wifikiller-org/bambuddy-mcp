@@ -35,7 +35,7 @@ func Parse(data []byte)(Report,error){
   sec,e:=strconv.ParseInt(m["prediction"],10,64);if e!=nil||sec<0||sec>31536000{return out,fmt.Errorf("invalid prediction for plate %d",idx)}
   g,e:=strconv.ParseFloat(m["weight"],64);if e!=nil||g<0||math.IsNaN(g)||math.IsInf(g,0){return out,fmt.Errorf("invalid weight for plate %d",idx)}
   plate:=Plate{Index:idx,Seconds:sec,Grams:g,Support:m["support_used"],Outside:m["outside"],Warnings:p.Warnings,Filaments:p.Filaments}
-  if v,e:=strconv.ParseFloat(m["first_layer_time"],64);e==nil&&v>0&&v<=float64(sec){plate.FirstLayerSeconds=&v}
+  if v,e:=strconv.ParseFloat(m["first_layer_time"],64);e==nil&&v>=1&&v<=float64(sec){plate.FirstLayerSeconds=&v}
   out.Plates=append(out.Plates,plate);out.Seconds+=sec;out.Grams+=g
  }
  if len(out.Plates)==0{return out,fmt.Errorf("no sliced plates")}

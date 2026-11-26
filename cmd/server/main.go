@@ -18,6 +18,7 @@ import (
 
 type ID struct { ID int `json:"id" jsonschema:"positive library file or job ID"` }
 type Empty struct{}
+type ProfileFilter struct{ Printer string `json:"printer,omitempty"` }
 type Preset struct { Source string `json:"source"`; ID string `json:"id"` }
 type Slice struct {
  ID int `json:"id"`
@@ -36,9 +37,9 @@ func main(){
  u,e:=url.Parse(base);if e!=nil||u.Host==""||u.User!=nil||u.RawQuery!=""||u.Fragment!=""||(u.Scheme!="http"&&u.Scheme!="https")||len(key)==0||len(token)<32{log.Fatal("configure BAMBUDDY_URL, BAMBUDDY_API_KEY and MCP_TOKEN (at least 32 characters)")}
  c:=bambuddy.New(base,key)
  gate:=&sliceGate{}
- s:=mcp.NewServer(&mcp.Implementation{Name:"bambuddy-mcp",Version:"0.4.2"},nil)
+ s:=mcp.NewServer(&mcp.Implementation{Name:"bambuddy-mcp",Version:"0.5.0"},nil)
  mcp.AddTool(s,&mcp.Tool{Name:"list_files",Description:"List library files"},func(ctx context.Context,_ *mcp.CallToolRequest,_ Empty)(*mcp.CallToolResult,Output,error){v,e:=c.JSON(ctx,"GET","/library/files?recursive=true",nil);return nil,Output{v},e})
- mcp.AddTool(s,&mcp.Tool{Name:"list_profiles",Description:"List available slicer presets; use local or standard references for slice_model"},func(ctx context.Context,_ *mcp.CallToolRequest,_ Empty)(*mcp.CallToolResult,Output,error){v,e:=c.JSON(ctx,"GET","/slicer/presets",nil);return nil,Output{v},e})
+ mcp.AddTool(s,&mcp.Tool{Name:"list_profiles",Description:"List available slicer presets; optional exact printer ID filter; use local or standard references for slice_model"},func(ctx context.Context,_ *mcp.CallToolRequest,in ProfileFilter)(*mcp.CallToolResult,Output,error){v,e:=c.JSON(ctx,"GET","/slicer/presets",nil);if e==nil&&in.Printer!=""{v=filterProfiles(v,in.Printer)};return nil,Output{v},e})
  mcp.AddTool(s,&mcp.Tool{Name:"slice_model",Description:"Slice a 3MF with embedded settings, no auto arrangement or orientation. Requires matching local or standard preset references. Does not print."},func(ctx context.Context,_ *mcp.CallToolRequest,in Slice)(*mcp.CallToolResult,Output,error){
  if in.ID<1||in.Plate<0||!validPreset(in.Printer)||!validPreset(in.Process)||len(in.Filaments)==0||len(in.Filaments)>32{return nil,Output{},fmt.Errorf("invalid slice parameters")}
  for _,p:=range in.Filaments{if !validPreset(p){return nil,Output{},fmt.Errorf("invalid filament preset")}}
@@ -51,6 +52,7 @@ func main(){
  mcp.AddTool(s,&mcp.Tool{Name:"compare_settings",Description:"Compare embedded project setting values, not geometry or object overrides"},func(ctx context.Context,_ *mcp.CallToolRequest,in Compare)(*mcp.CallToolResult,Output,error){a,e:=settings(ctx,c,in.Original);if e!=nil{return nil,Output{},e};b,e:=settings(ctx,c,in.Result);if e!=nil{return nil,Output{},e};d:=map[string]any{};for k,v:=range a{w,ok:=b[k];if !ok||string(v)!=string(w){d[k]=map[string]any{"original":v,"result":w}}};for k,w:=range b{if _,ok:=a[k];!ok{d[k]=map[string]any{"original":nil,"result":w}}};return nil,Output{d},nil})
  registerInspection(s,c)
  registerGcode(s,c)
+ registerJobCheck(s,c)
  registerImport(s,c)
  handler:=mcp.NewStreamableHTTPHandler(func(*http.Request)*mcp.Server{return s},&mcp.StreamableHTTPOptions{Stateless:true,JSONResponse:true})
  mux:=http.NewServeMux()
