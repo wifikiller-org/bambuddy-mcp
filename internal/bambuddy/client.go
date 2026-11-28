@@ -88,10 +88,13 @@ func (c *Client) DecodeJSON(ctx context.Context, method, path string, input, out
 }
 
 func (c *Client) Download(ctx context.Context, id int) ([]byte, error) {
+	return c.DownloadLimited(ctx, id, MaxFile)
+}
+func (c *Client) DownloadLimited(ctx context.Context, id int, limit int64) ([]byte, error) {
 	if id < 1 {
 		return nil, fmt.Errorf("invalid file ID")
 	}
-	return c.request(ctx, "GET", fmt.Sprintf("/library/files/%d/download", id), "", nil, MaxFile)
+	return c.request(ctx, "GET", fmt.Sprintf("/library/files/%d/download", id), "", nil, limit)
 }
 func (c *Client) Upload(ctx context.Context, name string, data []byte) (any, error) {
 	if len(data) > MaxFile || len(data) == 0 || filepath.Base(name) != name || strings.ContainsAny(name, "\\\r\n") || !strings.HasSuffix(strings.ToLower(name), ".3mf") {

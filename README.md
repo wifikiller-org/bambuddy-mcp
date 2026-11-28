@@ -129,3 +129,13 @@ effects could support explicit MCP assignment in a future version.
   Offline printers return no live hardware or job values.
 - `get_printer_configuration` reports allowlisted stored hardware properties
   by `printer_id`. Compare with the live snapshot to confirm installed parts.
+
+### Managed 3MF export
+
+Call `export_3mf` with a library file `id`. It reads the actual bytes to
+report the original filename, MIME type, size and SHA-256. Use a compatible
+MCP resource client to fetch files up to 4 MiB or the existing bearer-protected
+`GET /files/{id}` for files up to 64 MiB. Both paths use bounded buffering.
+The MCP URI by itself does not create a ChatGPT Library file or a browser
+download. Verify ChatGPT support in the deployed client. The authenticated
+HTTP route works with an HTTP client that supplies the existing MCP bearer.
