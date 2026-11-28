@@ -28,11 +28,12 @@ type Preset struct {
 	ID     string `json:"id"`
 }
 type Slice struct {
-	ID        int      `json:"id"`
-	Plate     int      `json:"plate" jsonschema:"0 for all plates or 1-based plate index"`
-	Printer   Preset   `json:"printer"`
-	Process   Preset   `json:"process"`
-	Filaments []Preset `json:"filaments"`
+	ID         int              `json:"id"`
+	Plate      int              `json:"plate" jsonschema:"0 for all plates or 1-based plate index"`
+	Printer    Preset           `json:"printer"`
+	Process    Preset           `json:"process"`
+	Filaments  []Preset         `json:"filaments,omitempty"`
+	Resolution *SpoolResolution `json:"resolution,omitempty"`
 }
 type Compare struct {
 	Original int `json:"original"`
@@ -64,8 +65,8 @@ func main() {
 		}
 		return nil, Output{v}, e
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "slice_model", Description: "Slice a 3MF with embedded settings, no auto arrangement or orientation. Requires matching local or standard preset references. Does not print."}, func(ctx context.Context, _ *mcp.CallToolRequest, in Slice) (*mcp.CallToolResult, Output, error) {
-		if in.ID < 1 || in.Plate < 0 || !validPreset(in.Printer) || !validPreset(in.Process) || len(in.Filaments) == 0 || len(in.Filaments) > 32 {
+	mcp.AddTool(s, &mcp.Tool{Name: "slice_model", Description: "Slice a library 3MF. Supply legacy explicit references for embedded-settings mode, or resolution with ordered spool IDs and optional explicit per-spool references to apply resolved presets. Returns a job ID. Inspect the completed output with validate_slice_filament_profiles. Slicing only."}, func(ctx context.Context, _ *mcp.CallToolRequest, in Slice) (*mcp.CallToolResult, Output, error) {
+		if in.ID < 1 || in.Plate < 0 || !validPreset(in.Printer) || !validPreset(in.Process) || len(in.Filaments) > 32 || (in.Resolution == nil && len(in.Filaments) == 0) || (in.Resolution != nil && len(in.Filaments) != 0) {
 			return nil, Output{}, fmt.Errorf("invalid slice parameters")
 		}
 		for _, p := range in.Filaments {
@@ -80,7 +81,22 @@ func main() {
 		if _, e = analysis.Member(data, "Metadata/project_settings.config", 8<<20); e != nil {
 			return nil, Output{}, fmt.Errorf("embedded project settings required: %w", e)
 		}
-		v, e := gate.submit(ctx, c, fmt.Sprintf("/library/files/%d/slice", in.ID), map[string]any{"plate": in.Plate, "printer_preset": in.Printer, "process_preset": in.Process, "filament_presets": in.Filaments, "use_embedded_settings": true, "export_3mf": true, "auto_arrange": false, "auto_orient": false})
+		embedded := in.Resolution == nil
+		var resolved []resolvedSpool
+		if in.Resolution != nil {
+			var err error
+			resolved, err = resolveSpools(ctx, c, *in.Resolution, in.Printer)
+			if err != nil {
+				return nil, Output{}, err
+			}
+			for _, r := range resolved {
+				in.Filaments = append(in.Filaments, r.Reference)
+			}
+		}
+		v, e := gate.submit(ctx, c, fmt.Sprintf("/library/files/%d/slice", in.ID), map[string]any{"plate": in.Plate, "printer_preset": in.Printer, "process_preset": in.Process, "filament_presets": in.Filaments, "use_embedded_settings": embedded, "export_3mf": true, "auto_arrange": false, "auto_orient": false})
+		if job, ok := v.(map[string]any); e == nil && ok && resolved != nil {
+			job["resolved_filaments"] = resolved
+		}
 		return nil, Output{v}, e
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "get_slice_status", Description: "Poll a slice job by job ID"}, func(ctx context.Context, _ *mcp.CallToolRequest, in ID) (*mcp.CallToolResult, Output, error) {
@@ -132,6 +148,7 @@ func main() {
 	registerInventory(s, c)
 	registerProfileManagement(s, c)
 	registerPresetImportValidation(s, c)
+	registerSpoolResolution(s, c)
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", handler)
