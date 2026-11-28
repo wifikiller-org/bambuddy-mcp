@@ -50,6 +50,17 @@ func prepareModelPatch(data []byte, in ModelPatch) (map[string]any, []byte, erro
 	if err != nil {
 		return nil, nil, err
 	}
+	before, err := analysis.ReadModelSettings(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !in.Remove && in.Key == "extruder" && t.PartID != "" {
+		for _, object := range before.Objects {
+			if object.ID == t.ObjectID && len(object.Parts) == 1 {
+				return nil, nil, fmt.Errorf("set extruder at object scope for a single-part object")
+			}
+		}
+	}
 	var newValue *string
 	if !in.Remove {
 		rawValue, err := json.Marshal(in.Value)
@@ -81,10 +92,6 @@ func prepareModelPatch(data []byte, in ModelPatch) (map[string]any, []byte, erro
 		return nil, nil, err
 	}
 	edited, err := p.Replace(analysis.ModelSettingsMember, changed)
-	if err != nil {
-		return nil, nil, err
-	}
-	before, err := analysis.ReadModelSettings(data)
 	if err != nil {
 		return nil, nil, err
 	}
