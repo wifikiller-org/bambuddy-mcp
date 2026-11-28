@@ -105,3 +105,18 @@ func TestProjectRecordsProcessOverridesWithoutTouchingOtherPresets(t *testing.T)
 		t.Fatal(got)
 	}
 }
+
+func TestProjectValidatesFinalSolidInfillPair(t *testing.T) {
+	fixture := func(d, p string) []byte {
+		return projectFixture(t, map[string]string{analysis.ProjectSettingsMember: `{"sparse_infill_density":"` + d + `","sparse_infill_pattern":"` + p + `"}`})
+	}
+	if _, _, err := prepareProjectChanges(fixture("20%", "grid"), map[string]any{"sparse_infill_density": 100}); err == nil {
+		t.Fatal("grid accepted at 100%")
+	}
+	if _, _, err := prepareProjectChanges(fixture("100%", "zig-zag"), map[string]any{"sparse_infill_pattern": "gyroid"}); err == nil {
+		t.Fatal("gyroid accepted at 100%")
+	}
+	if _, _, err := prepareProjectChanges(fixture("20%", "grid"), map[string]any{"sparse_infill_density": 100, "sparse_infill_pattern": "zig-zag"}); err != nil {
+		t.Fatal(err)
+	}
+}
