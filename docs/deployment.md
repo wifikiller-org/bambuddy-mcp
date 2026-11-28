@@ -39,3 +39,23 @@ Upstream:
 https://github.com/maziggy/bambuddy/blob/v1.3.2/backend/app/schemas/slicer.py
 https://github.com/maziggy/bambuddy/blob/v1.3.2/backend/app/api/routes/library.py
 https://github.com/maziggy/bambuddy/blob/v1.3.2/backend/app/api/routes/slice_jobs.py
+
+## MCP 0.9.0
+
+Merge stacked feature PRs in order and retarget the next PR to main if needed.
+Wait for the final main workflow to publish the GHCR commit tag. Redeploy the
+existing Portainer stack with that tag and refresh the ChatGPT connector tools.
+The image build embeds `VERSION` in the MCP binary. Compare the version and tool
+inventory reported by `get_server_info` with the connector UI. Use the same
+BamBuddy key and the existing MCP bearer configuration.
+
+### Scope matrix for 0.9.0
+
+| Surface | BamBuddy permission | Other conditions |
+|---|---|---|
+| Version and printer diagnostics | Read Status for printer and catalog probes | The version endpoint can answer independently of keyed access |
+| Managed 3MF export, validation and preview | Read Status and file visibility | Existing MCP bearer required for HTTP downloads |
+| Create edited 3MF copies | Library upload and source-file visibility | Preview source SHA-256, distinct destination name and result readback |
+| AMS preview and profile checks | Read Status | Optional Slicer preset-catalog access |
+| Filament attachment preflight and readback | Read Status for local presets | Client must supply authorized file parameters |
+| Direct AMS configuration and local preset writes | Upstream restrictions apply | Operator uses BamBuddy UI |

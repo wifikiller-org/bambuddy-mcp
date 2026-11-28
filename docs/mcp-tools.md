@@ -1,0 +1,55 @@
+# MCP tools
+
+The 0.9.0 server registers 51 tools. `get_server_info` reports the exact runtime list.
+
+- `assign_spool_k_profile`
+- `compare_job_report`
+- `compare_model_settings`
+- `compare_settings`
+- `create_spool`
+- `delete_file`
+- `export_3mf`
+- `get_layer_preview`
+- `get_layer_statistics`
+- `get_local_filament_profile`
+- `get_plate_preview`
+- `get_printer_configuration`
+- `get_printer_status`
+- `get_server_info`
+- `get_slice_report`
+- `get_slice_status`
+- `get_spool`
+- `import_3mf`
+- `inspect_3mf`
+- `inspect_geometry`
+- `inspect_model_settings`
+- `list_ams_slots`
+- `list_filament_profiles`
+- `list_files`
+- `list_folders`
+- `list_printer_k_profiles`
+- `list_printers`
+- `list_profile_defaults`
+- `list_profiles`
+- `list_spool_filament_presets`
+- `list_spool_k_profiles`
+- `list_spools`
+- `patch_3mf_settings`
+- `patch_model_settings`
+- `preview_3mf_changes`
+- `preview_ams_assignment`
+- `preview_filament_profile_attachment`
+- `preview_model_settings_changes`
+- `resolve_spool_filament_profile`
+- `save_local_filament_profile`
+- `save_spool_as_profile_default`
+- `search_spools`
+- `set_spool_filament_preset`
+- `slice_model`
+- `update_spool`
+- `update_spool_weight`
+- `validate_3mf`
+- `validate_ams_mapping`
+- `validate_filament_profile_import`
+- `validate_slice_filament_profiles`
+- `verify_filament_profile_import`
