@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -270,6 +271,16 @@ func saveLocalFilament(ctx context.Context, c inventoryClient, in LocalFilamentI
 	}
 	v, e := c.JSON(ctx, method, path, payload)
 	if e != nil {
+		var status *bambuddy.HTTPError
+		if errors.As(e, &status) {
+			switch status.Status {
+			case 403:
+				return nil, fmt.Errorf("local preset write requires settings:update, which current BamBuddy versions reserve for signed-in users: %w", e)
+			case 401, 404, 422:
+				return nil, e
+			}
+		}
+
 		return nil, fmt.Errorf("%s write outcome uncertain; read local presets before retrying: %w", preset, e)
 	}
 	r, e := profileObject(v)
