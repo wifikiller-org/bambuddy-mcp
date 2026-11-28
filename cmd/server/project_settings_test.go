@@ -62,3 +62,21 @@ func TestEditProjectPreservesOriginalAndGeometry(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectUsesSerializedTokensAndPreservesVectors(t *testing.T) {
+	original := projectFixture(t, map[string]string{analysis.ProjectSettingsMember: `{"initial_layer_speed":["25","40"],"default_acceleration":["500","1000"]}`})
+	for _, key := range []string{"initial_layer_speed", "default_acceleration"} {
+		if _, _, err := prepareProjectChanges(original, map[string]any{key: 20}); err == nil {
+			t.Fatalf("accepted vector rewrite: %s", key)
+		}
+	}
+	for key, tc := range map[string][2]string{"sparse_infill_pattern": {"zig-zag", "rectilinear"}, "brim_type": {"auto_brim", "auto"}} {
+		plan, _, err := prepareProjectChanges(original, map[string]any{key: tc[0]})
+		if err != nil || len(plan) != 1 || string(plan[0].After) != `"`+tc[0]+`"` {
+			t.Fatalf("%s: %v %v", key, plan, err)
+		}
+		if _, _, err = prepareProjectChanges(original, map[string]any{key: tc[1]}); err == nil {
+			t.Fatalf("accepted obsolete %s", tc[1])
+		}
+	}
+}

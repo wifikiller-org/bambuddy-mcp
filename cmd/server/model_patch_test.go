@@ -33,3 +33,28 @@ func TestModelPatchTargetsAndCorruption(t *testing.T) {
 		}
 	}
 }
+
+func TestModelPatchSerializedScopes(t *testing.T) {
+	data := projectFixture(t, map[string]string{
+		analysis.ProjectSettingsMember: `{"curr_bed_type":"Cool Plate"}`,
+		analysis.ModelSettingsMember:   `<config><object id="1"><part id="2" subtype="modifier_part"><metadata key="wall_loops" value="2"/></part><part id="3" subtype="normal_part"/></object><plate><metadata key="plater_id" value="1"/></plate></config>`,
+	})
+	part := ModelPatch{Target: analysis.ModelTarget{ObjectID: "1", PartID: "3"}, Key: "wall_loops", Value: 4}
+	if _, _, err := prepareModelPatch(data, part); err == nil {
+		t.Fatal("synthetic closing token accepted")
+	}
+	part.Target.PartID = "2"
+	if _, _, err := prepareModelPatch(data, part); err != nil {
+		t.Fatal(err)
+	}
+	part.Remove, part.Value = true, nil
+	if _, _, err := prepareModelPatch(data, part); err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []string{"Smooth PEI Plate", "High Temp Plate"} {
+		plan, _, err := prepareModelPatch(data, ModelPatch{Target: analysis.ModelTarget{PlateID: "1"}, Key: "bed_type", Value: label})
+		if err != nil || *plan["new_override"].(*string) != "High Temp Plate" || string(plan["global_value"].(json.RawMessage)) != `"Cool Plate"` {
+			t.Fatalf("%v %v", plan, err)
+		}
+	}
+}
