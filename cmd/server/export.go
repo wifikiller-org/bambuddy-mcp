@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"mime"
 	"net/http"
@@ -76,7 +77,11 @@ func registerExport(s *mcp.Server, c *bambuddy.Client) {
 		if len(b) <= resourceMax {
 			uri := prefix + strconv.Itoa(in.ID)
 			output["resource_uri"] = uri
-			result.Content = []mcp.Content{&mcp.ResourceLink{URI: uri, Name: name, MIMEType: type3MF}}
+			metadata, err := json.Marshal(Output{output})
+			if err != nil {
+				return nil, Output{}, err
+			}
+			result.Content = []mcp.Content{&mcp.TextContent{Text: string(metadata)}, &mcp.ResourceLink{URI: uri, Name: name, MIMEType: type3MF}}
 		}
 		return result, Output{output}, nil
 	})
