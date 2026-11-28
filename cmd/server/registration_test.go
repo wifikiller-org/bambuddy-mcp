@@ -18,4 +18,5 @@ func TestRegisterOtherToolGroups(t *testing.T) {
  c:=bambuddy.New("http://localhost:8000","test")
  registerInspection(s,c)
  registerImport(s,c)
+ registerLibrary(s,c)
 }
