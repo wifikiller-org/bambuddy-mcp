@@ -32,7 +32,7 @@ func presetDependencies(originals []originalPreset, groups map[string]any) ([]ma
 	for _, p := range originals {
 		cfg := struct {
 			Inherits     string          `json:"inherits"`
-			Compatible   []string        `json:"compatible_printers"`
+			Compatible   json.RawMessage `json:"compatible_printers"`
 			FilamentType json.RawMessage `json:"filament_type"`
 		}{}
 		if err = json.Unmarshal(p.JSON, &cfg); err != nil {

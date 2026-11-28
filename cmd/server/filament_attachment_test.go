@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -17,11 +18,11 @@ import (
 func TestPresetDependenciesSeparatesDeclaredEvidence(t *testing.T) {
 	originals := []originalPreset{
 		{Name: "Child", JSON: []byte(`{"inherits":"Parent","compatible_printers":["Bambu Lab A1 0.2 nozzle"]}`)},
-		{Name: "Parent", JSON: []byte(`{"inherits":"Bundled profile"}`)},
+		{Name: "Parent", JSON: []byte(`{"inherits":"Bundled profile","compatible_printers":"Bambu Lab A1 0.4 nozzle"}`)},
 	}
 	groups := map[string]any{"filament": []any{map[string]any{"name": "Parent"}}}
 	got, err := presetDependencies(originals, groups)
-	if err != nil || got[0]["parent_evidence"] != "archive_and_local_candidates" || got[1]["parent_evidence"] != "unverified_base" {
+	if err != nil || got[0]["parent_evidence"] != "archive_and_local_candidates" || got[1]["parent_evidence"] != "unverified_base" || string(got[1]["declared_compatible_printers"].(json.RawMessage)) != `"Bambu Lab A1 0.4 nozzle"` {
 		t.Fatalf("%v %v", got, err)
 	}
 }
