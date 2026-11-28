@@ -58,3 +58,24 @@ raw original-setting readback independent of inherited values.
 Keep Slicer references ({source, id}), numeric local preset IDs and stored
 BamBuddy spool filament references distinct. Catalog entries require scoped
 compatibility metadata or a matching model-and-nozzle suffix.
+
+### AMS, AMS Lite, and external holders (0.8.0)
+
+- `list_ams_slots` joins live status and inventory records by printer,
+  unit, and tray IDs. External holders are represented by unit 255 and
+  the BamBuddy inventory tray index. An assignment can exist while the
+  associated hardware is absent or offline.
+- `validate_ams_mapping` takes a completed sliced library file, a spool
+  resolution input and one exact AMS address per filament position.
+  For a connected single-nozzle printer it compares the output 3MF,
+  inventory association, reported tray metadata and existing K profile.
+  The result labels stored K, the printer profile table and reported slot
+  values separately. The operator confirms physical loading and identity.
+
+The direct slot configuration API requires BamBuddy's Control Printer
+scope. The inventory assignment write also publishes configuration
+automatically (including deferred configuration on insertion) and
+replaces the target association without a conditional update. Both
+operations remain manual with the existing key. A narrower upstream
+assignment endpoint with conditional updates and no automatic device
+effects could support explicit MCP assignment in a future version.

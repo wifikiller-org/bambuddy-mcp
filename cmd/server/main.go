@@ -55,8 +55,56 @@ func main() {
 		log.Fatal("configure BAMBUDDY_URL, BAMBUDDY_API_KEY and MCP_TOKEN (at least 32 characters)")
 	}
 	c := bambuddy.New(base, key)
+	s := newMCPServer(c)
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", handler)
+	// Explicit authenticated binary transfer, independent of MCP tool result size.
+	mux.HandleFunc("POST /files", func(w http.ResponseWriter, r *http.Request) {
+		b, e := readLimited(w, r)
+		if e != nil {
+			http.Error(w, "invalid upload", 400)
+			return
+		}
+		name := r.URL.Query().Get("name")
+		if _, e = analysis.Member(b, "[Content_Types].xml", 1<<20); e != nil {
+			http.Error(w, "invalid 3MF", 400)
+			return
+		}
+		v, e := c.Upload(r.Context(), name, b)
+		if e != nil {
+			http.Error(w, "upload failed", 502)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(v)
+	})
+	mux.HandleFunc("GET /files/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var id int
+		if _, e := fmt.Sscanf(r.PathValue("id"), "%d", &id); e != nil || id < 1 || fmt.Sprint(id) != r.PathValue("id") {
+			http.Error(w, "invalid ID", 400)
+			return
+		}
+		b, e := c.Download(r.Context(), id)
+		if e != nil {
+			http.Error(w, "download failed", 502)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%d.3mf\"", id))
+		w.Write(b)
+	})
+	outer := protect(mux, token)
+	addr := os.Getenv("LISTEN_ADDR")
+	if addr == "" {
+		addr = ":8080"
+	}
+	srv := &http.Server{Addr: addr, Handler: outer, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 120 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 60 * time.Second}
+	log.Fatal(srv.ListenAndServe())
+}
+func newMCPServer(c *bambuddy.Client) *mcp.Server {
 	gate := &sliceGate{}
-	s := mcp.NewServer(&mcp.Implementation{Name: "bambuddy-mcp", Version: "0.7.0"}, nil)
+	s := mcp.NewServer(&mcp.Implementation{Name: "bambuddy-mcp", Version: "0.8.0"}, nil)
 	registerLibrary(s, c)
 	mcp.AddTool(s, &mcp.Tool{Name: "list_profiles", Description: "List available slicer presets; optional exact printer ID filter; use local or standard references for slice_model"}, func(ctx context.Context, _ *mcp.CallToolRequest, in ProfileFilter) (*mcp.CallToolResult, Output, error) {
 		v, e := c.JSON(ctx, "GET", "/slicer/presets", nil)
@@ -149,52 +197,10 @@ func main() {
 	registerProfileManagement(s, c)
 	registerPresetImportValidation(s, c)
 	registerSpoolResolution(s, c)
-	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
-	mux := http.NewServeMux()
-	mux.Handle("/mcp", handler)
-	// Explicit authenticated binary transfer, independent of MCP tool result size.
-	mux.HandleFunc("POST /files", func(w http.ResponseWriter, r *http.Request) {
-		b, e := readLimited(w, r)
-		if e != nil {
-			http.Error(w, "invalid upload", 400)
-			return
-		}
-		name := r.URL.Query().Get("name")
-		if _, e = analysis.Member(b, "[Content_Types].xml", 1<<20); e != nil {
-			http.Error(w, "invalid 3MF", 400)
-			return
-		}
-		v, e := c.Upload(r.Context(), name, b)
-		if e != nil {
-			http.Error(w, "upload failed", 502)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(v)
-	})
-	mux.HandleFunc("GET /files/{id}", func(w http.ResponseWriter, r *http.Request) {
-		var id int
-		if _, e := fmt.Sscanf(r.PathValue("id"), "%d", &id); e != nil || id < 1 || fmt.Sprint(id) != r.PathValue("id") {
-			http.Error(w, "invalid ID", 400)
-			return
-		}
-		b, e := c.Download(r.Context(), id)
-		if e != nil {
-			http.Error(w, "download failed", 502)
-			return
-		}
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%d.3mf\"", id))
-		w.Write(b)
-	})
-	outer := protect(mux, token)
-	addr := os.Getenv("LISTEN_ADDR")
-	if addr == "" {
-		addr = ":8080"
-	}
-	srv := &http.Server{Addr: addr, Handler: outer, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 120 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 60 * time.Second}
-	log.Fatal(srv.ListenAndServe())
+	registerAMS(s, c)
+	return s
 }
+
 func settings(ctx context.Context, c *bambuddy.Client, id int) (map[string]json.RawMessage, error) {
 	b, e := c.Download(ctx, id)
 	if e != nil {
