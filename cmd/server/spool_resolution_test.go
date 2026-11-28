@@ -44,7 +44,7 @@ func TestResolveSpools(t *testing.T) {
 	if err != nil || len(got) != 3 {
 		t.Fatalf("%v %v", got, err)
 	}
-	if got[0].Assignment != "spool_nozzle" || got[0].Reference.ID != "42" || got[1].Assignment != "product_default" || got[2].Assignment != "explicit" {
+	if got[0].Assignment != "spool_nozzle" || got[0].Reference.ID != "42" || got[0].LocalPresetID != 42 || got[0].StoredSpoolReference != "42" || got[1].Assignment != "product_default" || got[1].StoredSpoolReference != "GFG99" || got[1].LocalPresetID != 0 || got[2].Assignment != "explicit" {
 		t.Fatalf("%+v", got)
 	}
 	target.Nozzle = "0.4"
