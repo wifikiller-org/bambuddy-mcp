@@ -21,9 +21,14 @@ Import a single exported filament JSON by passing its complete setting object an
 
 - `validate_filament_profile_import` checks original base64 `.json` or
   `.zip` exports (maximum 512 KiB) and checks existing local preset names.
+  Filament type may be explicit or identified by `filament_settings_id` or
+  a `filament/` ZIP directory; conflicting type, ID or directory evidence is
+  rejected. ZIP `bundle_structure.json` metadata is not treated as a preset
+  and remains subject to archive safety and size checks.
 - `verify_filament_profile_import` takes the local numeric preset ID and the
   original export as `archive`. It compares all original parameters by name,
-  preserving JSON number precision, and lists added fields separately.
+  preserving JSON number precision while ignoring equivalent decimal and
+  exponent spellings, and lists added fields separately.
 
 BamBuddy routes for local preset writes require `settings:update`. The
 installed OpenAPI 1.3.2 exposes JSON create/update and multipart file import,
