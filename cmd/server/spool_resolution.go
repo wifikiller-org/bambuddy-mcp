@@ -36,13 +36,14 @@ type slicerPreset struct {
 type slicerCatalog map[string]map[string][]slicerPreset
 
 type resolvedSpool struct {
-	SpoolID    int    `json:"spool_id"`
-	Reference  Preset `json:"slicer_reference"`
-	Name       string `json:"profile_name"`
-	Material   string `json:"material"`
-	Assignment string `json:"assignment_source"`
-	FilamentID string `json:"bambuddy_filament_id,omitempty"`
-	Generic    bool   `json:"generic"`
+	SpoolID              int    `json:"spool_id"`
+	Reference            Preset `json:"slicer_reference"`
+	Name                 string `json:"profile_name"`
+	Material             string `json:"material"`
+	Assignment           string `json:"assignment_source"`
+	StoredSpoolReference string `json:"stored_spool_reference,omitempty"`
+	LocalPresetID        int    `json:"local_preset_id,omitempty"`
+	Generic              bool   `json:"generic"`
 }
 
 func textField(r map[string]any, key string) string {
@@ -232,7 +233,18 @@ func resolveOneSpool(ctx context.Context, c inventoryClient, selection SpoolSele
 				selected = source == "local" && p.ID == storedID && (name == "" || p.Name == name)
 			}
 			if selected && p.ID != "" && equalLabel(p.Material, material) && compatibleFilament(p, in, printer) {
-				matches = append(matches, resolvedSpool{selection.ID, ref, p.Name, material, origin, storedID, generic})
+				var resolvedLocalID int
+				if source == "local" {
+					id, err := strconv.Atoi(p.ID)
+					if err != nil || id < 1 || strconv.Itoa(id) != p.ID {
+						return resolvedSpool{}, fmt.Errorf("invalid numeric local preset ID in Slicer catalog")
+					}
+					resolvedLocalID = id
+				}
+				matches = append(matches, resolvedSpool{
+					SpoolID: selection.ID, Reference: ref, Name: p.Name, Material: material, Assignment: origin,
+					StoredSpoolReference: storedID, LocalPresetID: resolvedLocalID, Generic: generic,
+				})
 			}
 		}
 	}
