@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -79,6 +80,11 @@ func prepareProjectChanges(data []byte, changes map[string]any) ([]analysis.Sett
 	}
 	if len(plan) == 0 {
 		return plan, nil, nil
+	}
+	if changes["sparse_infill_density"] != nil || changes["sparse_infill_pattern"] != nil {
+		if err = validateSolidInfill(cfg); err != nil {
+			return nil, nil, err
+		}
 	}
 	if err = recordProcessOverrides(cfg, plan); err != nil {
 		return nil, nil, err
@@ -262,4 +268,32 @@ func processOverrideKeys(input string) (map[string]bool, error) {
 			rest = tail
 		}
 	}
+}
+
+func validateSolidInfill(cfg map[string]json.RawMessage) error {
+	var rawDensity string
+	if raw := cfg["sparse_infill_density"]; raw != nil {
+		if json.Unmarshal(raw, &rawDensity) != nil {
+			return fmt.Errorf("cannot verify embedded infill density")
+		}
+	} else {
+		return nil
+	}
+	density, err := strconv.ParseFloat(strings.TrimSuffix(rawDensity, "%"), 64)
+	if err != nil {
+		return fmt.Errorf("cannot verify embedded infill density")
+	}
+	if density < 100-1e-4 {
+		return nil
+	}
+	var pattern string
+	if json.Unmarshal(cfg["sparse_infill_pattern"], &pattern) != nil {
+		return fmt.Errorf("100%% infill requires a known compatible pattern")
+	}
+	// Bambu validates 100% sparse infill against its top-surface pattern enum.
+	switch pattern {
+	case "concentric", "zig-zag", "monotonic", "monotonicline", "globalmonotonicline", "alignedrectilinear", "hilbertcurve", "archimedeanchords", "octagramspiral":
+		return nil
+	}
+	return fmt.Errorf("infill pattern %q does not support 100%% density", pattern)
 }
