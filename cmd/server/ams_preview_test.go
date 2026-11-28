@@ -20,7 +20,7 @@ func TestAMSPreviewOfflineAndConflict(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/api/v1/printers/1/status":
-			fmt.Fprint(w, `{"id":1,"connected":false,"state":"IDLE","last_ams_update":100,"ams":[{"id":0,"tray":[{"id":0}]}]}`)
+			fmt.Fprint(w, `{"id":1,"connected":false,"state":"IDLE","last_ams_update":100,"ams":[{"id":0,"tray":[{"id":0,"tray_type":"PLA"}]}],"vt_tray":[{"id":254,"tray_type":"PETG"}]}`)
 		case "/api/v1/inventory/assignments":
 			fmt.Fprint(w, `[{"printer_id":1,"ams_id":0,"tray_id":0,"spool_id":4}]`)
 		case "/api/v1/inventory/spools/3":
@@ -41,7 +41,15 @@ func TestAMSPreviewOfflineAndConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := got.(map[string]any)
-	if result["write_supported"] != false || len(result["observed_conflicts"].([]string)) != 4 {
+	slot := result["current_slot"].(*amsSlot)
+	if slot.SpoolID != 4 || slot.Telemetry.ID != nil || slot.Telemetry.Material != "" {
+		t.Fatalf("offline assignment or telemetry mismatch: %+v", slot)
+	}
+	snapshot, err := readAMSSlots(context.Background(), bambuddy.New(srv.URL, "key"), 1)
+	if err != nil || len(snapshot.Slots) != 1 || snapshot.Slots[0].SpoolID != 4 {
+		t.Fatalf("offline snapshot exposed cached external tray or lost inventory: %+v %v", snapshot, err)
+	}
+	if result["write_supported"] != false || !slices.Contains(result["observed_conflicts"].([]string), "target slot has no reported telemetry") {
 		t.Fatalf("%v", result)
 	}
 }
