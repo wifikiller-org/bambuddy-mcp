@@ -67,3 +67,55 @@ the permission rejection immediately.
 Supporting direct import with one key requires an upstream narrowly scoped
 local-preset permission, an atomic create-if-absent path for each name, and
 raw original-setting readback independent of inherited values.
+
+### Spool-aware slicing
+
+- `resolve_spool_filament_profile` previews Slicer references for 1–32
+  ordered positions using a printer Slicer reference, BamBuddy model and
+  nozzle diameter. For each spool it checks explicit selection, nozzle
+  override, whole-model override, general association, product default,
+  then opt-in Generic. Product defaults also prefer exact-nozzle overrides
+  over whole-model overrides. Blank overrides fail rather than falling back.
+  Ambiguous, incompatible and incomplete selections stop resolution.
+- `slice_model` accepts the same `resolution` object alongside `printer`
+  and `process`. Use either `resolution` or legacy `filaments`. In spool
+  mode the selected presets take precedence over the input file's embedded
+  settings. The output includes the ordered plan alongside the job ID.
+- `validate_slice_filament_profiles` reads the resulting library 3MF and
+  compares embedded names and nozzle data with the plan. It reports
+  available embedded material, temperature, flow, cooling, retraction
+  and static pressure advance. Use `inspect_model_settings` for recorded
+  object/part overrides. Exact inheritance provenance, effective values
+  beyond the file evidence and printer K calibration remain unverified.
+
+Keep Slicer references ({source, id}), numeric local preset IDs and stored
+BamBuddy spool filament references distinct. Catalog entries require scoped
+compatibility metadata or a matching model-and-nozzle suffix.
+Use BamBuddy's model code `X1C` for X1 Carbon; printer preset names may use
+`X1 Carbon`, while spool overrides and filament suffixes retain `X1C`.
+
+### AMS, AMS Lite, and external holders (0.8.0)
+
+- `list_ams_slots` joins live status and inventory records by printer,
+  unit, and tray IDs. External holders are represented by unit 255 and
+  the BamBuddy inventory tray index. An assignment can exist while the
+  associated hardware is absent or offline.
+- `validate_ams_mapping` takes a completed sliced library file, a spool
+  resolution input and one exact AMS address per filament position.
+  Positions may share an address only if they select the same spool.
+  It requires sliced-plate metadata and nonempty G-code for those plates
+  in the same 3MF. For a connected single-nozzle printer it compares exact
+  embedded Slicer names separately from tray material, color and device
+  labels, which may omit a bundled `@BBL` suffix.
+  Stored K, printer table evidence and slot status are distinct. BamBuddy
+  can fill status K from that table, so even matching status K leaves
+  `checks_match` false when a stored K assignment needs verification.
+  The operator confirms physical loading and identity.
+
+The direct slot configuration API requires BamBuddy's Control Printer
+scope. The inventory assignment write also publishes configuration
+automatically (including deferred configuration on insertion) and
+replaces the target association without a conditional update. Both
+operations remain manual with the existing key. A narrower upstream
+assignment endpoint with conditional updates and no automatic device
+effects could support explicit MCP assignment in a future version.

@@ -28,11 +28,12 @@ type Preset struct {
 	ID     string `json:"id"`
 }
 type Slice struct {
-	ID        int      `json:"id"`
-	Plate     int      `json:"plate" jsonschema:"0 for all plates or 1-based plate index"`
-	Printer   Preset   `json:"printer"`
-	Process   Preset   `json:"process"`
-	Filaments []Preset `json:"filaments"`
+	ID         int              `json:"id"`
+	Plate      int              `json:"plate" jsonschema:"0 for all plates or 1-based plate index"`
+	Printer    Preset           `json:"printer"`
+	Process    Preset           `json:"process"`
+	Filaments  []Preset         `json:"filaments,omitempty"`
+	Resolution *SpoolResolution `json:"resolution,omitempty"`
 }
 type Compare struct {
 	Original int `json:"original"`
@@ -54,8 +55,56 @@ func main() {
 		log.Fatal("configure BAMBUDDY_URL, BAMBUDDY_API_KEY and MCP_TOKEN (at least 32 characters)")
 	}
 	c := bambuddy.New(base, key)
+	s := newMCPServer(c)
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", handler)
+	// Explicit authenticated binary transfer, independent of MCP tool result size.
+	mux.HandleFunc("POST /files", func(w http.ResponseWriter, r *http.Request) {
+		b, e := readLimited(w, r)
+		if e != nil {
+			http.Error(w, "invalid upload", 400)
+			return
+		}
+		name := r.URL.Query().Get("name")
+		if _, e = analysis.Member(b, "[Content_Types].xml", 1<<20); e != nil {
+			http.Error(w, "invalid 3MF", 400)
+			return
+		}
+		v, e := c.Upload(r.Context(), name, b)
+		if e != nil {
+			http.Error(w, "upload failed", 502)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(v)
+	})
+	mux.HandleFunc("GET /files/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var id int
+		if _, e := fmt.Sscanf(r.PathValue("id"), "%d", &id); e != nil || id < 1 || fmt.Sprint(id) != r.PathValue("id") {
+			http.Error(w, "invalid ID", 400)
+			return
+		}
+		b, e := c.Download(r.Context(), id)
+		if e != nil {
+			http.Error(w, "download failed", 502)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%d.3mf\"", id))
+		w.Write(b)
+	})
+	outer := protect(mux, token)
+	addr := os.Getenv("LISTEN_ADDR")
+	if addr == "" {
+		addr = ":8080"
+	}
+	srv := &http.Server{Addr: addr, Handler: outer, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 120 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 60 * time.Second}
+	log.Fatal(srv.ListenAndServe())
+}
+func newMCPServer(c *bambuddy.Client) *mcp.Server {
 	gate := &sliceGate{}
-	s := mcp.NewServer(&mcp.Implementation{Name: "bambuddy-mcp", Version: "0.7.0"}, nil)
+	s := mcp.NewServer(&mcp.Implementation{Name: "bambuddy-mcp", Version: "0.8.0"}, nil)
 	registerLibrary(s, c)
 	mcp.AddTool(s, &mcp.Tool{Name: "list_profiles", Description: "List available slicer presets; optional exact printer ID filter; use local or standard references for slice_model"}, func(ctx context.Context, _ *mcp.CallToolRequest, in ProfileFilter) (*mcp.CallToolResult, Output, error) {
 		v, e := c.JSON(ctx, "GET", "/slicer/presets", nil)
@@ -64,8 +113,8 @@ func main() {
 		}
 		return nil, Output{v}, e
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "slice_model", Description: "Slice a 3MF with embedded settings, no auto arrangement or orientation. Requires matching local or standard preset references. Does not print."}, func(ctx context.Context, _ *mcp.CallToolRequest, in Slice) (*mcp.CallToolResult, Output, error) {
-		if in.ID < 1 || in.Plate < 0 || !validPreset(in.Printer) || !validPreset(in.Process) || len(in.Filaments) == 0 || len(in.Filaments) > 32 {
+	mcp.AddTool(s, &mcp.Tool{Name: "slice_model", Description: "Slice a library 3MF. Supply legacy explicit references for embedded-settings mode, or resolution with ordered spool IDs and optional explicit per-spool references to apply resolved presets. Returns a job ID. Inspect the completed output with validate_slice_filament_profiles. Slicing only."}, func(ctx context.Context, _ *mcp.CallToolRequest, in Slice) (*mcp.CallToolResult, Output, error) {
+		if in.ID < 1 || in.Plate < 0 || !validPreset(in.Printer) || !validPreset(in.Process) || len(in.Filaments) > 32 || (in.Resolution == nil && len(in.Filaments) == 0) || (in.Resolution != nil && len(in.Filaments) != 0) {
 			return nil, Output{}, fmt.Errorf("invalid slice parameters")
 		}
 		for _, p := range in.Filaments {
@@ -80,7 +129,22 @@ func main() {
 		if _, e = analysis.Member(data, "Metadata/project_settings.config", 8<<20); e != nil {
 			return nil, Output{}, fmt.Errorf("embedded project settings required: %w", e)
 		}
-		v, e := gate.submit(ctx, c, fmt.Sprintf("/library/files/%d/slice", in.ID), map[string]any{"plate": in.Plate, "printer_preset": in.Printer, "process_preset": in.Process, "filament_presets": in.Filaments, "use_embedded_settings": true, "export_3mf": true, "auto_arrange": false, "auto_orient": false})
+		embedded := in.Resolution == nil
+		var resolved []resolvedSpool
+		if in.Resolution != nil {
+			var err error
+			resolved, err = resolveSpools(ctx, c, *in.Resolution, in.Printer)
+			if err != nil {
+				return nil, Output{}, err
+			}
+			for _, r := range resolved {
+				in.Filaments = append(in.Filaments, r.Reference)
+			}
+		}
+		v, e := gate.submit(ctx, c, fmt.Sprintf("/library/files/%d/slice", in.ID), map[string]any{"plate": in.Plate, "printer_preset": in.Printer, "process_preset": in.Process, "filament_presets": in.Filaments, "use_embedded_settings": embedded, "export_3mf": true, "auto_arrange": false, "auto_orient": false})
+		if job, ok := v.(map[string]any); e == nil && ok && resolved != nil {
+			job["resolved_filaments"] = resolved
+		}
 		return nil, Output{v}, e
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "get_slice_status", Description: "Poll a slice job by job ID"}, func(ctx context.Context, _ *mcp.CallToolRequest, in ID) (*mcp.CallToolResult, Output, error) {
@@ -132,57 +196,20 @@ func main() {
 	registerInventory(s, c)
 	registerProfileManagement(s, c)
 	registerPresetImportValidation(s, c)
-	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
-	mux := http.NewServeMux()
-	mux.Handle("/mcp", handler)
-	// Explicit authenticated binary transfer, independent of MCP tool result size.
-	mux.HandleFunc("POST /files", func(w http.ResponseWriter, r *http.Request) {
-		b, e := readLimited(w, r)
-		if e != nil {
-			http.Error(w, "invalid upload", 400)
-			return
-		}
-		name := r.URL.Query().Get("name")
-		if _, e = analysis.Member(b, "[Content_Types].xml", 1<<20); e != nil {
-			http.Error(w, "invalid 3MF", 400)
-			return
-		}
-		v, e := c.Upload(r.Context(), name, b)
-		if e != nil {
-			http.Error(w, "upload failed", 502)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(v)
-	})
-	mux.HandleFunc("GET /files/{id}", func(w http.ResponseWriter, r *http.Request) {
-		var id int
-		if _, e := fmt.Sscanf(r.PathValue("id"), "%d", &id); e != nil || id < 1 || fmt.Sprint(id) != r.PathValue("id") {
-			http.Error(w, "invalid ID", 400)
-			return
-		}
-		b, e := c.Download(r.Context(), id)
-		if e != nil {
-			http.Error(w, "download failed", 502)
-			return
-		}
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%d.3mf\"", id))
-		w.Write(b)
-	})
-	outer := protect(mux, token)
-	addr := os.Getenv("LISTEN_ADDR")
-	if addr == "" {
-		addr = ":8080"
-	}
-	srv := &http.Server{Addr: addr, Handler: outer, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 120 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 60 * time.Second}
-	log.Fatal(srv.ListenAndServe())
+	registerSpoolResolution(s, c)
+	registerAMS(s, c)
+	return s
 }
+
 func settings(ctx context.Context, c *bambuddy.Client, id int) (map[string]json.RawMessage, error) {
 	b, e := c.Download(ctx, id)
 	if e != nil {
 		return nil, e
 	}
+	return projectSettings(b)
+}
+
+func projectSettings(b []byte) (map[string]json.RawMessage, error) {
 	p, e := analysis.Member(b, "Metadata/project_settings.config", 8<<20)
 	if e != nil {
 		return nil, e
