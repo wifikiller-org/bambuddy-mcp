@@ -77,11 +77,18 @@ func locateModelNode(raw []byte, target ModelTarget) (scopedNode, error) {
 			match := false
 			switch {
 			case n == 2 && target.PlateID != "" && e.Name == (xml.Name{Local: "plate"}):
+				ids := 0
+				id := ""
 				for _, m := range current.children {
-					if attribute(m.element, "key") == "plater_id" && attribute(m.element, "value") == target.PlateID {
-						found = append(found, current)
+					if attribute(m.element, "key") == "plater_id" {
+						ids++
+						id = attribute(m.element, "value")
 					}
 				}
+				if ids != 1 || id == "" {
+					return scopedNode{}, fmt.Errorf("plate must have exactly one plater_id")
+				}
+				match = id == target.PlateID
 			case n == 2 && target.PartID == "" && target.PlateID == "" && e.Name == (xml.Name{Local: "object"}):
 				match = attribute(e, "id") == target.ObjectID
 			case n == 3 && target.PartID != "" && e.Name == (xml.Name{Local: "part"}) && stack[1].start.Name == (xml.Name{Local: "object"}):
