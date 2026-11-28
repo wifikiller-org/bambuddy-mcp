@@ -19,3 +19,21 @@ evidence independently of any database commit.
 
 References are the [inventory route](https://github.com/maziggy/bambuddy/blob/v1.3.2/backend/app/api/routes/inventory.py)
 and [printer route](https://github.com/maziggy/bambuddy/blob/v1.3.2/backend/app/api/routes/printers.py).
+
+## Original filament profile import
+
+The 1.3.2 JSON create and multipart import routes require `settings:update`,
+which the API-key allowlist excludes. The existing importer can resolve base
+settings during upload. A narrow `local_filament_presets:import` API-key grant
+should cover only a filament import route, never general settings writes.
+A dry run should identify exact names, hashes, target printer constraints
+and dependencies. Writing should require an explicit expected absence or
+revision for every name and an atomic batch transaction. Return original
+and resolved settings separately, with stable IDs and a readback endpoint;
+existing profiles should require a separate explicit replacement capability.
+The ordinary read scope can verify the original and resolved JSON after commit.
+A single-key workflow can then reuse existing verified inventory assignment and
+product default tools independently.
+
+References are the [local preset routes](https://github.com/maziggy/bambuddy/blob/v1.3.2/backend/app/api/routes/local_presets.py)
+and [API-key allowlist](https://github.com/maziggy/bambuddy/blob/v1.3.2/backend/app/core/auth.py).

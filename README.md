@@ -123,8 +123,9 @@ effects could support explicit MCP assignment in a future version.
 ### Server and hardware status
 
 - `get_server_info` describes the built version, exact tool inventory,
-  and selected upstream read probes. Sidecar health and version are unknown
-  when BamBuddy supplies only catalog evidence.
+  and selected upstream read probes. When the process catalog supplies a
+  preset, a read-only profile-resolution probe checks sidecar reachability.
+  Sidecar version is unknown in BamBuddy 1.3.2.
 - `get_printer_status` reports BamBuddy's connected snapshot by `printer_id`.
   Offline printers return no live hardware or job values.
 - `get_printer_configuration` reports allowlisted stored hardware properties
@@ -171,3 +172,16 @@ and `operation` (`assign` or `unassign`) to see current inventory and
 telemetry conflicts. An optional single-spool Slicer plan is checked against
 the target printer. This tool reads only and exposes reasons such as stale
 telemetry, busy/unknown printer state or conflicting assignments.
+
+### Filament attachment preflight
+
+`preview_filament_profile_attachment` accepts an authorized ChatGPT file
+when the connector supplies file parameters. It reports declared compatible
+printers, parent candidates and existing name conflicts. After signed-in UI
+import, supply `verify_local_preset_id` and the same attachment for readback.
+Existing base64 tools remain available. Preserve exact exports and verify the
+stored profile before associating an inventory spool or setting defaults.
+See [upstream API changes](docs/upstream-api.md) for the required write scope.
+
+See the [complete MCP tool inventory](docs/mcp-tools.md) and the
+[deployment guide and scope matrix](docs/deployment.md).

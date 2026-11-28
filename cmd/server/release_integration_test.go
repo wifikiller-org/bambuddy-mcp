@@ -1,0 +1,131 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/wifikiller-org/bambuddy-mcp/internal/analysis"
+	"github.com/wifikiller-org/bambuddy-mcp/internal/bambuddy"
+)
+
+func TestReleaseToolContractsAndVerifiedProjectWrite(t *testing.T) {
+	original := projectFixture(t, map[string]string{analysis.ModelSettingsMember: `<config><object id="1"><metadata key="wall_loops" value="2"/></object></config>`})
+	var mu sync.Mutex
+	var stored []byte
+	posts := 0
+	failReadback := false
+	handler := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-API-Key") != "test" {
+			t.Error("missing key")
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.URL.Path {
+		case "/api/v1/updates/version":
+			fmt.Fprint(w, `{"version":"1.3.2"}`)
+		case "/api/v1/printers/":
+			fmt.Fprint(w, `[]`)
+		case "/api/v1/slicer/presets":
+			fmt.Fprint(w, `{}`)
+		case "/api/v1/library/files/1":
+			fmt.Fprint(w, `{"id":1,"filename":"original.3mf"}`)
+		case "/api/v1/library/files/1/download":
+			w.Write(original)
+		case "/api/v1/library/files/2":
+			fmt.Fprint(w, `{"id":2,"filename":"edited.3mf"}`)
+		case "/api/v1/library/files/2/download":
+			if failReadback {
+				w.WriteHeader(503)
+				return
+			}
+			w.Write(stored)
+		case "/api/v1/library/files":
+			if r.Method != "POST" {
+				t.Error("expected upload")
+				w.WriteHeader(405)
+				return
+			}
+			file, header, err := r.FormFile("file")
+			if err != nil {
+				t.Error(err)
+				w.WriteHeader(400)
+				return
+			}
+			defer file.Close()
+			if header.Filename != "edited.3mf" {
+				t.Errorf("unexpected name %q", header.Filename)
+			}
+			stored, err = io.ReadAll(file)
+			if err != nil {
+				t.Error(err)
+				w.WriteHeader(400)
+				return
+			}
+			posts++
+			fmt.Fprint(w, `{"id":2,"filename":"edited.3mf"}`)
+		default:
+			t.Errorf("unexpected endpoint %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer handler.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	st, ct := mcp.NewInMemoryTransports()
+	server := newMCPServer(bambuddy.New(handler.URL, "test"))
+	ss, err := server.Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "release-test", Version: "1"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	call := func(name string, in map[string]any, wantError bool) *mcp.CallToolResult {
+		t.Helper()
+		v, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: in})
+		if err != nil || v.IsError != wantError {
+			if v != nil {
+				for _, content := range v.Content {
+					if msg, ok := content.(*mcp.TextContent); ok {
+						t.Log(msg.Text)
+					}
+				}
+			}
+			t.Fatalf("%s: %v %v", name, v, err)
+		}
+		return v
+	}
+	call("get_server_info", nil, false)
+	ref, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: "bambuddy://library/1"})
+	if err != nil || len(ref.Contents) != 1 || !bytes.Equal(ref.Contents[0].Blob, original) {
+		t.Fatalf("resource: %v %v", ref, err)
+	}
+	args := map[string]any{"id": 1, "changes": map[string]int{"wall_loops": 3}}
+	call("preview_3mf_changes", args, false)
+	call("preview_model_settings_changes", map[string]any{"id": 1, "target": map[string]string{"object_id": "1"}, "key": "wall_loops", "value": 3}, false)
+	args["filename"] = "edited.3mf"
+	args["expected_source_sha256"] = "stale"
+	call("patch_3mf_settings", args, true)
+	args["expected_source_sha256"] = digest(original)
+	call("patch_3mf_settings", args, false)
+	mu.Lock()
+	failReadback = true
+	mu.Unlock()
+	call("patch_3mf_settings", args, true)
+	mu.Lock()
+	defer mu.Unlock()
+	if posts != 2 || bytes.Equal(stored, original) {
+		t.Fatalf("expected one POST per attempted write and distinct bytes; got %d", posts)
+	}
+}

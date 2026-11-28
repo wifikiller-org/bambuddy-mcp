@@ -198,11 +198,15 @@ func validatePresetArchive(ctx context.Context, c inventoryClient, in PresetArch
 			}
 		}
 	}
+	details, err := presetDependencies(names, groups)
+	if err != nil {
+		return nil, err
+	}
 	profileNames := make([]string, 0, len(names))
 	for _, original := range names {
 		profileNames = append(profileNames, original.Name)
 	}
-	return map[string]any{"profile_names": profileNames, "name_conflicts": conflicts, "valid": len(conflicts) == 0}, nil
+	return map[string]any{"profile_names": profileNames, "name_conflicts": conflicts, "valid": len(conflicts) == 0, "profile_details": details}, nil
 }
 
 type PresetReadback struct {

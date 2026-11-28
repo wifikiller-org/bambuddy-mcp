@@ -41,6 +41,20 @@ func TestProbeDistinguishesPermissionAndMissingEndpoint(t *testing.T) {
 	}
 }
 
+func TestSlicerProbeUsesReadOnlyProfileResolution(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Path != "/api/v1/slicer/preset-values" || r.URL.Query().Get("id") != "0.2 #A1" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
+		}
+		fmt.Fprint(w, `{"resolved":true,"reason":"ok"}`)
+	}))
+	defer s.Close()
+	catalog := statusCatalog{Standard: map[string][]slicerPreset{"process": {{ID: "0.2 #A1"}}}}
+	got := probeSlicer(context.Background(), bambuddy.New(s.URL, "key"), catalog)
+	if got["availability"] != "reachable_for_profile_resolution" || got["version"] != nil {
+		t.Fatalf("%v", got)
+	}
+}
 func TestStatusCatalogIgnoresStatusStrings(t *testing.T) {
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"standard":{"printer":[{"id":"A1"}]},"cloud_status":"not_logged_in","orca_cloud_status":"disabled"}`)
