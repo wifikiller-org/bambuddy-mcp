@@ -65,6 +65,12 @@ func prepareProjectChanges(data []byte, changes map[string]any) ([]analysis.Sett
 		}
 		updated, _ := json.Marshal(value)
 		before := cfg[key]
+		if before != nil {
+			var scalar *string
+			if json.Unmarshal(before, &scalar) != nil || scalar == nil {
+				return nil, nil, fmt.Errorf("%s has a non-string embedded value; editing vectors or other representations is unsupported", key)
+			}
+		}
 		if bytes.Equal(before, updated) {
 			continue
 		}
