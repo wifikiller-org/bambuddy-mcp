@@ -67,3 +67,25 @@ the permission rejection immediately.
 Supporting direct import with one key requires an upstream narrowly scoped
 local-preset permission, an atomic create-if-absent path for each name, and
 raw original-setting readback independent of inherited values.
+
+### Spool-aware slicing
+
+- `resolve_spool_filament_profile` previews Slicer references for 1–32
+  ordered positions using a printer Slicer reference, BamBuddy model and
+  nozzle diameter. For each spool it checks explicit selection, nozzle
+  override, general association, product default, then opt-in Generic.
+  Ambiguous, incompatible and incomplete selections stop resolution.
+- `slice_model` accepts the same `resolution` object alongside `printer`
+  and `process`. Use either `resolution` or legacy `filaments`. In spool
+  mode the selected presets take precedence over the input file's embedded
+  settings. The output includes the ordered plan alongside the job ID.
+- `validate_slice_filament_profiles` reads the resulting library 3MF and
+  compares embedded names and nozzle data with the plan. It reports
+  available embedded material, temperature, flow, cooling, retraction
+  and static pressure advance. Use `inspect_model_settings` for recorded
+  object/part overrides. Exact inheritance provenance, effective values
+  beyond the file evidence and printer K calibration remain unverified.
+
+Keep Slicer references ({source, id}), numeric local preset IDs and stored
+BamBuddy spool filament references distinct. Catalog entries require scoped
+compatibility metadata or a matching model-and-nozzle suffix.
