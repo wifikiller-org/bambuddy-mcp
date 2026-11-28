@@ -139,3 +139,16 @@ MCP resource client to fetch files up to 4 MiB or the existing bearer-protected
 The MCP URI by itself does not create a ChatGPT Library file or a browser
 download. Verify ChatGPT support in the deployed client. The authenticated
 HTTP route works with an HTTP client that supplies the existing MCP bearer.
+
+### Global 3MF project settings
+
+Use `validate_3mf`, then `preview_3mf_changes` with an unsliced library ID
+and typed settings, for example `{"wall_loops":3,"sparse_infill_density":20}`.
+Pass that plan's source hash and an explicit new filename to
+`patch_3mf_settings`. The copy is uploaded and read back byte for byte.
+All ZIP entries outside the global settings member are copied verbatim.
+Use the normal slicing workflow to choose printer, process and filament
+presets. Direct profile, nozzle, temperature and cooling rewrites are
+outside the project editor's allowlist. Existing G-code yields a rejection.
+See the [Bambu Studio process schema](https://github.com/bambulab/BambuStudio/blob/master/src/libslic3r/PrintConfig.hpp)
+for the underlying setting families.
