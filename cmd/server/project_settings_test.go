@@ -3,6 +3,8 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
+	"slices"
 
 	"testing"
 
@@ -78,5 +80,28 @@ func TestProjectUsesSerializedTokensAndPreservesVectors(t *testing.T) {
 		if _, _, err = prepareProjectChanges(original, map[string]any{key: tc[1]}); err == nil {
 			t.Fatalf("accepted obsolete %s", tc[1])
 		}
+	}
+}
+
+func TestProjectRecordsProcessOverridesWithoutTouchingOtherPresets(t *testing.T) {
+	data := projectFixture(t, map[string]string{analysis.ProjectSettingsMember: `{"wall_loops":"2","different_settings_to_system":["\"custom; key\";\"wall_loops\"","filament","machine"]}`})
+	_, edited, err := prepareProjectChanges(data, map[string]any{"wall_loops": 3, "brim_width": 6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := analysis.OpenProjectArchive(edited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := analysis.ReadProjectConfig(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	if err = json.Unmarshal(cfg["different_settings_to_system"], &got); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, []string{`"custom; key";"wall_loops";brim_width`, "filament", "machine"}) {
+		t.Fatal(got)
 	}
 }

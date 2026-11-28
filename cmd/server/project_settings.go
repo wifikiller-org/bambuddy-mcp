@@ -80,6 +80,9 @@ func prepareProjectChanges(data []byte, changes map[string]any) ([]analysis.Sett
 	if len(plan) == 0 {
 		return plan, nil, nil
 	}
+	if err = recordProcessOverrides(cfg, plan); err != nil {
+		return nil, nil, err
+	}
 	encoded, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return nil, nil, err
@@ -167,4 +170,96 @@ func registerProjectSettings(s *mcp.Server, c *bambuddy.Client) {
 		result, err := saveProjectCopy(ctx, c, in.ID, sourceName, in.Name, edited)
 		return nil, Output{result}, err
 	})
+}
+
+// The first entry is the process preset's escaped list. Keep every existing
+// byte of that list and all other preset entries while appending simple keys.
+func recordProcessOverrides(cfg map[string]json.RawMessage, changes []analysis.SettingChange) error {
+	const key = "different_settings_to_system"
+	var groups []json.RawMessage
+	if raw, ok := cfg[key]; ok {
+		if json.Unmarshal(raw, &groups) != nil || len(groups) < 1 {
+			return fmt.Errorf("invalid process override metadata")
+		}
+	} else {
+		var filaments []json.RawMessage
+		if raw, ok := cfg["filament_settings_id"]; ok && json.Unmarshal(raw, &filaments) != nil {
+			return fmt.Errorf("invalid embedded filament list")
+		}
+		groups = make([]json.RawMessage, len(filaments)+2)
+		for i := range groups {
+			groups[i] = json.RawMessage(`""`)
+		}
+	}
+	var process *string
+	if json.Unmarshal(groups[0], &process) != nil || process == nil {
+		return fmt.Errorf("invalid escaped process override list")
+	}
+	existing, err := processOverrideKeys(*process)
+	if err != nil {
+		return err
+	}
+	value := *process
+	for _, change := range changes {
+		if existing[change.Key] {
+			continue
+		}
+		if value != "" {
+			value += ";"
+		}
+		value += change.Key
+	}
+	groups[0], _ = json.Marshal(value)
+	cfg[key], err = json.Marshal(groups)
+	return err
+}
+
+func processOverrideKeys(input string) (map[string]bool, error) {
+	keys := map[string]bool{}
+	for rest := input; ; {
+		rest = strings.TrimLeft(rest, " \t")
+		if rest == "" {
+			return keys, nil
+		}
+		if rest[0] == '"' {
+			var key strings.Builder
+			closed := false
+			for i := 1; i < len(rest); i++ {
+				c := rest[i]
+				if c == '"' {
+					rest = strings.TrimLeft(rest[i+1:], " \t")
+					closed = true
+					break
+				}
+				if c == '\\' {
+					i++
+					if i == len(rest) {
+						break
+					}
+					c = rest[i]
+					if c == 'r' {
+						c = '\r'
+					} else if c == 'n' {
+						c = '\n'
+					}
+				}
+				key.WriteByte(c)
+			}
+			if !closed || (rest != "" && rest[0] != ';') {
+				return nil, fmt.Errorf("invalid escaped process override list")
+			}
+			keys[key.String()] = true
+			if rest == "" {
+				return keys, nil
+			}
+			rest = rest[1:]
+		} else {
+			word, tail, more := strings.Cut(rest, ";")
+			keys[word] = true
+			if !more {
+				return keys, nil
+			}
+			rest = tail
+		}
+	}
 }
