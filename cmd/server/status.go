@@ -101,6 +101,11 @@ func readPrinterStatus(ctx context.Context, c *bambuddy.Client, id int) (any, er
 	return out, nil
 }
 
+type statusCatalog struct {
+	Standard map[string][]slicerPreset `json:"standard"`
+	Local    map[string][]slicerPreset `json:"local"`
+}
+
 func registerStatus(s *mcp.Server, c *bambuddy.Client) {
 	mcp.AddTool(s, &mcp.Tool{Name: "get_server_info", Description: "Read MCP build version and registered tools. Probe BamBuddy version and selected read permissions with short deadlines. A Slicer catalog does not prove the sidecar is reachable or identify its version.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, _ Empty) (*mcp.CallToolResult, Output, error) {
 		names, err := serverToolNames(ctx, s)
@@ -111,14 +116,14 @@ func registerStatus(s *mcp.Server, c *bambuddy.Client) {
 			Version string `json:"version"`
 		}
 		var printers json.RawMessage
-		var catalog slicerCatalog
+		var catalog statusCatalog
 		api := probe(ctx, c, "/updates/version", &version)
 		printerRead := probe(ctx, c, "/printers/", &printers)
 		presets := probe(ctx, c, "/slicer/presets", &catalog)
 		return nil, Output{map[string]any{"mcp_version": serverVersion(), "tool_count": len(names), "tools": names,
 			"bambuddy_version": version.Version, "version_endpoint": api,
 			"read_probes":         map[string]any{"printers": printerRead, "slicer_catalog": presets},
-			"slicer":              map[string]any{"standard_presets_listed": len(catalog["standard"]["printer"]) > 0, "availability": "unverified", "version": nil},
+			"slicer":              map[string]any{"standard_presets_listed": len(catalog.Standard["printer"]) > 0, "availability": "unverified", "version": nil},
 			"permission_evidence": "Read probes only; write permissions are unverified"}}, nil
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "get_printer_status", Description: "Read current job, progress, temperatures, nozzle, AMS and external tray from BamBuddy for a printer ID. Offline responses omit live values. Missing hardware values are unknown.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AMSPrinter) (*mcp.CallToolResult, Output, error) {
@@ -137,6 +142,6 @@ func registerStatus(s *mcp.Server, c *bambuddy.Client) {
 		if err != nil || row["id"] != float64(in.PrinterID) {
 			return nil, Output{}, fmt.Errorf("unexpected printer configuration identity")
 		}
-		return nil, Output{map[string]any{"source": "stored", "configuration": pickProfile(row, []string{"id", "name", "model", "nozzle_diameter", "nozzle_type", "bed_type", "enabled", "location", "has_ams"})}}, nil
+		return nil, Output{map[string]any{"source": "stored", "configuration": pickProfile(row, []string{"id", "name", "model", "nozzle_count", "is_active", "location"})}}, nil
 	})
 }
