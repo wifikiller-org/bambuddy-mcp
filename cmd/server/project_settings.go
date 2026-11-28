@@ -15,8 +15,8 @@ import (
 )
 
 type ProjectChanges struct {
-	ID      int                        `json:"id" jsonschema:"Unsliced library 3MF ID"`
-	Changes map[string]json.RawMessage `json:"changes" jsonschema:"Allowlisted global process settings with typed values. Infill uses percentage points; heights in mm."`
+	ID      int            `json:"id" jsonschema:"Unsliced library 3MF ID"`
+	Changes map[string]any `json:"changes" jsonschema:"Allowlisted global process settings with typed values. Infill uses percentage points; heights in mm."`
 }
 
 type ProjectWrite struct {
@@ -27,7 +27,7 @@ type ProjectWrite struct {
 
 func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 
-func prepareProjectChanges(data []byte, changes map[string]json.RawMessage) ([]analysis.SettingChange, []byte, error) {
+func prepareProjectChanges(data []byte, changes map[string]any) ([]analysis.SettingChange, []byte, error) {
 	if len(changes) == 0 || len(changes) > 32 {
 		return nil, nil, fmt.Errorf("provide 1–32 changes")
 	}
@@ -52,7 +52,11 @@ func prepareProjectChanges(data []byte, changes map[string]json.RawMessage) ([]a
 	sort.Strings(keys)
 	plan := []analysis.SettingChange{}
 	for _, key := range keys {
-		value, err := analysis.EncodeProcessSetting(key, changes[key])
+		raw, err := json.Marshal(changes[key])
+		if err != nil {
+			return nil, nil, fmt.Errorf("invalid value for %s: %w", key, err)
+		}
+		value, err := analysis.EncodeProcessSetting(key, raw)
 		if err != nil {
 			return nil, nil, err
 		}
