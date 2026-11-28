@@ -187,6 +187,7 @@ func newMCPServer(c *bambuddy.Client) *mcp.Server {
 	registerStatus(s, c)
 	registerExport(s, c)
 	registerProjectSettings(s, c)
+	registerModelPatch(s, c)
 	return s
 }
 

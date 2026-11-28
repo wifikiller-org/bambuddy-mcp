@@ -152,3 +152,16 @@ presets. Direct profile, nozzle, temperature and cooling rewrites are
 outside the project editor's allowlist. Existing G-code yields a rejection.
 See the [Bambu Studio process schema](https://github.com/bambulab/BambuStudio/blob/master/src/libslic3r/PrintConfig.hpp)
 for the underlying setting families.
+
+### Scoped model and plate settings
+
+Read IDs with `inspect_model_settings`. Call `preview_model_settings_changes`
+with the source ID, exact object and optional part ID, or exact plate ID.
+For supported model scopes, set wall/shell and infill overrides or an existing
+one-based filament position. Plate scope supports `bed_type`. Use
+`remove: true` to remove a supported explicit override and restore inheritance.
+Apply with `patch_model_settings`, the preview hash and a new filename.
+The byte-preserving XML edit targets only the selected metadata element.
+Other scope/setting combinations are rejected. Use `compare_model_settings`
+afterward and slice the new copy to evaluate effective settings.
+See the [Bambu 3MF implementation](https://github.com/bambulab/BambuStudio/blob/master/src/libslic3r/Format/bbs_3mf.cpp).
