@@ -45,9 +45,11 @@ type amsSlot struct {
 }
 
 type amsSnapshot struct {
-	Connected bool       `json:"connected"`
-	Slots     []*amsSlot `json:"slots"`
-	Nozzles   []struct {
+	State         string     `json:"state,omitempty"`
+	LastAMSUpdate float64    `json:"last_ams_update,omitempty"`
+	Connected     bool       `json:"connected"`
+	Slots         []*amsSlot `json:"slots"`
+	Nozzles       []struct {
 		Diameter string `json:"nozzle_diameter"`
 	} `json:"nozzles"`
 }
@@ -75,7 +77,14 @@ func readAMSSlots(ctx context.Context, c *bambuddy.Client, printerID int) (amsSn
 		return out, fmt.Errorf("unexpected printer status ID")
 	}
 	out.Connected = status.Connected
-	out.Nozzles = status.Nozzles
+	if status.Connected {
+		out.State = status.State
+		out.LastAMSUpdate = status.LastAMSUpdate
+		out.Nozzles = status.Nozzles
+	} else {
+		status.Units = nil
+		status.External = nil
+	}
 	out.Slots = []*amsSlot{}
 	index := map[slotAddress]*amsSlot{}
 	units := map[int]bool{}

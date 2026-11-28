@@ -165,3 +165,9 @@ The byte-preserving XML edit targets only the selected metadata element.
 Other scope/setting combinations are rejected. Use `compare_model_settings`
 afterward and slice the new copy to evaluate effective settings.
 See the [Bambu 3MF implementation](https://github.com/bambulab/BambuStudio/blob/master/src/libslic3r/Format/bbs_3mf.cpp).
+
+Use `preview_ams_assignment` with exact `printer_id`, `slot`, `spool_id`
+and `operation` (`assign` or `unassign`) to see current inventory and
+telemetry conflicts. An optional single-spool Slicer plan is checked against
+the target printer. This tool reads only and exposes reasons such as stale
+telemetry, busy/unknown printer state or conflicting assignments.
