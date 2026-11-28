@@ -37,7 +37,7 @@ func main(){
  u,e:=url.Parse(base);if e!=nil||u.Host==""||u.User!=nil||u.RawQuery!=""||u.Fragment!=""||(u.Scheme!="http"&&u.Scheme!="https")||len(key)==0||len(token)<32{log.Fatal("configure BAMBUDDY_URL, BAMBUDDY_API_KEY and MCP_TOKEN (at least 32 characters)")}
  c:=bambuddy.New(base,key)
  gate:=&sliceGate{}
- s:=mcp.NewServer(&mcp.Implementation{Name:"bambuddy-mcp",Version:"0.6.0"},nil)
+ s:=mcp.NewServer(&mcp.Implementation{Name:"bambuddy-mcp",Version:"0.7.0"},nil)
  registerLibrary(s,c)
  mcp.AddTool(s,&mcp.Tool{Name:"list_profiles",Description:"List available slicer presets; optional exact printer ID filter; use local or standard references for slice_model"},func(ctx context.Context,_ *mcp.CallToolRequest,in ProfileFilter)(*mcp.CallToolResult,Output,error){v,e:=c.JSON(ctx,"GET","/slicer/presets",nil);if e==nil&&in.Printer!=""{v=filterProfiles(v,in.Printer)};return nil,Output{v},e})
  mcp.AddTool(s,&mcp.Tool{Name:"slice_model",Description:"Slice a 3MF with embedded settings, no auto arrangement or orientation. Requires matching local or standard preset references. Does not print."},func(ctx context.Context,_ *mcp.CallToolRequest,in Slice)(*mcp.CallToolResult,Output,error){
@@ -55,6 +55,7 @@ func main(){
  registerJobCheck(s,c)
  registerImport(s,c)
  registerInventory(s,c)
+ registerProfileManagement(s,c)
  handler:=mcp.NewStreamableHTTPHandler(func(*http.Request)*mcp.Server{return s},&mcp.StreamableHTTPOptions{Stateless:true,JSONResponse:true})
  mux:=http.NewServeMux()
  mux.Handle("/mcp",handler)
