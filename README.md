@@ -73,7 +73,9 @@ raw original-setting readback independent of inherited values.
 - `resolve_spool_filament_profile` previews Slicer references for 1–32
   ordered positions using a printer Slicer reference, BamBuddy model and
   nozzle diameter. For each spool it checks explicit selection, nozzle
-  override, general association, product default, then opt-in Generic.
+  override, whole-model override, general association, product default,
+  then opt-in Generic. Product defaults also prefer exact-nozzle overrides
+  over whole-model overrides. Blank overrides fail rather than falling back.
   Ambiguous, incompatible and incomplete selections stop resolution.
 - `slice_model` accepts the same `resolution` object alongside `printer`
   and `process`. Use either `resolution` or legacy `filaments`. In spool
@@ -89,3 +91,5 @@ raw original-setting readback independent of inherited values.
 Keep Slicer references ({source, id}), numeric local preset IDs and stored
 BamBuddy spool filament references distinct. Catalog entries require scoped
 compatibility metadata or a matching model-and-nozzle suffix.
+Use BamBuddy's model code `X1C` for X1 Carbon; printer preset names may use
+`X1 Carbon`, while spool overrides and filament suffixes retain `X1C`.
