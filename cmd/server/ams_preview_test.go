@@ -159,3 +159,41 @@ func TestAMSPreviewProfileReadsAndTargetGates(t *testing.T) {
 		})
 	}
 }
+
+func TestAMSPreviewKeepsStoredKSeparateFromTrayTelemetry(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" {
+			t.Errorf("unexpected mutation %s", r.Method)
+		}
+		switch r.URL.Path {
+		case "/api/v1/printers/1/status":
+			fmt.Fprint(w, `{"id":1,"connected":true,"state":"IDLE","ams":[{"id":0,"tray":[{"id":0,"cali_idx":12,"k":0.019}]}]}`)
+		case "/api/v1/inventory/assignments":
+			fmt.Fprint(w, `[{"printer_id":1,"ams_id":0,"tray_id":0,"spool_id":3}]`)
+		case "/api/v1/inventory/spools/3":
+			fmt.Fprint(w, `{"material":"PETG"}`)
+		case "/api/v1/inventory/spools/3/k-profiles":
+			fmt.Fprint(w, `[{"printer_id":2,"cali_idx":77,"k_value":0.030},{"printer_id":1,"cali_idx":601,"k_value":0.025}]`)
+		default:
+			t.Errorf("unexpected endpoint %s", r.URL.Path)
+			w.WriteHeader(500)
+		}
+	}))
+	defer server.Close()
+	zero := 0
+	result, err := previewAMSAssignment(context.Background(), bambuddy.New(server.URL, "test"), AMSAssignmentPreview{
+		AMSPrinter: AMSPrinter{1}, Slot: explicitSlot{AMS: &zero, Tray: &zero}, SpoolID: 3, Operation: "assign",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := result.(map[string]any)
+	stored := preview["stored_k_assignments"].([]map[string]any)
+	if len(stored) != 1 || stored[0]["printer_id"] != float64(1) || stored[0]["cali_idx"] != float64(601) || stored[0]["k_value"] != 0.025 {
+		t.Fatalf("incorrect stored assignments: %v", stored)
+	}
+	tray := preview["current_slot"].(*amsSlot).Telemetry
+	if tray.CalibrationIndex == nil || *tray.CalibrationIndex != 12 || tray.K == nil || *tray.K != 0.019 {
+		t.Fatalf("incorrect independent tray evidence: %+v", tray)
+	}
+}
