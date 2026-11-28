@@ -79,21 +79,7 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(v)
 	})
-	mux.HandleFunc("GET /files/{id}", func(w http.ResponseWriter, r *http.Request) {
-		var id int
-		if _, e := fmt.Sscanf(r.PathValue("id"), "%d", &id); e != nil || id < 1 || fmt.Sprint(id) != r.PathValue("id") {
-			http.Error(w, "invalid ID", 400)
-			return
-		}
-		b, e := c.Download(r.Context(), id)
-		if e != nil {
-			http.Error(w, "download failed", 502)
-			return
-		}
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%d.3mf\"", id))
-		w.Write(b)
-	})
+	mux.HandleFunc("GET /files/{id}", func(w http.ResponseWriter, r *http.Request) { serveExport(c, w, r) })
 	outer := protect(mux, token)
 	addr := os.Getenv("LISTEN_ADDR")
 	if addr == "" {
@@ -199,6 +185,7 @@ func newMCPServer(c *bambuddy.Client) *mcp.Server {
 	registerSpoolResolution(s, c)
 	registerAMS(s, c)
 	registerStatus(s, c)
+	registerExport(s, c)
 	return s
 }
 
