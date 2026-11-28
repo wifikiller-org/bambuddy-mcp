@@ -14,7 +14,7 @@ type ModelPatch struct {
 	ID     int                  `json:"id" jsonschema:"Unsliced library 3MF ID"`
 	Target analysis.ModelTarget `json:"target" jsonschema:"Object ID, optionally part ID, or an exclusive plate ID from inspect_model_settings"`
 	Key    string               `json:"key" jsonschema:"Supported setting key at the requested scope"`
-	Value  json.RawMessage      `json:"value,omitempty" jsonschema:"Typed new value, or omit when removing an override"`
+	Value  any                  `json:"value,omitempty" jsonschema:"Typed new value, or omit when removing an override"`
 	Remove bool                 `json:"remove,omitempty" jsonschema:"Remove the explicit override and defer inheritance to the slicer"`
 }
 
@@ -29,7 +29,7 @@ func prepareModelPatch(data []byte, in ModelPatch) (map[string]any, []byte, erro
 	if (t.ObjectID == "") == (t.PlateID == "") || (t.PartID != "" && t.ObjectID == "") {
 		return nil, nil, fmt.Errorf("select exactly one object, part or plate")
 	}
-	if in.Remove == (len(in.Value) > 0) {
+	if in.Remove == (in.Value != nil) {
 		return nil, nil, fmt.Errorf("supply a value or request removal")
 	}
 	p, err := analysis.OpenProjectArchive(data)
@@ -52,7 +52,11 @@ func prepareModelPatch(data []byte, in ModelPatch) (map[string]any, []byte, erro
 	}
 	var newValue *string
 	if !in.Remove {
-		value, err := analysis.EncodeModelOverride(t, in.Key, in.Value, project)
+		rawValue, err := json.Marshal(in.Value)
+		if err != nil {
+			return nil, nil, fmt.Errorf("invalid override value: %w", err)
+		}
+		value, err := analysis.EncodeModelOverride(t, in.Key, rawValue, project)
 		if err != nil {
 			return nil, nil, err
 		}
