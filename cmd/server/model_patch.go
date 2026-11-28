@@ -96,8 +96,12 @@ func prepareModelPatch(data []byte, in ModelPatch) (map[string]any, []byte, erro
 	if len(diff.Differences) != 1 {
 		return nil, nil, fmt.Errorf("model comparison did not return exactly one override difference")
 	}
+	globalKey := in.Key
+	if t.PlateID != "" && in.Key == "bed_type" {
+		globalKey = "curr_bed_type"
+	}
 	return map[string]any{"source_sha256": digest(data), "target": t, "key": in.Key, "old_override": old, "new_override": newValue, "comparison": diff,
-		"global_value": project[in.Key], "effective_value": "requires slicing; missing overrides inherit according to Slicer scope"}, edited, nil
+		"global_value": project[globalKey], "effective_value": "requires slicing; missing overrides inherit according to Slicer scope"}, edited, nil
 }
 
 func registerModelPatch(s *mcp.Server, c *bambuddy.Client) {

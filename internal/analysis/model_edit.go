@@ -88,6 +88,9 @@ func locateModelNode(raw []byte, target ModelTarget) (scopedNode, error) {
 				match = attribute(stack[1].start, "id") == target.ObjectID && attribute(e, "id") == target.PartID
 			}
 			if match {
+				if int(decoder.InputOffset()) == from {
+					return scopedNode{}, fmt.Errorf("self-closing override target is unsupported")
+				}
 				found = append(found, current)
 			}
 			stack = stack[:n-1]
@@ -103,7 +106,10 @@ func EncodeModelOverride(target ModelTarget, key string, value json.RawMessage, 
 	if target.PlateID != "" {
 		var bed string
 		json.Unmarshal(value, &bed)
-		if key == "bed_type" && (bed == "Textured PEI Plate" || bed == "Smooth PEI Plate" || bed == "Cool Plate" || bed == "Engineering Plate") {
+		if bed == "Smooth PEI Plate" {
+			bed = "High Temp Plate"
+		}
+		if key == "bed_type" && (bed == "Textured PEI Plate" || bed == "High Temp Plate" || bed == "Cool Plate" || bed == "Engineering Plate") {
 			return bed, nil
 		}
 		return "", fmt.Errorf("plate scope supports bed_type with a known Bambu plate name")
@@ -129,7 +135,7 @@ func ReplaceModelOverride(raw []byte, target ModelTarget, key string, value *str
 	}
 	if target.PartID != "" {
 		kind := attribute(node.start, "subtype")
-		if kind != "normal_part" && kind != "modifier" {
+		if kind != "normal_part" && kind != "modifier_part" {
 			return nil, nil, fmt.Errorf("unsupported part subtype %q", kind)
 		}
 	}
