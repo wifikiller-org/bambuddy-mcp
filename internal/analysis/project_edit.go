@@ -1,0 +1,262 @@
+package analysis
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"path"
+	"strconv"
+	"strings"
+)
+
+const MaxEditable3MF = 32 << 20
+const ProjectSettingsMember = "Metadata/project_settings.config"
+
+type ProjectArchive struct {
+	zip     *zip.Reader
+	members map[string]*zip.File
+	Sliced  bool
+}
+
+func OpenProjectArchive(data []byte) (*ProjectArchive, error) {
+	if len(data) == 0 || len(data) > MaxEditable3MF {
+		return nil, fmt.Errorf("invalid editable 3MF size (maximum 32 MiB)")
+	}
+	r, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return nil, err
+	}
+	if len(r.File) > 4096 {
+		return nil, fmt.Errorf("too many ZIP members")
+	}
+	p := &ProjectArchive{zip: r, members: map[string]*zip.File{}}
+	seen := map[string]bool{}
+	var total uint64
+	for _, f := range r.File {
+		name := strings.TrimSuffix(f.Name, "/")
+		folded := strings.ToLower(name)
+		if name == "" || name == "." || name == ".." || strings.HasPrefix(name, "../") || name != path.Clean(name) ||
+			path.IsAbs(name) || strings.ContainsAny(name, "\\:\x00\r\n") || seen[folded] {
+			return nil, fmt.Errorf("invalid or duplicate ZIP member")
+		}
+		seen[folded] = true
+		if (!f.Mode().IsRegular() && !f.FileInfo().IsDir()) || f.Flags&1 != 0 || (f.Method != zip.Store && f.Method != zip.Deflate) || f.UncompressedSize64 > 128<<20 {
+			return nil, fmt.Errorf("unsupported ZIP member")
+		}
+		total += f.UncompressedSize64
+		if total > 256<<20 {
+			return nil, fmt.Errorf("expanded 3MF exceeds 256 MiB")
+		}
+		if strings.HasSuffix(folded, ".gcode") || strings.HasSuffix(folded, ".gcode.md5") || folded == "metadata/slice_info.config" || strings.HasSuffix(folded, ".gcode.gz") {
+			p.Sliced = true
+		}
+		p.members[f.Name] = f
+	}
+	for _, required := range []string{"[Content_Types].xml", "3D/3dmodel.model", ProjectSettingsMember} {
+		f := p.members[required]
+		if f == nil || !f.Mode().IsRegular() || f.UncompressedSize64 == 0 {
+			return nil, fmt.Errorf("missing required 3MF member %s", required)
+		}
+	}
+	return p, nil
+}
+
+func (p *ProjectArchive) Read(name string) ([]byte, error) {
+	f := p.members[name]
+	if f == nil || f.UncompressedSize64 > 8<<20 || !f.Mode().IsRegular() {
+		return nil, fmt.Errorf("missing or oversized %s", name)
+	}
+	r, err := f.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	b, err := io.ReadAll(io.LimitReader(r, (8<<20)+1))
+	if err != nil || len(b) > 8<<20 {
+		return nil, fmt.Errorf("invalid project member %s", name)
+	}
+	return b, nil
+}
+
+func (p *ProjectArchive) Verify() error {
+	for _, f := range p.zip.File {
+		r, err := f.Open()
+		if err != nil {
+			return err
+		}
+		n, err := io.Copy(io.Discard, io.LimitReader(r, int64(f.UncompressedSize64)+1))
+		r.Close()
+		if err != nil || n != int64(f.UncompressedSize64) {
+			return fmt.Errorf("invalid or corrupt 3MF member")
+		}
+	}
+	return nil
+}
+
+func (p *ProjectArchive) Replace(name string, data []byte) ([]byte, error) {
+	if p.Sliced {
+		return nil, fmt.Errorf("editing a sliced 3MF is unsupported; choose the source project")
+	}
+	if p.members[name] == nil || len(data) > 8<<20 {
+		return nil, fmt.Errorf("invalid replacement member")
+	}
+	for member := range p.members {
+		if strings.HasPrefix(strings.ToLower(member), "_xmlsignatures/") {
+			return nil, fmt.Errorf("editing signed packages is unsupported")
+		}
+	}
+	var out bytes.Buffer
+	w := zip.NewWriter(&out)
+	if err := w.SetComment(p.zip.Comment); err != nil {
+		return nil, err
+	}
+	for _, f := range p.zip.File {
+		if f.Name != name {
+			if err := w.Copy(f); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		header := f.FileHeader
+		header.CRC32 = 0
+		header.CompressedSize64 = 0
+		header.UncompressedSize64 = 0
+		dst, err := w.CreateHeader(&header)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = dst.Write(data); err != nil {
+			return nil, err
+		}
+	}
+	if err := w.Close(); err != nil {
+		return nil, err
+	}
+	if out.Len() > MaxEditable3MF {
+		return nil, fmt.Errorf("edited 3MF exceeds size limit")
+	}
+	return out.Bytes(), nil
+}
+
+type SettingChange struct {
+	Key    string          `json:"key"`
+	Before json.RawMessage `json:"before"`
+	After  json.RawMessage `json:"after"`
+}
+
+type settingRule struct {
+	unit     string
+	min, max float64
+	integer  bool
+	choices  string
+}
+
+var processRules = map[string]settingRule{
+	"layer_height":               {unit: "mm", min: .05, max: .64},
+	"initial_layer_print_height": {unit: "mm", min: .05, max: .64},
+	"wall_loops":                 {min: 0, max: 20, integer: true},
+	"top_shell_layers":           {min: 0, max: 50, integer: true},
+	"bottom_shell_layers":        {min: 0, max: 50, integer: true},
+	"sparse_infill_density":      {unit: "%", min: 0, max: 100},
+	"sparse_infill_pattern":      {choices: "grid gyroid honeycomb rectilinear cubic"},
+	"seam_position":              {choices: "nearest aligned back random"},
+	"initial_layer_speed":        {unit: "mm/s", min: 1, max: 500},
+	"default_acceleration":       {unit: "mm/s²", min: 1, max: 20000},
+	"brim_width":                 {unit: "mm", min: 0, max: 30},
+	"brim_type":                  {choices: "auto no_brim outer_only inner_only outer_and_inner"},
+	"enable_support":             {unit: "bool"},
+	"support_top_z_distance":     {unit: "mm", min: 0, max: 2},
+}
+
+func EncodeProcessSetting(key string, raw json.RawMessage) (string, error) {
+	r, ok := processRules[key]
+	if !ok {
+		return "", fmt.Errorf("unsupported process setting %q", key)
+	}
+	if r.choices != "" {
+		var choice string
+		if json.Unmarshal(raw, &choice) == nil && choice != "" {
+			for _, value := range strings.Fields(r.choices) {
+				if choice == value {
+					return choice, nil
+				}
+			}
+		}
+		return "", fmt.Errorf("%s requires one of %s", key, r.choices)
+	}
+	if r.unit == "bool" {
+		var b *bool
+		if json.Unmarshal(raw, &b) != nil || b == nil {
+			return "", fmt.Errorf("%s requires a boolean", key)
+		}
+		if *b {
+			return "1", nil
+		}
+		return "0", nil
+	}
+	var n *float64
+	if json.Unmarshal(raw, &n) != nil || n == nil || math.IsNaN(*n) || *n < r.min || *n > r.max || (r.integer && math.Trunc(*n) != *n) {
+		return "", fmt.Errorf("%s requires a number in %g–%g %s", key, r.min, r.max, r.unit)
+	}
+	suffix := ""
+	if r.unit == "%" {
+		suffix = "%"
+	}
+	return strconv.FormatFloat(*n, 'f', -1, 64) + suffix, nil
+}
+
+func ReadProjectConfig(p *ProjectArchive) (map[string]json.RawMessage, error) {
+	raw, err := p.Read(ProjectSettingsMember)
+	if err != nil {
+		return nil, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	first, err := decoder.Token()
+	if err != nil || first != json.Delim('{') {
+		return nil, fmt.Errorf("invalid project settings object")
+	}
+	cfg := map[string]json.RawMessage{}
+	for decoder.More() {
+		t, err := decoder.Token()
+		if err != nil {
+			return nil, err
+		}
+		k := t.(string)
+		if _, ok := cfg[k]; ok {
+			return nil, fmt.Errorf("duplicate project setting %q", k)
+		}
+		var v json.RawMessage
+		if err = decoder.Decode(&v); err != nil {
+			return nil, err
+		}
+		cfg[k] = v
+	}
+	if _, err = decoder.Token(); err != nil {
+		return nil, err
+	}
+	if _, err = decoder.Token(); err != io.EOF {
+		return nil, fmt.Errorf("trailing project settings data")
+	}
+	return cfg, nil
+}
+
+func LayerHeightCompatible(cfg map[string]json.RawMessage, height string) bool {
+	var nozzles []string
+	if json.Unmarshal(cfg["nozzle_diameter"], &nozzles) != nil || len(nozzles) == 0 {
+		return false
+	}
+	h, err := strconv.ParseFloat(height, 64)
+	if err != nil {
+		return false
+	}
+	for _, raw := range nozzles {
+		d, err := strconv.ParseFloat(raw, 64)
+		if err != nil || math.IsNaN(d) || math.IsInf(d, 0) || h > d*.8+1e-9 {
+			return false
+		}
+	}
+	return true
+}
