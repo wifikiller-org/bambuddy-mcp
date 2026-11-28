@@ -113,13 +113,18 @@ func TestMCPExportAndResourceVisibility(t *testing.T) {
 		if data["size"] != float64(size) || data["sha256"] != fmt.Sprintf("%x", sha256.Sum256(payload[:size])) {
 			t.Fatalf("metadata mismatch: %v", data)
 		}
-		linked := false
+		linked, fallback := false, false
 		for _, content := range result.Content {
+			if msg, ok := content.(*mcp.TextContent); ok && strings.Contains(msg.Text, data["sha256"].(string)) &&
+				strings.Contains(msg.Text, data["authenticated_http_path"].(string)) {
+				fallback = true
+			}
+
 			if link, ok := content.(*mcp.ResourceLink); ok && link.URI == uri {
 				linked = true
 			}
 		}
-		if linked != (id == 1) {
+		if !fallback || linked != (id == 1) {
 			t.Fatalf("resource link mismatch for %d", id)
 		}
 	}
