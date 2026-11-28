@@ -155,7 +155,7 @@ func ReplaceModelOverride(raw []byte, target ModelTarget, key string, value *str
 		if attribute(m.element, "key") != key {
 			continue
 		}
-		if old != nil || len(m.element.Attr) != 2 || !bytes.HasSuffix(raw[m.start:m.end], []byte("/>")) {
+		if old != nil || !plainOverrideAttributes(m.element) || !bytes.HasSuffix(raw[m.start:m.end], []byte("/>")) {
 			return nil, nil, fmt.Errorf("ambiguous or unsupported override element")
 		}
 		previous := attribute(m.element, "value")
@@ -179,4 +179,13 @@ func ReplaceModelOverride(raw []byte, target ModelTarget, key string, value *str
 	}
 	s.Write(raw[to:])
 	return s.Bytes(), old, nil
+}
+
+func plainOverrideAttributes(el xml.StartElement) bool {
+	if len(el.Attr) != 2 {
+		return false
+	}
+	a, b := el.Attr[0].Name, el.Attr[1].Name
+	key, value := xml.Name{Local: "key"}, xml.Name{Local: "value"}
+	return (a == key && b == value) || (a == value && b == key)
 }

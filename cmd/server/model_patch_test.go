@@ -66,3 +66,25 @@ func TestModelPatchRejectsAmbiguousPlateIdentity(t *testing.T) {
 		t.Fatal("ambiguous plate identity accepted")
 	}
 }
+
+func TestModelPatchPreservesUnknownAttributesAndRequiresObjectScopeForSinglePart(t *testing.T) {
+	data := projectFixture(t, map[string]string{
+		analysis.ProjectSettingsMember: `{"filament_settings_id":["PETG"]}`,
+		analysis.ModelSettingsMember:   `<config><object id="1"><metadata key="wall_loops" vendor="keep"/><part id="2" subtype="normal_part"><metadata value="1" key="extruder"/></part></object></config>`,
+	})
+	for _, in := range []ModelPatch{
+		{Target: analysis.ModelTarget{ObjectID: "1"}, Key: "wall_loops", Value: 3},
+		{Target: analysis.ModelTarget{ObjectID: "1"}, Key: "wall_loops", Remove: true},
+		{Target: analysis.ModelTarget{ObjectID: "1", PartID: "2"}, Key: "extruder", Value: 1},
+	} {
+		if _, _, err := prepareModelPatch(data, in); err == nil {
+			t.Fatalf("unexpected edit: %+v", in)
+		}
+	}
+	if _, _, err := prepareModelPatch(data, ModelPatch{Target: analysis.ModelTarget{ObjectID: "1"}, Key: "extruder", Value: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := prepareModelPatch(data, ModelPatch{Target: analysis.ModelTarget{ObjectID: "1", PartID: "2"}, Key: "extruder", Remove: true}); err != nil {
+		t.Fatal(err)
+	}
+}
