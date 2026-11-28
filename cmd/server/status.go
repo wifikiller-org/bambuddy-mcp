@@ -1,0 +1,142 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"runtime/debug"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/wifikiller-org/bambuddy-mcp/internal/bambuddy"
+)
+
+// Set from VERSION by the image build.
+var buildVersion string
+
+func serverVersion() string {
+	if buildVersion != "" {
+		return buildVersion
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "development"
+}
+
+func probe(ctx context.Context, c *bambuddy.Client, path string, out any) map[string]any {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	err := c.DecodeJSON(ctx, "GET", path, nil, out)
+	result := map[string]any{"state": "available"}
+	if err == nil {
+		return result
+	}
+	var response *bambuddy.HTTPError
+	if errors.As(err, &response) {
+		result["http_status"] = response.Status
+		result["state"] = "http_error"
+		if response.Status == 401 || response.Status == 403 {
+			result["state"] = "denied"
+		}
+		if response.Status == 404 {
+			result["state"] = "unavailable"
+		}
+	} else {
+		result["state"] = "unverified"
+	}
+	return result
+}
+
+func serverToolNames(ctx context.Context, s *mcp.Server) ([]string, error) {
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := s.Connect(ctx, st, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer ss.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "internal-tool-catalog", Version: serverVersion()}, nil)
+	cs, err := client.Connect(ctx, ct, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer cs.Close()
+	result := []string{}
+	for t, err := range cs.Tools(ctx, nil) {
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, t.Name)
+	}
+	return result, nil
+}
+
+func readPrinterStatus(ctx context.Context, c *bambuddy.Client, id int) (any, error) {
+	if id < 1 {
+		return nil, fmt.Errorf("positive printer ID required")
+	}
+	var status map[string]json.RawMessage
+	if err := c.DecodeJSON(ctx, "GET", fmt.Sprintf("/printers/%d/status", id), nil, &status); err != nil {
+		return nil, err
+	}
+	var returnedID int
+	var connected *bool
+	json.Unmarshal(status["id"], &returnedID)
+	json.Unmarshal(status["connected"], &connected)
+	if returnedID != id || connected == nil {
+		return nil, fmt.Errorf("printer status identity or connection state is missing")
+	}
+	out := map[string]any{"printer_id": id, "connected": *connected, "live": nil, "snapshot_source": "BamBuddy printer status"}
+	if !*connected {
+		return out, nil
+	}
+	live := map[string]json.RawMessage{}
+	for _, k := range []string{"state", "current_print", "progress", "remaining_time", "layer_num", "total_layers", "temperatures", "nozzles", "ams", "vt_tray", "last_ams_update", "awaiting_plate_clear", "current_plate_id", "nozzle_rack"} {
+		if v, ok := status[k]; ok {
+			live[k] = v
+		}
+	}
+	out["live"] = live
+	return out, nil
+}
+
+func registerStatus(s *mcp.Server, c *bambuddy.Client) {
+	mcp.AddTool(s, &mcp.Tool{Name: "get_server_info", Description: "Read MCP build version and registered tools. Probe BamBuddy version and selected read permissions with short deadlines. A Slicer catalog does not prove the sidecar is reachable or identify its version.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, _ Empty) (*mcp.CallToolResult, Output, error) {
+		names, err := serverToolNames(ctx, s)
+		if err != nil {
+			return nil, Output{}, err
+		}
+		var version struct {
+			Version string `json:"version"`
+		}
+		var printers json.RawMessage
+		var catalog slicerCatalog
+		api := probe(ctx, c, "/updates/version", &version)
+		printerRead := probe(ctx, c, "/printers/", &printers)
+		presets := probe(ctx, c, "/slicer/presets", &catalog)
+		return nil, Output{map[string]any{"mcp_version": serverVersion(), "tool_count": len(names), "tools": names,
+			"bambuddy_version": version.Version, "version_endpoint": api,
+			"read_probes":         map[string]any{"printers": printerRead, "slicer_catalog": presets},
+			"slicer":              map[string]any{"standard_presets_listed": len(catalog["standard"]["printer"]) > 0, "availability": "unverified", "version": nil},
+			"permission_evidence": "Read probes only; write permissions are unverified"}}, nil
+	})
+	mcp.AddTool(s, &mcp.Tool{Name: "get_printer_status", Description: "Read current job, progress, temperatures, nozzle, AMS and external tray from BamBuddy for a printer ID. Offline responses omit live values. Missing hardware values are unknown.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AMSPrinter) (*mcp.CallToolResult, Output, error) {
+		v, err := readPrinterStatus(ctx, c, in.PrinterID)
+		return nil, Output{v}, err
+	})
+	mcp.AddTool(s, &mcp.Tool{Name: "get_printer_configuration", Description: "Read allowlisted registered hardware configuration for a printer ID. Values are stored configuration, separate from installed hardware telemetry.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AMSPrinter) (*mcp.CallToolResult, Output, error) {
+		if in.PrinterID < 1 {
+			return nil, Output{}, fmt.Errorf("positive printer ID required")
+		}
+		v, err := c.JSON(ctx, "GET", fmt.Sprintf("/printers/%d", in.PrinterID), nil)
+		if err != nil {
+			return nil, Output{}, err
+		}
+		row, err := profileObject(v)
+		if err != nil || row["id"] != float64(in.PrinterID) {
+			return nil, Output{}, fmt.Errorf("unexpected printer configuration identity")
+		}
+		return nil, Output{map[string]any{"source": "stored", "configuration": pickProfile(row, []string{"id", "name", "model", "nozzle_diameter", "nozzle_type", "bed_type", "enabled", "location", "has_ams"})}}, nil
+	})
+}

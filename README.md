@@ -119,3 +119,13 @@ replaces the target association without a conditional update. Both
 operations remain manual with the existing key. A narrower upstream
 assignment endpoint with conditional updates and no automatic device
 effects could support explicit MCP assignment in a future version.
+
+### Server and hardware status
+
+- `get_server_info` describes the built version, exact tool inventory,
+  and selected upstream read probes. Sidecar health and version are unknown
+  when BamBuddy supplies only catalog evidence.
+- `get_printer_status` reports BamBuddy's connected snapshot by `printer_id`.
+  Offline printers return no live hardware or job values.
+- `get_printer_configuration` reports allowlisted stored hardware properties
+  by `printer_id`. Compare with the live snapshot to confirm installed parts.
