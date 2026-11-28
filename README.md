@@ -123,8 +123,9 @@ effects could support explicit MCP assignment in a future version.
 ### Server and hardware status
 
 - `get_server_info` describes the built version, exact tool inventory,
-  and selected upstream read probes. Sidecar health and version are unknown
-  when BamBuddy supplies only catalog evidence.
+  and selected upstream read probes. When the process catalog supplies a
+  preset, a read-only profile-resolution probe checks sidecar reachability.
+  Sidecar version is unknown in BamBuddy 1.3.2.
 - `get_printer_status` reports BamBuddy's connected snapshot by `printer_id`.
   Offline printers return no live hardware or job values.
 - `get_printer_configuration` reports allowlisted stored hardware properties

@@ -53,9 +53,9 @@ BamBuddy key and the existing MCP bearer configuration.
 
 | Surface | BamBuddy permission | Other conditions |
 |---|---|---|
-| Version and printer diagnostics | Read Status for printer and catalog probes | The version endpoint can answer independently of keyed access |
+| Version and printer diagnostics | Read Status for printer; Library for Slicer probes | The version endpoint can answer independently of keyed access |
 | Managed 3MF export, validation and preview | Read Status and file visibility | Existing MCP bearer required for HTTP downloads |
 | Create edited 3MF copies | Library upload and source-file visibility | Preview source SHA-256, distinct destination name and result readback |
-| AMS preview and profile checks | Read Status | Optional Slicer preset-catalog access |
+| AMS preview and profile checks | Read Status | Library for optional Slicer preset resolution |
 | Filament attachment preflight and readback | Read Status for local presets | Client must supply authorized file parameters |
 | Direct AMS configuration and local preset writes | Upstream restrictions apply | Operator uses BamBuddy UI |
