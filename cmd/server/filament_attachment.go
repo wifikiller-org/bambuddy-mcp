@@ -60,13 +60,17 @@ func presetDependencies(originals []originalPreset, groups map[string]any) ([]ma
 }
 
 func registerFilamentAttachment(s *mcp.Server, c *bambuddy.Client) {
+	addFilamentAttachmentTool(s, c, downloadChatFileLimited)
+}
+
+func addFilamentAttachmentTool(s *mcp.Server, c *bambuddy.Client, download func(context.Context, string, int64) ([]byte, error)) {
 	mcp.AddTool(s, &mcp.Tool{Name: "preview_filament_profile_attachment", Description: "Validate an authorized ChatGPT JSON or ZIP filament attachment (up to 512 KiB), report profile names, inheritance candidates and conflicts, or verify a numeric local preset against the same original after manual import. Requires local preset read access. No BamBuddy writes.", Meta: mcp.Meta{"openai/fileParams": []string{"file"}}, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in FilamentAttachment) (*mcp.CallToolResult, Output, error) {
 		name := in.File.FileName
 		lower := strings.ToLower(name)
-		if in.VerifyID < 0 || in.File.FileID == "" || !validArchivePath(name) || strings.Contains(name, "/") || (!strings.HasSuffix(lower, ".json") && !strings.HasSuffix(lower, ".zip")) {
+		if in.VerifyID < 0 || in.File.FileID == "" || !allowedFileURL(in.File.DownloadURL) || !validArchivePath(name) || strings.Contains(name, "/") || (!strings.HasSuffix(lower, ".json") && !strings.HasSuffix(lower, ".zip")) {
 			return nil, Output{}, fmt.Errorf("valid original JSON or ZIP attachment and optional positive preset ID required")
 		}
-		data, err := downloadChatFileLimited(ctx, in.File.DownloadURL, maxPresetFile)
+		data, err := download(ctx, in.File.DownloadURL, maxPresetFile)
 		if err != nil {
 			return nil, Output{}, err
 		}
