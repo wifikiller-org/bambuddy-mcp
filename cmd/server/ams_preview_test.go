@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -72,5 +73,81 @@ func TestAMSPreviewReportsMissingUnassignmentAndUnverifiedFreshness(t *testing.T
 			(connected && !slices.Contains(conflicts, "target slot freshness cannot be verified from BamBuddy telemetry")) {
 			t.Fatalf("connected=%v: %v", connected, result)
 		}
+	}
+}
+
+func TestAMSPreviewProfileReadsAndTargetGates(t *testing.T) {
+	for _, tc := range []struct {
+		name, model, nozzle string
+		spool               int
+		age                 int64
+		denied, resolve     bool
+	}{
+		{"matching", "A1", "0.2", 3, 0, false, true},
+		{"wrong spool", "A1", "0.2", 4, 0, false, false},
+		{"wrong model", "P1S", "0.2", 3, 0, false, false},
+		{"wrong nozzle", "A1", "0.4", 3, 0, false, false},
+		{"stale printer-wide updates", "A1", "0.2", 3, 60, false, true},
+		{"denied catalog", "A1", "0.2", 3, 0, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var catalogReads atomic.Int32
+			responses := map[string]string{
+				"/api/v1/printers/1/status":                   fmt.Sprintf(`{"id":1,"connected":true,"state":"IDLE","last_ams_update":%d,"nozzles":[{"nozzle_diameter":%q}],"ams":[{"id":0,"tray":[{"id":0}]}]}`, time.Now().Unix()-tc.age, tc.nozzle),
+				"/api/v1/printers/1":                          fmt.Sprintf(`{"model":%q}`, tc.model),
+				"/api/v1/inventory/assignments":               `[]`,
+				"/api/v1/inventory/spools/3/k-profiles":       `[]`,
+				"/api/v1/inventory/spools/3":                  `{"material":"PETG","slicer_filament_name":"Generic PETG @BBL A1 0.2 nozzle"}`,
+				"/api/v1/inventory/spools/3/filament-presets": `[]`,
+				"/api/v1/slicer/presets":                      `{"standard":{"printer":[{"id":"a1","name":"Bambu Lab A1 0.2 nozzle"}],"filament":[{"id":"petg","name":"Generic PETG @BBL A1 0.2 nozzle","filament_type":"PETG"}]}}`,
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "GET" {
+					t.Errorf("unexpected mutation %s", r.Method)
+				}
+				if r.URL.Path == "/api/v1/slicer/presets" {
+					catalogReads.Add(1)
+					if tc.denied {
+						w.WriteHeader(403)
+						return
+					}
+				}
+				body, ok := responses[r.URL.Path]
+				if !ok {
+					t.Errorf("unexpected read %s", r.URL.Path)
+					w.WriteHeader(500)
+					return
+				}
+				fmt.Fprint(w, body)
+			}))
+			defer srv.Close()
+			zero := 0
+			in := AMSAssignmentPreview{AMSPrinter: AMSPrinter{1}, Slot: explicitSlot{AMS: &zero, Tray: &zero}, SpoolID: 3, Operation: "assign",
+				Profile: &SpoolPreview{Printer: Preset{Source: "standard", ID: "a1"}, Resolution: SpoolResolution{PrinterModel: "A1", Nozzle: "0.2", Spools: []SpoolSelection{{ID: tc.spool}}}}}
+			got, err := previewAMSAssignment(context.Background(), bambuddy.New(srv.URL, "test"), in)
+			var wantCalls int32
+			if tc.resolve || tc.denied {
+				wantCalls = 1
+			}
+			if catalogReads.Load() != wantCalls {
+				t.Fatalf("catalog calls: %d", catalogReads.Load())
+			}
+			if tc.denied || tc.spool != 3 {
+				if err == nil {
+					t.Fatal("expected rejection")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			output := got.(map[string]any)
+			if (output["resolved_filament"] != nil) != tc.resolve || output["target_telemetry_freshness"] != "unverified" {
+				t.Fatal(output)
+			}
+			if tc.age > 45 && !slices.Contains(output["observed_conflicts"].([]string), "printer-wide AMS update missing or older than 45 seconds") {
+				t.Fatal(output)
+			}
+		})
 	}
 }
