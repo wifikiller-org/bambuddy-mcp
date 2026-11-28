@@ -102,13 +102,21 @@ func readPrinterStatus(ctx context.Context, c *bambuddy.Client, id int) (any, er
 	return out, nil
 }
 
-func probeSlicer(ctx context.Context, c *bambuddy.Client, catalog slicerCatalog) map[string]any {
+type statusCatalog struct {
+	Standard map[string][]slicerPreset `json:"standard"`
+	Local    map[string][]slicerPreset `json:"local"`
+}
+
+func probeSlicer(ctx context.Context, c *bambuddy.Client, catalog statusCatalog) map[string]any {
 	result := map[string]any{
-		"standard_presets_listed": len(catalog["standard"]["printer"]) > 0,
+		"standard_presets_listed": len(catalog.Standard["printer"]) > 0,
 		"availability":            "unverified", "version": nil,
 	}
-	for _, source := range []string{"standard", "local"} {
-		for _, p := range catalog[source]["process"] {
+	for _, group := range []struct {
+		source  string
+		presets map[string][]slicerPreset
+	}{{"standard", catalog.Standard}, {"local", catalog.Local}} {
+		for _, p := range group.presets["process"] {
 			if p.ID == "" {
 				continue
 			}
@@ -116,7 +124,7 @@ func probeSlicer(ctx context.Context, c *bambuddy.Client, catalog slicerCatalog)
 				Resolved bool   `json:"resolved"`
 				Reason   string `json:"reason"`
 			}
-			query := url.Values{"source": {source}, "id": {p.ID}, "slot": {"process"}}
+			query := url.Values{"source": {group.source}, "id": {p.ID}, "slot": {"process"}}
 			evidence := probe(ctx, c, "/slicer/preset-values?"+query.Encode(), &values)
 			result["profile_resolution_probe"] = evidence
 			if evidence["state"] != "available" {
@@ -146,7 +154,7 @@ func registerStatus(s *mcp.Server, c *bambuddy.Client) {
 			Version string `json:"version"`
 		}
 		var printers json.RawMessage
-		var catalog slicerCatalog
+		var catalog statusCatalog
 		api := probe(ctx, c, "/updates/version", &version)
 		printerRead := probe(ctx, c, "/printers/", &printers)
 		presets := probe(ctx, c, "/slicer/presets", &catalog)
@@ -172,6 +180,6 @@ func registerStatus(s *mcp.Server, c *bambuddy.Client) {
 		if err != nil || row["id"] != float64(in.PrinterID) {
 			return nil, Output{}, fmt.Errorf("unexpected printer configuration identity")
 		}
-		return nil, Output{map[string]any{"source": "stored", "configuration": pickProfile(row, []string{"id", "name", "model", "nozzle_diameter", "nozzle_type", "bed_type", "enabled", "location", "has_ams"})}}, nil
+		return nil, Output{map[string]any{"source": "stored", "configuration": pickProfile(row, []string{"id", "name", "model", "nozzle_count", "is_active", "location"})}}, nil
 	})
 }

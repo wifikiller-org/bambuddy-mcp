@@ -49,9 +49,20 @@ func TestSlicerProbeUsesReadOnlyProfileResolution(t *testing.T) {
 		fmt.Fprint(w, `{"resolved":true,"reason":"ok"}`)
 	}))
 	defer s.Close()
-	catalog := slicerCatalog{"standard": {"process": {{ID: "0.2 #A1"}}}}
+	catalog := statusCatalog{Standard: map[string][]slicerPreset{"process": {{ID: "0.2 #A1"}}}}
 	got := probeSlicer(context.Background(), bambuddy.New(s.URL, "key"), catalog)
 	if got["availability"] != "reachable_for_profile_resolution" || got["version"] != nil {
 		t.Fatalf("%v", got)
+	}
+}
+func TestStatusCatalogIgnoresStatusStrings(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"standard":{"printer":[{"id":"A1"}]},"cloud_status":"not_logged_in","orca_cloud_status":"disabled"}`)
+	}))
+	defer s.Close()
+	var catalog statusCatalog
+	got := probe(context.Background(), bambuddy.New(s.URL, "key"), "/slicer/presets", &catalog)
+	if got["state"] != "available" || len(catalog.Standard["printer"]) != 1 {
+		t.Fatalf("%v %+v", got, catalog)
 	}
 }

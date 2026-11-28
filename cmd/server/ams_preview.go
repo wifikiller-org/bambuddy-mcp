@@ -40,8 +40,8 @@ func previewAMSAssignment(ctx context.Context, c *bambuddy.Client, in AMSAssignm
 		reasons = append(reasons, "connected printer in explicit idle state required")
 	}
 	age := float64(time.Now().UnixMilli())/1000 - snapshot.LastAMSUpdate
-	if snapshot.LastAMSUpdate <= 0 || age < 0 || age > 45 {
-		reasons = append(reasons, "AMS telemetry missing or older than 45 seconds")
+	if slot.AMS != 255 && (snapshot.LastAMSUpdate <= 0 || age < 0 || age > 45) {
+		reasons = append(reasons, "printer-wide AMS update missing or older than 45 seconds")
 	}
 	var current *amsSlot
 	for _, s := range snapshot.Slots {
@@ -54,16 +54,17 @@ func previewAMSAssignment(ctx context.Context, c *bambuddy.Client, in AMSAssignm
 		}
 	}
 	if current == nil || current.Telemetry.ID == nil {
-		reasons = append(reasons, "target slot lacks live identity")
+		reasons = append(reasons, "target slot has no reported telemetry")
+	} else {
+		reasons = append(reasons, "target slot freshness cannot be verified from BamBuddy telemetry")
 	}
-	if current != nil {
-		switch {
-		case in.Operation == "assign" && current.SpoolID != 0 && current.SpoolID != in.SpoolID:
-			reasons = append(reasons, "target has a different inventory assignment")
-		case in.Operation == "unassign" && current.SpoolID != in.SpoolID:
-			reasons = append(reasons, "target does not contain the requested inventory assignment")
-		}
+	if in.Operation == "assign" && current != nil && current.SpoolID != 0 && current.SpoolID != in.SpoolID {
+		reasons = append(reasons, "target has a different inventory assignment")
 	}
+	if in.Operation == "unassign" && (current == nil || current.SpoolID != in.SpoolID) {
+		reasons = append(reasons, "target does not contain the requested inventory assignment")
+	}
+
 	matchingK := []map[string]any{}
 	for _, row := range k {
 		if row["printer_id"] == float64(in.PrinterID) {
@@ -78,8 +79,8 @@ func previewAMSAssignment(ctx context.Context, c *bambuddy.Client, in AMSAssignm
 		if len(snapshot.Nozzles) != 1 || snapshot.Nozzles[0].Diameter != in.Profile.Resolution.Nozzle {
 			reasons = append(reasons, "requested nozzle could not be matched to printer telemetry")
 		}
-		if current == nil || current.Telemetry.ID == nil || !snapshot.Connected || snapshot.LastAMSUpdate <= 0 || age < 0 || age > 45 {
-			reasons = append(reasons, "profile preview requires current target telemetry")
+		if !snapshot.Connected || len(snapshot.Nozzles) != 1 || snapshot.Nozzles[0].Diameter != in.Profile.Resolution.Nozzle {
+			reasons = append(reasons, "profile preview requires a connected printer with the requested nozzle")
 		} else {
 			var printer struct {
 				Model string `json:"model"`
@@ -99,7 +100,7 @@ func previewAMSAssignment(ctx context.Context, c *bambuddy.Client, in AMSAssignm
 	}
 	return map[string]any{"operation": in.Operation, "printer_id": in.PrinterID, "requested_slot": slot, "current_slot": current,
 		"requested_spool_id": in.SpoolID, "spool": pickProfile(spool, []string{"material", "brand", "rgba", "color_name", "slicer_filament", "slicer_filament_name"}),
-		"stored_k_assignments": matchingK, "resolved_filament": resolved, "observed_conflicts": reasons,
+		"stored_k_assignments": matchingK, "resolved_filament": resolved, "observed_conflicts": reasons, "target_telemetry_freshness": "unverified",
 		"write_supported": false, "write_blocker": "BamBuddy does not expose a conditional inventory-only slot write with separately controlled device effects",
 	}, nil
 }
