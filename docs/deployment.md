@@ -14,9 +14,10 @@ curl --fail -H "Authorization: Bearer $MCP_TOKEN" --data-binary @example.3mf 'ht
 The ChatGPT attachment-to-server bridge is not implemented; these endpoints
 are a manual/client-side transport, not proof of automatic ChatGPT upload.
 
-Slice requests use embedded settings and still require local/standard
-printer, process and filament preset references per BamBuddy v1.3.2 schema.
-Check actual job result used_embedded_settings before trusting fidelity.
+Legacy slice requests use embedded settings and require local or standard
+printer, process, and filament references. Spool-aware requests send resolved
+filament references with embedded mode disabled. Poll the job and verify the
+actual library 3MF before relying on the selected profiles.
 Recorded warnings are not an exhaustive validation guarantee.
 First-layer estimates outside (0,total] are null.
 
@@ -24,6 +25,15 @@ Before deployment: generate and commit go.sum (go mod tidy), format source,
 review auth, test actual API with restricted key, verify preset discovery,
 job concurrency across restarts and file transfer compatibility. The process-local guard admits one outstanding MCP slice job and fails closed on ambiguous submissions. It does not survive restart or constrain jobs submitted outside MCP. Inspect BamBuddy before restarting after an ambiguous submission.
 No automated Portainer deploy until these checks pass.
+
+For MCP 0.8.0, merge the preset preflight, spool resolution, and AMS changes in
+that order. Retarget each dependent pull request to main after its predecessor
+merges, and verify its diff before merging if the repository uses squash merges.
+Wait for the main workflow to publish the GHCR image and verify the resulting
+commit tag. Redeploy the existing Portainer stack with that image and refresh
+the tools in ChatGPT. Use the existing key with Read, Inventory and Library.
+The local preset import is manual through BamBuddy's signed-in Profiles page.
+AMS assignment and device configuration are also manual with this key.
 
 Upstream:
 https://github.com/maziggy/bambuddy/blob/v1.3.2/backend/app/schemas/slicer.py
