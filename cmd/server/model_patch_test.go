@@ -58,3 +58,11 @@ func TestModelPatchSerializedScopes(t *testing.T) {
 		}
 	}
 }
+
+func TestModelPatchRejectsAmbiguousPlateIdentity(t *testing.T) {
+	data := projectFixture(t, map[string]string{analysis.ModelSettingsMember: `<config><object id="1"/><plate><metadata key="plater_id" value="1"/><metadata key="plater_id" value="2"/></plate></config>`})
+	in := ModelPatch{Target: analysis.ModelTarget{PlateID: "1"}, Key: "bed_type", Value: "Cool Plate"}
+	if _, _, err := prepareModelPatch(data, in); err == nil {
+		t.Fatal("ambiguous plate identity accepted")
+	}
+}
