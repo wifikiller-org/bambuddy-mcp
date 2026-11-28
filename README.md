@@ -1,6 +1,32 @@
 # bambuddy-mcp
 MCP server for Bambu Studio server-side slicing and 3MF analysis
 
+## Development container
+
+Install Docker and the VS Code Dev Containers extension, open this repository,
+then run **Dev Containers: Reopen in Container**. The container provides Go 1.25
+and the Go extension, runs as the non-root `vscode` user, and downloads module
+dependencies on creation. It does not start the MCP server or connect to BamBuddy
+automatically. The production Dockerfile remains separate.
+
+Run checks in the container terminal:
+
+```sh
+go test -race ./...
+go vet ./...
+go build -o /tmp/bambuddy-mcp ./cmd/server
+```
+
+To run the MCP server manually, set `BAMBUDDY_URL`, `BAMBUDDY_API_KEY`, and
+`MCP_TOKEN` (at least 32 characters) in that terminal, then run
+`go run ./cmd/server`. Keep credentials out of committed files. Use a BamBuddy
+URL reachable from the container; on Docker Desktop,
+`http://host.docker.internal:8000` reaches a service on the host. Port 8080 is
+forwarded to localhost, with the MCP endpoint at `http://localhost:8080/mcp`.
+See [deployment notes](docs/deployment.md) for authentication and permission
+requirements. Starting, stopping, pausing, or resuming a print remains outside
+the MCP server's scope.
+
 
 ## Native inventory (BamBuddy 1.3.2)
 The existing BAMBUDDY_API_KEY must also have Manage Inventory permission. No second key or container is required. Keep the existing slicing permissions and MCP_TOKEN. Replace the key in Portainer, redeploy, verify both inventory and slicing, then revoke the old key.
@@ -21,9 +47,14 @@ Import a single exported filament JSON by passing its complete setting object an
 
 - `validate_filament_profile_import` checks original base64 `.json` or
   `.zip` exports (maximum 512 KiB) and checks existing local preset names.
+  Filament type may be explicit or identified by `filament_settings_id` or
+  a `filament/` ZIP directory; conflicting type, ID or directory evidence is
+  rejected. ZIP `bundle_structure.json` metadata is not treated as a preset
+  and remains subject to archive safety and size checks.
 - `verify_filament_profile_import` takes the local numeric preset ID and the
   original export as `archive`. It compares all original parameters by name,
-  preserving JSON number precision, and lists added fields separately.
+  preserving JSON number precision while ignoring equivalent decimal and
+  exponent spellings, and lists added fields separately.
 
 BamBuddy routes for local preset writes require `settings:update`. The
 installed OpenAPI 1.3.2 exposes JSON create/update and multipart file import,
@@ -42,7 +73,9 @@ raw original-setting readback independent of inherited values.
 - `resolve_spool_filament_profile` previews Slicer references for 1–32
   ordered positions using a printer Slicer reference, BamBuddy model and
   nozzle diameter. For each spool it checks explicit selection, nozzle
-  override, general association, product default, then opt-in Generic.
+  override, whole-model override, general association, product default,
+  then opt-in Generic. Product defaults also prefer exact-nozzle overrides
+  over whole-model overrides. Blank overrides fail rather than falling back.
   Ambiguous, incompatible and incomplete selections stop resolution.
 - `slice_model` accepts the same `resolution` object alongside `printer`
   and `process`. Use either `resolution` or legacy `filaments`. In spool
@@ -58,6 +91,8 @@ raw original-setting readback independent of inherited values.
 Keep Slicer references ({source, id}), numeric local preset IDs and stored
 BamBuddy spool filament references distinct. Catalog entries require scoped
 compatibility metadata or a matching model-and-nozzle suffix.
+Use BamBuddy's model code `X1C` for X1 Carbon; printer preset names may use
+`X1 Carbon`, while spool overrides and filament suffixes retain `X1C`.
 
 ### AMS, AMS Lite, and external holders (0.8.0)
 
@@ -67,10 +102,15 @@ compatibility metadata or a matching model-and-nozzle suffix.
   associated hardware is absent or offline.
 - `validate_ams_mapping` takes a completed sliced library file, a spool
   resolution input and one exact AMS address per filament position.
-  For a connected single-nozzle printer it compares the output 3MF,
-  inventory association, reported tray metadata and existing K profile.
-  The result labels stored K, the printer profile table and reported slot
-  values separately. The operator confirms physical loading and identity.
+  Positions may share an address only if they select the same spool.
+  It requires sliced-plate metadata and nonempty G-code for those plates
+  in the same 3MF. For a connected single-nozzle printer it compares exact
+  embedded Slicer names separately from tray material, color and device
+  labels, which may omit a bundled `@BBL` suffix.
+  Stored K, printer table evidence and slot status are distinct. BamBuddy
+  can fill status K from that table, so even matching status K leaves
+  `checks_match` false when a stored K assignment needs verification.
+  The operator confirms physical loading and identity.
 
 The direct slot configuration API requires BamBuddy's Control Printer
 scope. The inventory assignment write also publishes configuration

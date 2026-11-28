@@ -1,0 +1,18 @@
+{
+  "name": "bambuddy-mcp",
+  "image": "mcr.microsoft.com/devcontainers/go:1.25-bookworm",
+  "remoteUser": "vscode",
+  "postCreateCommand": "go mod download",
+  "forwardPorts": [8080],
+  "portsAttributes": {
+    "8080": {
+      "label": "MCP server",
+      "onAutoForward": "silent"
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": ["golang.go"]
+    }
+  }
+}

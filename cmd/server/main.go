@@ -206,6 +206,10 @@ func settings(ctx context.Context, c *bambuddy.Client, id int) (map[string]json.
 	if e != nil {
 		return nil, e
 	}
+	return projectSettings(b)
+}
+
+func projectSettings(b []byte) (map[string]json.RawMessage, error) {
 	p, e := analysis.Member(b, "Metadata/project_settings.config", 8<<20)
 	if e != nil {
 		return nil, e

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/wifikiller-org/bambuddy-mcp/internal/analysis"
 	"github.com/wifikiller-org/bambuddy-mcp/internal/bambuddy"
 )
 
@@ -171,7 +173,7 @@ func compareSlotK(ctx context.Context, c inventoryClient, printerID, spoolID int
 		}
 		assigned = row
 	}
-	result := map[string]any{"state": "no_stored_assignment", "stored_assignment": assigned, "reported_cali_idx": tray.CalibrationIndex, "reported_k": tray.K}
+	result := map[string]any{"state": "no_stored_assignment", "stored_assignment": assigned, "status_cali_idx": tray.CalibrationIndex, "status_k": tray.K}
 	if assigned == nil {
 		return result, nil
 	}
@@ -201,14 +203,16 @@ func compareSlotK(ctx context.Context, c inventoryClient, printerID, spoolID int
 		}
 	}
 	state := "profile_missing_or_ambiguous_on_printer"
+	result["printer_profile_matches"] = matches == 1
 	if matches == 1 {
 		switch {
 		case tray.CalibrationIndex == nil || tray.K == nil:
-			state = "slot_telemetry_unverified"
+			state = "slot_status_unverified"
 		case assigned["cali_idx"] == float64(*tray.CalibrationIndex) && math.Abs(*tray.K-want) <= 1e-6:
-			state = "matches_reported_slot"
+			// BamBuddy can fill status K from the same printer profile table.
+			state = "slot_k_source_unverified"
 		default:
-			state = "stored_assignment_and_slot_differ"
+			state = "stored_assignment_and_slot_status_differ"
 		}
 	}
 	result["state"] = state
@@ -223,6 +227,27 @@ func trayColor(s string) string {
 	return s
 }
 
+func trayPresent(tray amsTray) bool {
+	if tray.ID == nil {
+		return false
+	}
+	if tray.Exists != nil {
+		return *tray.Exists
+	}
+	return (tray.State == nil || (*tray.State != 9 && *tray.State != 10)) && strings.TrimSpace(tray.Material) != ""
+}
+
+func trayLabelMatches(label string, p resolvedSpool) bool {
+	if strings.TrimSpace(label) == "" {
+		return false
+	}
+	if equalLabel(label, p.Name) {
+		return true
+	}
+	stem, _, bundled := strings.Cut(p.Name, " @BBL ")
+	return p.Reference.Source == "standard" && bundled && equalLabel(label, stem)
+}
+
 func compareSlotFilament(slot *amsSlot, p resolvedSpool) map[string]any {
 	tray := slot.Telemetry
 	expectedColor := trayColor(textField(slot.Spool, "rgba"))
@@ -231,27 +256,52 @@ func compareSlotFilament(slot *amsSlot, p resolvedSpool) map[string]any {
 		"inventory_spool_matches":        slot.SpoolID == p.SpoolID,
 		"reported_material_matches":      equalLabel(tray.Material, p.Material),
 		"reported_color_matches":         expectedColor != "" && trayColor(tray.Color) == expectedColor,
-		"reported_profile_label_matches": equalLabel(tray.ProfileLabel, p.Name),
-		"reported_present":               tray.ID != nil && (tray.Exists == nil || *tray.Exists) && (tray.State == nil || (*tray.State != 9 && *tray.State != 10)) && tray.Material != "",
-		"identity_evidence":              "BamBuddy inventory assignment and comparison with reported tray metadata",
+		"reported_profile_label_matches": trayLabelMatches(tray.ProfileLabel, p),
+		"reported_present":               trayPresent(tray),
+		"identity_evidence":              "Inventory assignment and reported tray material, color and device label; not a filament ID or physical identity check",
 	}
+}
+
+func slicedProjectSettings(ctx context.Context, c *bambuddy.Client, id int) (map[string]json.RawMessage, error) {
+	data, err := c.Download(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	report, err := analysis.Parse(data)
+	if err != nil {
+		return nil, fmt.Errorf("library 3MF %d has no valid sliced-plate metadata: %w", id, err)
+	}
+	for _, plate := range report.Plates {
+		gcode, err := analysis.PlateGcode(data, plate.Index)
+		if err != nil {
+			return nil, fmt.Errorf("library 3MF %d plate %d G-code: %w", id, plate.Index, err)
+		}
+		if len(bytes.TrimSpace(gcode)) == 0 {
+			return nil, fmt.Errorf("library 3MF %d plate %d has empty G-code", id, plate.Index)
+		}
+	}
+	return projectSettings(data)
 }
 
 func validateAMSMapping(ctx context.Context, c *bambuddy.Client, in AMSMapping) (any, error) {
 	if in.ID < 1 || len(in.Slots) == 0 || len(in.Slots) > 32 || len(in.Slots) != len(in.Resolution.Spools) {
 		return nil, fmt.Errorf("provide one explicit slot for each ordered filament position and a result 3MF ID")
 	}
-	seen := map[slotAddress]bool{}
+	seen := map[slotAddress]int{}
 	addresses := make([]slotAddress, 0, len(in.Slots))
-	for _, input := range in.Slots {
+	for i, input := range in.Slots {
 		if input.AMS == nil || input.Tray == nil {
 			return nil, fmt.Errorf("explicit AMS unit and tray IDs are required")
 		}
 		address := slotAddress{*input.AMS, *input.Tray}
-		if address.AMS < 0 || address.AMS > 255 || address.Tray < 0 || seen[address] {
-			return nil, fmt.Errorf("invalid or duplicate AMS slot")
+		if address.AMS < 0 || address.AMS > 255 || address.Tray < 0 {
+			return nil, fmt.Errorf("invalid AMS slot")
 		}
-		seen[address] = true
+		spoolID := in.Resolution.Spools[i].ID
+		if previous, ok := seen[address]; ok && previous != spoolID {
+			return nil, fmt.Errorf("position %d selects a different spool for AMS %d tray %d", i+1, address.AMS, address.Tray)
+		}
+		seen[address] = spoolID
 		addresses = append(addresses, address)
 	}
 	var printer struct {
@@ -281,7 +331,7 @@ func validateAMSMapping(ctx context.Context, c *bambuddy.Client, in AMSMapping) 
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := settings(ctx, c, in.ID)
+	cfg, err := slicedProjectSettings(ctx, c, in.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -291,7 +341,9 @@ func validateAMSMapping(ctx context.Context, c *bambuddy.Client, in AMSMapping) 
 	}
 	project := sliceFilamentEvidence(cfg, SliceFilamentCheck{ID: in.ID, ExpectedNames: names, Nozzle: in.Resolution.Nozzle})
 	var materials []string
-	json.Unmarshal(cfg["filament_type"], &materials)
+	if err := json.Unmarshal(cfg["filament_type"], &materials); err != nil {
+		return nil, fmt.Errorf("library 3MF %d filament_type: %w", in.ID, err)
+	}
 	materialsMatch := len(materials) == len(plans)
 	reports := make([]map[string]any, 0, len(plans))
 	matched := true
@@ -310,7 +362,7 @@ func validateAMSMapping(ctx context.Context, c *bambuddy.Client, in AMSMapping) 
 				return nil, fmt.Errorf("position %d K verification: %w", i+1, err)
 			}
 			report["k"] = k
-			matched = matched && (k["state"] == "matches_reported_slot" || k["state"] == "no_stored_assignment")
+			matched = matched && k["state"] == "no_stored_assignment"
 		}
 		for _, field := range []string{"inventory_spool_matches", "reported_material_matches", "reported_present", "reported_color_matches", "reported_profile_label_matches"} {
 			matched = matched && report[field] == true
@@ -327,7 +379,7 @@ func registerAMS(s *mcp.Server, c *bambuddy.Client) {
 		v, err := readAMSSlots(ctx, c, in.PrinterID)
 		return nil, Output{v}, err
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "validate_ams_mapping", Description: "Read-only validation of a completed library 3MF, ordered spool plan and explicit AMS slot addresses on a connected single-nozzle printer. Requires inventory, library, Slicer catalog, printer and K-profile read access. Compares inventory, reported tray material, color and profile, and separately checks stored K against printer table and slot telemetry. Fails on ambiguous addresses or unknown target nozzle."}, func(ctx context.Context, _ *mcp.CallToolRequest, in AMSMapping) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "validate_ams_mapping", Description: "Read-only validation of sliced library 3MF evidence, an ordered spool plan and explicit AMS slot addresses on a connected single-nozzle printer. Requires inventory, library, Slicer catalog, printer and K-profile read access. Compares tray material, color and device label, and reports stored K, the printer profile table check and slot status separately. Matching status K does not verify its source. Fails on conflicting slot assignments or unknown target nozzle."}, func(ctx context.Context, _ *mcp.CallToolRequest, in AMSMapping) (*mcp.CallToolResult, Output, error) {
 		v, err := validateAMSMapping(ctx, c, in)
 		return nil, Output{v}, err
 	})

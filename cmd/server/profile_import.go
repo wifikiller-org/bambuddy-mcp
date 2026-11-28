@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/big"
 	"path"
 	"reflect"
 	"slices"
@@ -35,7 +36,7 @@ func parsePresetArchive(in PresetArchive) ([]originalPreset, error) {
 	}
 	names := []originalPreset{}
 	seen := map[string]bool{}
-	add := func(data []byte) error {
+	add := func(data []byte, archivePath string) error {
 		dec := json.NewDecoder(bytes.NewReader(data))
 		first, err := dec.Token()
 		if err != nil || first != json.Delim('{') {
@@ -63,9 +64,9 @@ func parsePresetArchive(in PresetArchive) ([]originalPreset, error) {
 		if _, err = dec.Token(); err != io.EOF {
 			return fmt.Errorf("unexpected trailing JSON")
 		}
-		var name, kind string
+		var name string
 		if json.Unmarshal(values["name"], &name) != nil || strings.TrimSpace(name) != name || name == "" || len(name) > 255 || strings.ContainsAny(name, "\x00\r\n") ||
-			json.Unmarshal(values["type"], &kind) != nil || kind != "filament" {
+			!isFilamentPreset(values, archivePath) {
 			return fmt.Errorf("expected a named filament preset")
 		}
 		key := strings.ToLower(name)
@@ -78,7 +79,7 @@ func parsePresetArchive(in PresetArchive) ([]originalPreset, error) {
 	}
 	switch strings.ToLower(path.Ext(in.Filename)) {
 	case ".json":
-		if err := add(in.Data); err != nil {
+		if err := add(in.Data, ""); err != nil {
 			return nil, err
 		}
 	case ".zip":
@@ -114,7 +115,13 @@ func parsePresetArchive(in PresetArchive) ([]originalPreset, error) {
 			if err != nil || len(data) > maxPresetFile || expanded > maxPresetExpanded {
 				return nil, fmt.Errorf("invalid or oversized expanded ZIP")
 			}
-			if err = add(data); err != nil {
+			if strings.EqualFold(path.Base(name), "bundle_structure.json") {
+				if !json.Valid(data) {
+					return nil, fmt.Errorf("%s: invalid bundle metadata JSON", name)
+				}
+				continue
+			}
+			if err = add(data, name); err != nil {
 				return nil, fmt.Errorf("%s: %w", name, err)
 			}
 		}
@@ -125,6 +132,34 @@ func parsePresetArchive(in PresetArchive) ([]originalPreset, error) {
 		return nil, fmt.Errorf("no filament profiles in export")
 	}
 	return names, nil
+}
+
+func isFilamentPreset(values map[string]json.RawMessage, archivePath string) bool {
+	filament := false
+	if raw, ok := values["type"]; ok {
+		var kind string
+		if json.Unmarshal(raw, &kind) != nil || !strings.EqualFold(kind, "filament") {
+			return false
+		}
+		filament = true
+	}
+	for _, key := range []string{"print_settings_id", "printer_settings_id"} {
+		if _, ok := values[key]; ok {
+			return false
+		}
+	}
+	if _, ok := values["filament_settings_id"]; ok {
+		filament = true
+	}
+	for _, part := range strings.Split(strings.ToLower(path.Dir(archivePath)), "/") {
+		switch part {
+		case "filament":
+			filament = true
+		case "machine", "printer", "process", "print":
+			return false
+		}
+	}
+	return filament
 }
 
 func validArchivePath(name string) bool {
@@ -231,7 +266,61 @@ func sameJSONValue(a, b json.RawMessage) bool {
 	}
 	x, ex := decode(a)
 	y, ey := decode(b)
-	return ex == nil && ey == nil && reflect.DeepEqual(x, y)
+	return ex == nil && ey == nil && sameDecodedJSONValue(x, y)
+}
+
+func sameDecodedJSONValue(a, b any) bool {
+	switch x := a.(type) {
+	case json.Number:
+		y, ok := b.(json.Number)
+		return ok && canonicalJSONNumber(x) == canonicalJSONNumber(y)
+	case []any:
+		y, ok := b.([]any)
+		if !ok || len(x) != len(y) {
+			return false
+		}
+		for i := range x {
+			if !sameDecodedJSONValue(x[i], y[i]) {
+				return false
+			}
+		}
+		return true
+	case map[string]any:
+		y, ok := b.(map[string]any)
+		if !ok || len(x) != len(y) {
+			return false
+		}
+		for key, value := range x {
+			other, ok := y[key]
+			if !ok || !sameDecodedJSONValue(value, other) {
+				return false
+			}
+		}
+		return true
+	default:
+		return reflect.DeepEqual(a, b)
+	}
+}
+
+func canonicalJSONNumber(number json.Number) string {
+	// Normalize decimal digits and exponent without expanding arbitrarily large exponents.
+	mantissa, exponent, _ := strings.Cut(strings.ToLower(string(number)), "e")
+	var power big.Int
+	if exponent != "" {
+		power.SetString(exponent, 10)
+	}
+	sign := ""
+	if strings.HasPrefix(mantissa, "-") {
+		sign, mantissa = "-", mantissa[1:]
+	}
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimLeft(whole+fraction, "0")
+	if digits == "" {
+		return "0"
+	}
+	trimmed := strings.TrimRight(digits, "0")
+	power.Add(&power, big.NewInt(int64(len(digits)-len(trimmed)-len(fraction))))
+	return sign + trimmed + "e" + power.String()
 }
 
 func registerPresetImportValidation(s *mcp.Server, c *bambuddy.Client) {

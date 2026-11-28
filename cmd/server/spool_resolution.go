@@ -52,17 +52,22 @@ func textField(r map[string]any, key string) string {
 }
 
 func matchingOverride(rows []map[string]any, in SpoolResolution) (map[string]any, error) {
-	var match map[string]any
-	for _, row := range rows {
-		if !strings.EqualFold(textField(row, "printer_model"), in.PrinterModel) || textField(row, "nozzle_diameter") != in.Nozzle {
-			continue
+	for _, nozzle := range []string{in.Nozzle, ""} {
+		var match map[string]any
+		for _, row := range rows {
+			if !strings.EqualFold(textField(row, "printer_model"), in.PrinterModel) || textField(row, "nozzle_diameter") != nozzle {
+				continue
+			}
+			if match != nil {
+				return nil, fmt.Errorf("ambiguous model/nozzle association for %q", nozzle)
+			}
+			match = row
 		}
 		if match != nil {
-			return nil, fmt.Errorf("ambiguous nozzle-specific association")
+			return match, nil
 		}
-		match = row
 	}
-	return match, nil
+	return nil, nil
 }
 
 func hasAssignment(row map[string]any) bool {
@@ -79,6 +84,9 @@ func spoolAssignment(ctx context.Context, c inventoryClient, spoolPath string, s
 		return nil, "", err
 	}
 	if override != nil {
+		if textField(override, "nozzle_diameter") == "" {
+			return override, "spool_model", nil
+		}
 		return override, "spool_nozzle", nil
 	}
 	if hasAssignment(spool) {
@@ -139,7 +147,11 @@ func equalLabel(a, b string) bool {
 func targetLabels(p slicerPreset, in SpoolResolution) bool {
 	name := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(p.Name), "# "))
 	name = strings.TrimSpace(strings.TrimPrefix(name, "Bambu Lab "))
-	return equalLabel(name, in.PrinterModel+" "+in.Nozzle+" nozzle")
+	model := in.PrinterModel
+	if equalLabel(model, "X1C") {
+		model = "X1 Carbon"
+	}
+	return equalLabel(name, in.PrinterModel+" "+in.Nozzle+" nozzle") || equalLabel(name, model+" "+in.Nozzle+" nozzle")
 }
 
 func compatibleFilament(p slicerPreset, in SpoolResolution, printer slicerPreset) bool {
@@ -157,10 +169,14 @@ func resolveSpools(ctx context.Context, c *bambuddy.Client, in SpoolResolution, 
 	if len(in.Spools) < 1 || len(in.Spools) > 32 || !validNozzle(in.Nozzle) || strings.TrimSpace(in.PrinterModel) != in.PrinterModel || in.PrinterModel == "" || !validPreset(printerRef) {
 		return nil, fmt.Errorf("provide 1–32 spools and a valid printer preset, model and nozzle")
 	}
-	var catalog slicerCatalog
-	if err := c.DecodeJSON(ctx, "GET", "/slicer/presets", nil, &catalog); err != nil {
+	var response struct {
+		Local    map[string][]slicerPreset `json:"local"`
+		Standard map[string][]slicerPreset `json:"standard"`
+	}
+	if err := c.DecodeJSON(ctx, "GET", "/slicer/presets", nil, &response); err != nil {
 		return nil, err
 	}
+	catalog := slicerCatalog{"local": response.Local, "standard": response.Standard}
 	var printer slicerPreset
 	printerMatches := 0
 	for _, p := range catalog[printerRef.Source]["printer"] {
@@ -302,7 +318,7 @@ func sliceFilamentEvidence(cfg map[string]json.RawMessage, in SliceFilamentCheck
 }
 
 func registerSpoolResolution(s *mcp.Server, c *bambuddy.Client) {
-	mcp.AddTool(s, &mcp.Tool{Name: "resolve_spool_filament_profile", Description: "Read-only preview of ordered Slicer filament references for inventory spool IDs, exact printer preset/model and nozzle. Resolves explicit, nozzle-specific, general, product-default and opt-in generic fallback in order. Requires inventory and Slicer catalog read access. Rejects ambiguous or unconfirmed compatibility."}, func(ctx context.Context, _ *mcp.CallToolRequest, in SpoolPreview) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "resolve_spool_filament_profile", Description: "Read-only preview of ordered Slicer filament references for inventory spool IDs, exact printer preset/model and nozzle. Resolves explicit, nozzle-specific, whole-model, general, product-default and opt-in generic fallback in order. Requires inventory and Slicer catalog read access. Rejects ambiguous or unconfirmed compatibility."}, func(ctx context.Context, _ *mcp.CallToolRequest, in SpoolPreview) (*mcp.CallToolResult, Output, error) {
 		v, err := resolveSpools(ctx, c, in.Resolution, in.Printer)
 		return nil, Output{v}, err
 	})
