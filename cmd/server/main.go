@@ -104,7 +104,7 @@ func main() {
 }
 func newMCPServer(c *bambuddy.Client) *mcp.Server {
 	gate := &sliceGate{}
-	s := mcp.NewServer(&mcp.Implementation{Name: "bambuddy-mcp", Version: "0.8.0"}, nil)
+	s := mcp.NewServer(&mcp.Implementation{Name: "bambuddy-mcp", Version: serverVersion()}, nil)
 	registerLibrary(s, c)
 	mcp.AddTool(s, &mcp.Tool{Name: "list_profiles", Description: "List available slicer presets; optional exact printer ID filter; use local or standard references for slice_model"}, func(ctx context.Context, _ *mcp.CallToolRequest, in ProfileFilter) (*mcp.CallToolResult, Output, error) {
 		v, e := c.JSON(ctx, "GET", "/slicer/presets", nil)
@@ -198,6 +198,7 @@ func newMCPServer(c *bambuddy.Client) *mcp.Server {
 	registerPresetImportValidation(s, c)
 	registerSpoolResolution(s, c)
 	registerAMS(s, c)
+	registerStatus(s, c)
 	return s
 }
 

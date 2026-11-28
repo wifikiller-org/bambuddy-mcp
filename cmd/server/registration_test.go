@@ -40,6 +40,7 @@ func TestProductionToolAllowlist(t *testing.T) {
 	}
 	defer session.Close()
 	want := strings.Fields(`
+ get_server_info get_printer_status get_printer_configuration
  assign_spool_k_profile compare_job_report compare_model_settings compare_settings
  create_spool delete_file get_layer_preview get_layer_statistics
  get_local_filament_profile get_plate_preview get_slice_report get_slice_status get_spool
