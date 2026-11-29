@@ -135,6 +135,7 @@ func TestSlicePlacementMovesOnlyExactResultOnce(t *testing.T) {
 	}{
 		{"different folder", 4, 7, 1, false, 1},
 		{"same folder", 7, 7, 1, false, 0},
+		{"same folder collision", 7, 7, 1, true, 0},
 		{"wrong provenance", 4, 7, 99, true, 0},
 		{"move readback failure", 4, 7, 1, true, 1},
 	} {
@@ -153,7 +154,13 @@ func TestSlicePlacementMovesOnlyExactResultOnce(t *testing.T) {
 				case "GET /api/v1/library/folders/7":
 					fmt.Fprint(w, `{"id":7,"name":"V1","parent_id":4,"can_write":true,"is_external":false}`)
 				case "GET /api/v1/library/files":
-					fmt.Fprint(w, `[]`)
+					if tc.name == "same folder collision" {
+						fmt.Fprint(w, `[{"id":2,"filename":"Model.gcode.3mf","folder_id":7},{"id":3,"filename":"model.gcode.3mf","folder_id":7}]`)
+					} else if tc.source == tc.target {
+						fmt.Fprint(w, `[{"id":2,"filename":"Model.gcode.3mf","folder_id":7}]`)
+					} else {
+						fmt.Fprint(w, `[]`)
+					}
 				case "POST /api/v1/library/files/move":
 					posts++
 					var req struct {
@@ -183,5 +190,35 @@ func TestSlicePlacementMovesOnlyExactResultOnce(t *testing.T) {
 				t.Fatalf("move POST count %d, want %d", posts, tc.wantPosts)
 			}
 		})
+	}
+}
+
+func TestTargetedSliceSubmissionLocksLibraryFromReadThroughPost(t *testing.T) {
+	gate := &sliceGate{}
+	folder := 7
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if libraryWrites.TryLock() {
+			libraryWrites.Unlock()
+			t.Errorf("library writes could interleave with %s %s", r.Method, r.URL.Path)
+		}
+		if gate.mu.TryLock() {
+			gate.mu.Unlock()
+			t.Errorf("slice submission gate not held during %s %s", r.Method, r.URL.Path)
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/library/files/1":
+			fmt.Fprint(w, `{"id":1,"filename":"Model.3mf","folder_id":null}`)
+		case "GET /api/v1/library/folders/7":
+			fmt.Fprint(w, `{"id":7,"name":"V1","parent_id":4,"is_external":false}`)
+		case "POST /api/v1/library/files/1/slice":
+			fmt.Fprint(w, `{"job_id":9}`)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	if _, err := gate.submit(context.Background(), bambuddy.New(srv.URL, "key"), 1, nil, &folder); err != nil {
+		t.Fatal(err)
 	}
 }

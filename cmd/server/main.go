@@ -138,15 +138,7 @@ func newMCPServer(c *bambuddy.Client) *mcp.Server {
 				in.Filaments = append(in.Filaments, r.Reference)
 			}
 		}
-		var placement *slicePlacement
-		if in.FolderID != nil {
-			var err error
-			placement, err = planSlicePlacement(ctx, c, in.ID, *in.FolderID)
-			if err != nil {
-				return nil, Output{}, err
-			}
-		}
-		v, e := gate.submitWithPlacement(ctx, c, fmt.Sprintf("/library/files/%d/slice", in.ID), map[string]any{"plate": in.Plate, "printer_preset": in.Printer, "process_preset": in.Process, "filament_presets": in.Filaments, "use_embedded_settings": embedded, "export_3mf": true, "auto_arrange": false, "auto_orient": false}, placement)
+		v, e := gate.submit(ctx, c, in.ID, map[string]any{"plate": in.Plate, "printer_preset": in.Printer, "process_preset": in.Process, "filament_presets": in.Filaments, "use_embedded_settings": embedded, "export_3mf": true, "auto_arrange": false, "auto_orient": false}, in.FolderID)
 		if job, ok := v.(map[string]any); e == nil && ok && resolved != nil {
 			job["resolved_filaments"] = resolved
 		}

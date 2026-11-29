@@ -239,11 +239,11 @@ func moveVerified(ctx context.Context, c *bambuddy.Client, f libraryFile, target
 	if err := writableTarget(ctx, c, &target); err != nil {
 		return nil, err
 	}
-	if sameFolder(f.Folder, &target) {
-		return map[string]any{"file_id": f.ID, "filename": f.Filename, "folder_id": target, "moved": false, "verified": true}, nil
-	}
 	if err := checkFilename(ctx, c, f.Filename, &target, f.ID); err != nil {
 		return nil, err
+	}
+	if sameFolder(f.Folder, &target) {
+		return map[string]any{"file_id": f.ID, "filename": f.Filename, "folder_id": target, "moved": false, "verified": true}, nil
 	}
 	var moved struct {
 		Status  string `json:"status"`

@@ -21,10 +21,7 @@ type sliceGate struct {
 	lastPlacement *slicePlacement
 }
 
-func (g *sliceGate) submit(ctx context.Context, c *bambuddy.Client, path string, input any) (any, error) {
-	return g.submitWithPlacement(ctx, c, path, input, nil)
-}
-func (g *sliceGate) submitWithPlacement(ctx context.Context, c *bambuddy.Client, path string, input any, placement *slicePlacement) (any, error) {
+func (g *sliceGate) submit(ctx context.Context, c *bambuddy.Client, source int, input any, folder *int) (any, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.uncertain {
@@ -48,8 +45,19 @@ func (g *sliceGate) submitWithPlacement(ctx context.Context, c *bambuddy.Client,
 		}
 		g.active = 0
 	}
+	var placement *slicePlacement
+	if folder != nil {
+		// Keep the gate-before-library lock order used by result placement.
+		libraryWrites.Lock()
+		defer libraryWrites.Unlock()
+		var err error
+		placement, err = planSlicePlacement(ctx, c, source, *folder)
+		if err != nil {
+			return nil, err
+		}
+	}
 	g.uncertain = true
-	v, e := c.JSON(ctx, "POST", path, input)
+	v, e := c.JSON(ctx, "POST", fmt.Sprintf("/library/files/%d/slice", source), input)
 	if e != nil {
 		return nil, e
 	}
