@@ -30,7 +30,14 @@ type ImportInput struct {
 }
 
 func allowedFileHost(host string) bool {
-	return strings.EqualFold(host, "files.oaiusercontent.com") || strings.EqualFold(host, "oaisdmntprdenmarkeast.blob.core.windows.net")
+	switch strings.ToLower(host) {
+	case "files.oaiusercontent.com",
+		"oaisdmntprdenmarkeast.blob.core.windows.net",
+		"sdmntprdenmarkeast.oaiusercontent.com":
+		return true
+	default:
+		return false
+	}
 }
 
 func allowedFileURL(raw string) bool {

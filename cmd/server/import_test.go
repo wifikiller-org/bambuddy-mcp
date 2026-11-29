@@ -13,3 +13,19 @@ func TestAzureFileOrigin(t *testing.T) {
  if !allowedFileURL("https://oaisdmntprdenmarkeast.blob.core.windows.net/container/file?sig=test") { t.Fatal("rejected observed ChatGPT storage origin") }
  for _,v:=range []string{"https://other.blob.core.windows.net/a","https://oaisdmntprdenmarkeast.blob.core.windows.net.evil.test/a","http://oaisdmntprdenmarkeast.blob.core.windows.net/a","https://oaisdmntprdenmarkeast.blob.core.windows.net:8443/a"} { if allowedFileURL(v) { t.Errorf("accepted disallowed origin: %s",v) } }
 }
+
+func TestCodexFileOrigin(t *testing.T) {
+	if !allowedFileURL("https://sdmntprdenmarkeast.oaiusercontent.com/file?sig=test") {
+		t.Fatal("rejected observed Codex file origin")
+	}
+	for _, rawURL := range []string{
+		"https://other.oaiusercontent.com/file",
+		"https://sdmntprdenmarkeast.oaiusercontent.com.example.org/file",
+		"http://sdmntprdenmarkeast.oaiusercontent.com/file",
+		"https://sdmntprdenmarkeast.oaiusercontent.com:8443/file",
+	} {
+		if allowedFileURL(rawURL) {
+			t.Errorf("accepted disallowed origin: %s", rawURL)
+		}
+	}
+}
