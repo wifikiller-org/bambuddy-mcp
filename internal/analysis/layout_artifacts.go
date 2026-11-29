@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-var bambuPlatePreview = regexp.MustCompile(`(?i)^metadata/(plate_(no_light_)?[0-9]+(_small)?|top_[0-9]+|pick_[0-9]+|bbl_thumbnail)\.png$`)
+var bambuPlatePreview = regexp.MustCompile(`(?i)^metadata/(plate_(no_light_)?[0-9]+(_small)?|top_[0-9]+|pick_[0-9]+|bbl_thumbnail)\.png$|^metadata/plate_[0-9]+\.json$`)
 
 func (p *ProjectArchive) replaceLayout(replacements map[string][]byte) ([]byte, error) {
 	remove := map[string]bool{}
@@ -34,7 +34,7 @@ func (p *ProjectArchive) replaceLayout(replacements map[string][]byte) ([]byte, 
 				return false
 			}
 			name := path.Clean(strings.TrimPrefix(attribute(elem, "value"), "/"))
-			if p.members[name] != nil && strings.HasPrefix(name, "Metadata/") && strings.EqualFold(path.Ext(name), ".png") {
+			if p.members[name] != nil && strings.HasPrefix(name, "Metadata/") && (strings.EqualFold(path.Ext(name), ".png") || bambuPlatePreview.MatchString(name)) {
 				remove[name] = true
 			}
 			return true
@@ -90,7 +90,7 @@ func (p *ProjectArchive) replaceLayout(replacements map[string][]byte) ([]byte, 
 
 func previewMetadataKey(key string) bool {
 	switch key {
-	case "thumbnail_file", "thumbnail_no_light_file", "top_file", "pick_file":
+	case "thumbnail_file", "thumbnail_no_light_file", "top_file", "pick_file", "pattern_bbox_file":
 		return true
 	default:
 		return false

@@ -116,3 +116,27 @@ distinct filename and the destination version folder ID. It returns the
 stored copy identity and the recorded change. Known cached plate thumbnails
 are removed together with their metadata and package references. The
 edited project requires a fresh slice. Existing files are preserved.
+
+## Plate layout and geometric validation (0.11 feature branch)
+
+`preview_project_plate_change` and `patch_project_plate` support three
+operations on an unsliced Bambu project:
+
+- `add` takes a name and can optionally move a specified instance onto the
+  new plate.
+- `rename` takes the exact plate ID and a new name.
+- `move_instance` takes the destination plate ID and the exact object and
+  instance IDs. The instance keeps its plate-local position and orientation.
+
+Writes require the preview's source SHA-256, a distinct filename and a version
+folder. Adding plates can change the width of Bambu Studio's workspace grid.
+The preview exposes the resulting workspace coordinate changes. Geometry
+moves require ordered plate identities, a rectangular embedded bed and
+unambiguous instance assignments. Known stale plate previews are cleared.
+
+`validate_project_geometry` checks embedded rectangular bed and height
+limits, exclusion rectangles and same-plate bounding-box overlap. You can
+supply a minimum XY clearance. Wipe-tower checks use a matching recorded
+first-layer footprint when available. The result marks unsupported conditions
+as unknown and does not infer actual mesh collisions or toolpath clearances.
+Pair coverage is reported as unknown above 256 instances.

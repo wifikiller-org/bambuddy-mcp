@@ -67,6 +67,7 @@ type meshObject struct {
 	Components []instance `xml:"components>component"`
 }
 type meshModel struct {
+	XMLName xml.Name     `xml:"model"`
 	Unit    string       `xml:"unit,attr"`
 	Objects []meshObject `xml:"resources>object"`
 	Build   []instance   `xml:"build>item"`

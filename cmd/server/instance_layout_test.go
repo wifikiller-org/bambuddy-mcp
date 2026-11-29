@@ -7,6 +7,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/wifikiller-org/bambuddy-mcp/internal/bambuddy"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -135,6 +136,14 @@ func TestUnitlessChildDefaultsToMillimetres(t *testing.T) {
 }
 
 func TestMCPInstanceTransformWrite(t *testing.T) {
+	testMCPLayoutWrite(t, "preview_instance_transform", "patch_instance_transform", map[string]any{
+		"id": 1, "target": analysis.InstanceIdentity{ObjectID: 2},
+		"motion": analysis.InstanceMotion{Translate: &analysis.XYZ{X: 10}},
+	})
+}
+
+func testMCPLayoutWrite(t *testing.T, previewTool, patchTool string, input map[string]any) {
+	t.Helper()
 	for _, tc := range []struct {
 		name                 string
 		folder               any
@@ -200,8 +209,8 @@ func TestMCPInstanceTransformWrite(t *testing.T) {
 			defer mock.Close()
 			client := reviewMCPSession(t, newMCPServer(bambuddy.New(mock.URL, "test")))
 			ctx := context.Background()
-			args := map[string]any{"id": 1, "target": analysis.InstanceIdentity{ObjectID: 2}, "motion": analysis.InstanceMotion{Translate: &analysis.XYZ{X: 10}}}
-			preview, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "preview_instance_transform", Arguments: args})
+			args := maps.Clone(input)
+			preview, err := client.CallTool(ctx, &mcp.CallToolParams{Name: previewTool, Arguments: args})
 			if err != nil || preview.IsError {
 				t.Fatalf("preview: %v %v", preview, err)
 			}
@@ -214,7 +223,7 @@ func TestMCPInstanceTransformWrite(t *testing.T) {
 			if tc.folder != nil {
 				args["folder_id"] = tc.folder
 			}
-			result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "patch_instance_transform", Arguments: args})
+			result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: patchTool, Arguments: args})
 			success := tc.name == "verified"
 			if err != nil || result.IsError == success {
 				t.Fatalf("patch: %v %v", result, err)

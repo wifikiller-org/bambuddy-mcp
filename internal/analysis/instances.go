@@ -264,6 +264,21 @@ func boundedXYZ(v XYZ, limit float64) bool {
 // element structure. This preserves namespace spelling and unknown markup.
 var xmlAttribute = regexp.MustCompile(`[^\s=<>/]+\s*=\s*("[^"]*"|'[^']*')`)
 
+func layoutAttributeRange(tag []byte, key string) (int, int, error) {
+	start, end := -1, -1
+	for _, match := range xmlAttribute.FindAllSubmatchIndex(tag, -1) {
+		name, _, _ := bytes.Cut(tag[match[0]:match[2]], []byte("="))
+		if strings.TrimSpace(string(name)) != key {
+			continue
+		}
+		if start >= 0 {
+			return -1, -1, fmt.Errorf("duplicate %s attribute", key)
+		}
+		start, end = match[2]+1, match[3]-1
+	}
+	return start, end, nil
+}
+
 func rewriteBuildTransforms(raw []byte, updates map[int]matrix) ([]byte, error) {
 	type edit struct {
 		start, end int
@@ -301,17 +316,12 @@ func rewriteBuildTransforms(raw []byte, updates map[int]matrix) ([]byte, error) 
 			value := strings.Join(fields, " ")
 			end := int(d.InputOffset())
 			tag := raw[start:end]
-			var ranges []int
-			for _, match := range xmlAttribute.FindAllSubmatchIndex(tag, -1) {
-				if strings.TrimSpace(string(tag[match[0]:bytes.IndexByte(tag[match[0]:match[2]], '=')+match[0]])) == "transform" {
-					if ranges != nil {
-						return nil, fmt.Errorf("duplicate transform attribute")
-					}
-					ranges = match[2:4]
-				}
+			begin, finish, err := layoutAttributeRange(tag, "transform")
+			if err != nil {
+				return nil, err
 			}
-			if ranges != nil {
-				changes = append(changes, edit{start + ranges[0] + 1, start + ranges[1] - 1, value})
+			if begin >= 0 {
+				changes = append(changes, edit{start + begin, start + finish, value})
 			} else {
 				at := end - 1
 				if raw[at-1] == '/' {
@@ -351,6 +361,13 @@ func TransformProjectInstance(data []byte, archive *ProjectArchive, id InstanceI
 	}
 	if before.BuildItem == 0 {
 		return nil, before, after, fmt.Errorf("unknown object or instance ID")
+	}
+	if before.PlateID != nil {
+		for _, plate := range layout.Plates {
+			if plate.ID == *before.PlateID && plate.Settings["locked"] == "true" {
+				return nil, before, after, fmt.Errorf("instance plate is locked")
+			}
+		}
 	}
 	m, err := motion.apply(before)
 	if err != nil {

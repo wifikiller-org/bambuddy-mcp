@@ -21,6 +21,7 @@ type PreviewData struct {
 func registerInspection(s *mcp.Server,c *bambuddy.Client){
  registerGeometry(s,c)
  registerInstanceLayout(s,c)
+ registerPlateLayout(s,c)
  mcp.AddTool(s,&mcp.Tool{Name:"get_plate_preview",Description:"Return embedded PNG plate preview as structured base64 and MCP image content. Not a layer rendering."},func(ctx context.Context,_ *mcp.CallToolRequest,in Preview)(*mcp.CallToolResult,PreviewData,error){
   if in.Plate<1{return nil,PreviewData{},fmt.Errorf("invalid plate")}
   b,e:=c.Download(ctx,in.ID);if e!=nil{return nil,PreviewData{},e}
