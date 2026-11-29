@@ -9,6 +9,7 @@ import (
 )
 
 type sliceState struct {
+	Validation    *sliceValidationPlan     `json:"slice_validation,omitempty"`
 	JobCreatedAt  string                   `json:"job_created_at,omitempty"`
 	Active        int                      `json:"active_job_id"`
 	Uncertain     bool                     `json:"uncertain_submission"`
@@ -68,6 +69,7 @@ func loadSliceGate(path string) (*sliceGate, error) {
 	} else if state.JobCreatedAt != "" {
 		return nil, fmt.Errorf("persisted job creation time has no active job")
 	}
+	g.validation = state.Validation
 	g.active, g.uncertain, g.jobCreatedAt = state.Active, state.Uncertain, state.JobCreatedAt
 	g.pendingSource, g.pendingFolder = state.PendingSource, state.PendingFolder
 	if p := state.Placement; p != nil {
@@ -92,7 +94,7 @@ func (g *sliceGate) persist() error {
 	if g.statePath == "" {
 		return nil
 	}
-	state := sliceState{JobCreatedAt: g.jobCreatedAt, Active: g.active, Uncertain: g.uncertain, PendingSource: g.pendingSource, PendingFolder: g.pendingFolder}
+	state := sliceState{Validation: g.validation, JobCreatedAt: g.jobCreatedAt, Active: g.active, Uncertain: g.uncertain, PendingSource: g.pendingSource, PendingFolder: g.pendingFolder}
 	if p := g.placement; p != nil {
 		state.Placement = &placementState{p.source, p.sourceFolder, p.target, p.started}
 	}

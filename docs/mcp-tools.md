@@ -146,3 +146,57 @@ supply a minimum XY clearance. Wipe-tower checks use a matching recorded
 first-layer footprint when available. The result marks unsupported conditions
 as unknown and does not infer actual mesh collisions or toolpath clearances.
 Pair coverage is reported as unknown above 256 instances.
+
+### Slice result evidence in 0.11.1
+
+- `preview_project_plate_change` accepts `{"change":{"operation":"normalize_bambu_layout"}}`
+  with the source `id`. Use the same operation in `patch_project_plate` with
+  the previewed SHA-256, exact destination folder and distinct filename.
+  The operation adds the CLI layout marker to a validated, unsliced, multi-plate
+  Bambu format 1 project with a matching embedded Bambu project version and no
+  `Application` entry. It changes the main model metadata only. Existing
+  application entries are preserved. Use a native Bambu Studio export for
+  unsupported inputs.
+- `slice_model` rejects a known multi-plate source without a recognized
+  Bambu Studio application marker before POST. It also requires a readable
+  layout with verifiable plate assignments and coordinate systems. `plate=0`
+  requests all plates.
+  An explicit positive plate selects one plate. The server still sends the
+  source bed type for spool-aware slicing.
+- `get_slice_status` preserves the BamBuddy `status`. A completed job adds
+  `technical_status` and `result_validation.state` (`validated`, `failed`,
+  or `unknown`). The companion `successful` is true, false, or null. Check
+  this state before relying on the result. The object
+  records expected and reported plates, failures and unresolved comparisons.
+  The validator expects G-code for each selected nonempty plate, keeps empty
+  project plates in the layout comparison for slice-all, and accepts project
+  geometry for unselected plates in a single-plate export. It compares
+  plate-local geometry and linear transforms, and supported explicit
+  object/part overrides including extruder assignments. The journal retains
+  the latest MCP submission's source expectation and BamBuddy job creation
+  time across restarts. Earlier and
+  external jobs can report consumption but have unknown structural status.
+- `get_slice_status.data.result.filament_used_g` and `filament_used_mm`
+  come from the result archive and can be null. The original job values
+  appear under `bam_buddy_reported_filament_usage`. The fields
+  `filament_usage` and `filament_usage_discrepancies` expose known totals,
+  evidence sources, the complete position-grams sum when available, conflicting
+  metadata and comparisons. No failed or
+  indeterminate archive check causes a new slice or cleanup.
+- `get_slice_report.filament_usage` exposes nullable grams and millimeters.
+  Grams sum the independent plate weights when present, with a complete set
+  of per-position weights as fallback. Millimeters sum the recorded meters
+  per position per plate, converted to millimeters without rounding. Duplicate
+  position IDs cannot be added twice. Estimates include support, purge and
+  tower use to the extent recorded by the slicer. Legacy numeric fields
+  remain for clients using the older schema. Use nullable `recorded_grams`,
+  `recorded_meters` and `filament_usage` for missing-value detection.
+- The parameter comparison reports source and result embedded values and
+  source override group indices when the project declares the setting in
+  `different_settings_to_system`. Object override maps and explicit
+  M104/M109/M140/M190 setpoints are separate evidence. `process_profile`
+  reports flattened process values when BamBuddy exposes them.
+  `filament_profiles` reports ordered references and available local preset
+  values. BamBuddy 1.3.2 does not expose flattened filament values through
+  its process-only preset-values endpoint. A recorded value or a G-code
+  setpoint does not establish actual temperatures or effective inherited settings.

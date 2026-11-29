@@ -45,6 +45,8 @@ func TestSlicePlacementSurvivesRestartWithoutRepeatingUncertainMove(t *testing.T
 						created = "2026-11-29T16:20:00.000000+00:00"
 					}
 					fmt.Fprintf(w, `{"job_id":9,"source_id":1,"kind":"library_file","created_at":%q,"status":"completed","result":{"library_file_id":2,"name":"source.gcode.3mf"}}`, created)
+				case "GET /api/v1/library/files/2/download":
+					http.NotFound(w, r)
 				case "GET /api/v1/library/files/2":
 					folder := 4
 					if moved.Load() {

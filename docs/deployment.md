@@ -100,3 +100,14 @@ the process-local behavior.
 
 Keep the existing BamBuddy key and bearer configuration. Follow the
 [0.11.0 acceptance procedure](release-0.11.0.md).
+
+## MCP 0.11.1
+
+| Surface | BamBuddy permission | Conditions |
+| --- | --- | --- |
+| Completed slice validation and consumption | Existing Library file visibility | Reads the exact result archive. The optional persistent journal also contains the latest submitted source structure and profile evidence. |
+| Normalize Bambu multi-plate metadata | Existing Library upload and source-file visibility | Uses the versioned plate-change preview, source hash and verified readback |
+| Optional resolved preset evidence | Existing Library and local preset read access | Unavailable values are reported explicitly |
+
+Use the same API key and persistent journal mount. See the
+[0.11.1 acceptance procedure](release-0.11.1.md).

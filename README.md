@@ -210,3 +210,14 @@ also cover more support, brim, wall and infill parameters.
 
 The server registers 59 tools. See the [tool reference](docs/mcp-tools.md)
 and [release acceptance procedure](docs/release-0.11.0.md).
+
+## MCP 0.11.1
+
+MCP checks the project before submitting a slice and validates the result
+archive when the job completes. A technically completed job includes
+`result_validation.state` and records upstream and archive-derived filament
+usage separately. Generator-less Bambu-layout projects can be normalized with
+a previewed, hash-checked version copy before multi-plate slicing.
+
+The tool inventory stays at 59. See the [tool reference](docs/mcp-tools.md)
+and [0.11.1 acceptance procedure](docs/release-0.11.1.md).

@@ -23,9 +23,10 @@ type sliceGate struct {
 	lastPlacement *slicePlacement
 	statePath     string
 	jobCreatedAt  string
+	validation    *sliceValidationPlan
 }
 
-func (g *sliceGate) submit(ctx context.Context, c *bambuddy.Client, source int, input any, folder *int) (any, error) {
+func (g *sliceGate) submit(ctx context.Context, c *bambuddy.Client, source int, input any, folder *int, plans ...*sliceValidationPlan) (any, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.uncertain {
@@ -76,18 +77,25 @@ func (g *sliceGate) submit(ctx context.Context, c *bambuddy.Client, source int, 
 	if !ok || id < 1 || id > 2147483647 || float64(int(id)) != id {
 		return nil, fmt.Errorf("invalid job ID")
 	}
-	if g.statePath != "" {
+	if g.statePath != "" || len(plans) != 0 {
 		status, err := c.JSON(ctx, "GET", fmt.Sprintf("/slice-jobs/%d", int(id)), nil)
 		job, _ := status.(map[string]any)
 		created, _ := job["created_at"].(string)
 		_, parseErr := time.Parse(time.RFC3339Nano, created)
 		if err != nil || parseErr != nil || job["job_id"] != id || job["kind"] != "library_file" || job["source_id"] != float64(source) {
-			return nil, fmt.Errorf("slice job %d accepted but identity could not be bound to the journal; reconcile in BamBuddy", int(id))
+			return nil, fmt.Errorf("slice job %d accepted but identity could not be verified; reconcile in BamBuddy", int(id))
 		}
 		g.jobCreatedAt = created
 	}
 
 	g.active = int(id)
+	if len(plans) != 0 {
+		g.validation = plans[0]
+		g.validation.Job = g.active
+		g.validation.CreatedAt = g.jobCreatedAt
+	} else {
+		g.validation = nil
+	}
 	g.uncertain, g.pendingSource, g.pendingFolder = false, 0, nil
 	g.placement = placement
 	if placement != nil {

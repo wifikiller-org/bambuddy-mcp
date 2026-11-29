@@ -22,8 +22,12 @@ type ProjectArchive struct {
 }
 
 func OpenProjectArchive(data []byte) (*ProjectArchive, error) {
-	if len(data) == 0 || len(data) > MaxEditable3MF {
-		return nil, fmt.Errorf("invalid editable 3MF size (maximum 32 MiB)")
+	return openProjectArchive(data, MaxEditable3MF)
+}
+
+func openProjectArchive(data []byte, limit int) (*ProjectArchive, error) {
+	if len(data) == 0 || len(data) > limit {
+		return nil, fmt.Errorf("invalid 3MF size (maximum %d MiB)", limit>>20)
 	}
 	r, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {

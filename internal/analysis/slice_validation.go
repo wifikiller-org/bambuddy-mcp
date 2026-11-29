@@ -1,0 +1,402 @@
+package analysis
+
+import (
+	"bytes"
+	"encoding/json"
+	"encoding/xml"
+	"fmt"
+	"math"
+	"reflect"
+	"strconv"
+)
+
+type SliceExpectation struct {
+	BambuLayout    bool                       `json:"bambu_layout"`
+	RequestedPlate int                        `json:"requested_plate"`
+	Layout         InstanceLayout             `json:"layout"`
+	Model          ModelSettings              `json:"model"`
+	Settings       map[string]json.RawMessage `json:"settings"`
+}
+
+type SliceValidation struct {
+	State                 string                       `json:"state"`
+	ExpectedPlates        []int                        `json:"expected_plates"`
+	ExpectedSliced        []int                        `json:"expected_sliced_plates"`
+	ReportedSliced        []int                        `json:"reported_sliced_plates"`
+	Failures              []string                     `json:"failures"`
+	Unknown               []string                     `json:"unknown"`
+	GCodeTemperatures     map[int]map[string][]float64 `json:"gcode_temperature_commands,omitempty"`
+	SourceObjectOverrides map[string]map[string]string `json:"source_object_overrides,omitempty"`
+	ResultObjectOverrides map[string]map[string]string `json:"result_object_overrides,omitempty"`
+	Parameters            map[string]ParameterDelta    `json:"parameters,omitempty"`
+}
+
+type ParameterDelta struct {
+	Source                json.RawMessage `json:"source_embedded,omitempty"`
+	Result                json.RawMessage `json:"result_embedded,omitempty"`
+	ProjectOverrideGroups []int           `json:"source_explicit_override_groups,omitempty"`
+	Changed               bool            `json:"changed"`
+}
+
+// PrepareSlice validates plate metadata and the application marker before
+// expanding geometry, so unsupported meshes cannot bypass the layout guard.
+func PrepareSlice(data []byte, selected int) (*SliceExpectation, error) {
+	archive, err := openProjectArchive(data, 64<<20)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := archive.Read(ModelSettingsMember)
+	if err != nil {
+		return nil, err
+	}
+	var config struct {
+		XMLName xml.Name     `xml:"config"`
+		Plates  []ModelPlate `xml:"plate"`
+	}
+	if err := xml.Unmarshal(raw, &config); err != nil {
+		return nil, err
+	}
+	plates := map[int]bool{}
+	for _, plate := range config.Plates {
+		settings, err := uniqueMetadata(plate.Metadata)
+		if err != nil {
+			return nil, err
+		}
+		id, err := parseCanonicalInt(settings["plater_id"], 1)
+		if err != nil || plates[id] {
+			return nil, fmt.Errorf("invalid or duplicate project plate ID %q", settings["plater_id"])
+		}
+		plates[id] = true
+	}
+	if len(plates) == 0 || selected != 0 && !plates[selected] {
+		return nil, fmt.Errorf("requested project plates could not be established")
+	}
+	root, err := archive.Read("3D/3dmodel.model")
+	if err != nil {
+		return nil, err
+	}
+	marker, err := readBambuProjectMarker(root)
+	if err != nil {
+		return nil, err
+	}
+	if len(plates) > 1 && !marker.recognized() {
+		return nil, fmt.Errorf("multi-plate source lacks a recognized Bambu Studio Application entry; use a Bambu Studio export or preview normalize_bambu_layout for a compatible project copy")
+	}
+
+	snapshot, err := SnapshotSlice(data, selected)
+	if err != nil {
+		return nil, err
+	}
+	if len(snapshot.Layout.Instances) == 0 || len(snapshot.Layout.Plates) != len(plates) {
+		return nil, fmt.Errorf("project layout could not be established")
+	}
+	for _, instance := range snapshot.Layout.Instances {
+		if instance.PlateID == nil || instance.PlatePosition == nil {
+			return nil, fmt.Errorf("plate assignment or coordinates unresolved for build item %d", instance.BuildItem)
+		}
+	}
+	return snapshot, nil
+}
+
+func SnapshotSlice(data []byte, plate int) (*SliceExpectation, error) {
+	archive, err := openProjectArchive(data, 64<<20)
+	if err != nil {
+		return nil, err
+	}
+	layout, err := InspectProjectInstances(data, archive)
+	if err != nil {
+		return nil, err
+	}
+	model, err := ReadModelSettings(data)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := archive.Read(ProjectSettingsMember)
+	if err != nil {
+		return nil, err
+	}
+	root, err := archive.Read("3D/3dmodel.model")
+	if err != nil {
+		return nil, err
+	}
+	marker, markerErr := readBambuProjectMarker(root)
+	snapshot := &SliceExpectation{RequestedPlate: plate, Layout: layout, Model: model, BambuLayout: markerErr == nil && marker.recognized()}
+	if err := json.Unmarshal(raw, &snapshot.Settings); err != nil {
+		return nil, err
+	}
+	return snapshot, nil
+}
+
+func ValidateSlice(source *SliceExpectation, data []byte, report Report) (out SliceValidation) {
+	out = SliceValidation{ExpectedPlates: []int{}, ExpectedSliced: []int{}, ReportedSliced: []int{}, Failures: []string{}, Unknown: []string{}}
+	defer func() {
+		out.State = "validated"
+		if len(out.Unknown) != 0 {
+			out.State = "unknown"
+		}
+		if len(out.Failures) != 0 {
+			out.State = "failed"
+		}
+	}()
+	actual := map[int]bool{}
+	for _, plate := range report.Plates {
+		actual[plate.Index] = true
+		out.ReportedSliced = append(out.ReportedSliced, plate.Index)
+	}
+	if source == nil {
+		out.Unknown = append(out.Unknown, "pre-slice project structure unavailable")
+		return
+	}
+	out.GCodeTemperatures = map[int]map[string][]float64{}
+	occupied := map[int]bool{}
+	for _, instance := range source.Layout.Instances {
+		if instance.PlateID == nil {
+			out.Unknown = append(out.Unknown, fmt.Sprintf("source plate unknown for build item %d", instance.BuildItem))
+		} else {
+			occupied[*instance.PlateID] = true
+		}
+	}
+	for _, plate := range source.Layout.Plates {
+		if source.RequestedPlate != 0 && source.RequestedPlate != plate.ID {
+			continue
+		}
+		out.ExpectedPlates = append(out.ExpectedPlates, plate.ID)
+		if occupied[plate.ID] {
+			out.ExpectedSliced = append(out.ExpectedSliced, plate.ID)
+			if !actual[plate.ID] {
+				out.Failures = append(out.Failures, fmt.Sprintf("plate %d missing from slice report", plate.ID))
+			}
+			gcode, err := Member(data, fmt.Sprintf("Metadata/plate_%d.gcode", plate.ID), 128<<20)
+			if err != nil || len(bytes.TrimSpace(gcode)) == 0 {
+				out.Failures = append(out.Failures, fmt.Sprintf("plate %d missing or unreadable G-code", plate.ID))
+			} else if commands := gcodeTemperatures(gcode); len(commands) > 0 {
+				out.GCodeTemperatures[plate.ID] = commands
+			}
+		}
+		delete(actual, plate.ID)
+	}
+	for _, index := range out.ReportedSliced {
+		if actual[index] {
+			out.Failures = append(out.Failures, fmt.Sprintf("unexpected sliced plate %d", index))
+		}
+	}
+	if len(out.ExpectedPlates) == 0 {
+		out.Unknown = append(out.Unknown, "requested plate identity unavailable")
+	}
+	result, err := SnapshotSlice(data, source.RequestedPlate)
+	if err != nil {
+		out.Unknown = append(out.Unknown, "result structure unreadable: "+err.Error())
+		return
+	}
+	out.Parameters = CompareSliceParameters(source.Settings, result.Settings)
+	resultPlates := map[int]ProjectPlate{}
+	knownPlates := map[int]bool{}
+	for _, plate := range source.Layout.Plates {
+		knownPlates[plate.ID] = true
+	}
+	for _, plate := range result.Layout.Plates {
+		resultPlates[plate.ID] = plate
+		if !knownPlates[plate.ID] {
+			out.Failures = append(out.Failures, fmt.Sprintf("unexpected project plate %d", plate.ID))
+		}
+	}
+	for _, plate := range source.Layout.Plates {
+		if source.RequestedPlate != 0 && source.RequestedPlate != plate.ID {
+			continue
+		}
+		if resultPlate, ok := resultPlates[plate.ID]; !ok || resultPlate.Name != plate.Name {
+			out.Failures = append(out.Failures, fmt.Sprintf("project plate %d missing or renamed", plate.ID))
+		}
+	}
+	out.SourceObjectOverrides = sliceObjectOverrides(source.Model)
+	out.ResultObjectOverrides = sliceObjectOverrides(result.Model)
+	compareSliceOccupancy(source, result, &out)
+	compareSliceInstances(source, result, &out)
+	return
+}
+
+func compareSliceOccupancy(source, result *SliceExpectation, out *SliceValidation) {
+	count := func(layout InstanceLayout) map[int]int {
+		byPlate := map[int]int{}
+		for _, instance := range layout.Instances {
+			if instance.PlateID != nil {
+				byPlate[*instance.PlateID]++
+			}
+		}
+		return byPlate
+	}
+	expected, actual := count(source.Layout), count(result.Layout)
+	for _, id := range out.ExpectedPlates {
+		if expected[id] != actual[id] {
+			out.Failures = append(out.Failures, fmt.Sprintf("plate %d has %d project instances, expected %d", id, actual[id], expected[id]))
+		}
+	}
+}
+
+func sliceInstanceIDs(model ModelSettings) map[InstanceIdentity]string {
+	out := map[InstanceIdentity]string{}
+	seen := map[string]int{}
+	for _, plate := range model.Plates {
+		for _, instance := range plate.Instances {
+			object, e1 := strconv.Atoi(instance.Settings["object_id"])
+			instanceID, e2 := strconv.Atoi(instance.Settings["instance_id"])
+			identify := instance.Settings["identify_id"]
+			id, e3 := strconv.Atoi(identify)
+			if e1 == nil && e2 == nil && e3 == nil && id > 0 {
+				out[InstanceIdentity{ObjectID: object, InstanceID: instanceID}] = identify
+				seen[identify]++
+			}
+		}
+	}
+	for identity, id := range out {
+		if seen[id] != 1 {
+			delete(out, identity)
+		}
+	}
+	return out
+}
+
+func compareSliceInstances(source, result *SliceExpectation, out *SliceValidation) {
+	objects := func(model ModelSettings) map[int]ModelObject {
+		index := map[int]ModelObject{}
+		for _, object := range model.Objects {
+			id, _ := strconv.Atoi(object.ID)
+			index[id] = object
+		}
+		return index
+	}
+	before, after := objects(source.Model), objects(result.Model)
+	beforeIDs, afterIDs := sliceInstanceIDs(source.Model), sliceInstanceIDs(result.Model)
+	beforeCounts, afterCounts := map[int]int{}, map[int]int{}
+	for _, instance := range source.Layout.Instances {
+		beforeCounts[instance.ObjectID]++
+	}
+	for _, instance := range result.Layout.Instances {
+		afterCounts[instance.ObjectID]++
+	}
+	matched := map[int]bool{}
+	for _, original := range source.Layout.Instances {
+		if original.PlateID == nil || source.RequestedPlate != 0 && *original.PlateID != source.RequestedPlate {
+			continue
+		}
+		label := fmt.Sprintf("object %d instance %d", original.ObjectID, original.InstanceID)
+		object := before[original.ObjectID]
+		var candidates []int
+		for i, instance := range result.Layout.Instances {
+			if !sameSliceObject(object, after[instance.ObjectID]) {
+				continue
+			}
+			a, b := beforeIDs[original.InstanceIdentity], afterIDs[instance.InstanceIdentity]
+			if (a != "" && a == b) || (beforeCounts[original.ObjectID] == 1 && afterCounts[instance.ObjectID] == 1) {
+				candidates = append(candidates, i)
+			}
+		}
+		if len(candidates) != 1 || matched[candidates[0]] {
+			out.Unknown = append(out.Unknown, label+": instance identity unresolved")
+			continue
+		}
+		i := candidates[0]
+		matched[i] = true
+		instance := result.Layout.Instances[i]
+		if instance.PlateID == nil || *instance.PlateID != *original.PlateID {
+			out.Failures = append(out.Failures, label+": plate assignment changed")
+		}
+		if original.PlateBounds == nil || instance.PlateBounds == nil {
+			out.Unknown = append(out.Unknown, label+": plate-relative bounds unavailable")
+		} else if !closeXYZ(original.PlateBounds.Min, instance.PlateBounds.Min) || !closeXYZ(original.PlateBounds.Max, instance.PlateBounds.Max) {
+			out.Failures = append(out.Failures, label+": plate-relative bounds changed")
+		}
+		for j := 0; j < 9; j++ {
+			if math.Abs(original.Transform[j]-instance.Transform[j]) > 1e-5 {
+				out.Failures = append(out.Failures, label+": instance linear transform changed")
+				break
+			}
+		}
+		if !reflect.DeepEqual(modelOverrides(object), modelOverrides(after[instance.ObjectID])) {
+			out.Failures = append(out.Failures, label+": recorded overrides or filament assignment changed")
+		}
+	}
+	for i, instance := range result.Layout.Instances {
+		if !matched[i] && (source.RequestedPlate == 0 || instance.PlateID != nil && *instance.PlateID == source.RequestedPlate) {
+			out.Unknown = append(out.Unknown, fmt.Sprintf("result build item %d has no verified source match", instance.BuildItem))
+		}
+	}
+}
+
+func sameSliceObject(a, b ModelObject) bool {
+	if a.ID == "" || b.ID == "" {
+		return false
+	}
+	// Stable part UUIDs can corroborate renumbering for a single-part object.
+	if len(a.Parts) == 1 && len(b.Parts) == 1 && a.Parts[0].UUID != "" && b.Parts[0].UUID != "" {
+		return a.Parts[0].UUID == b.Parts[0].UUID
+	}
+	return a.ID == b.ID && a.Settings["name"] != "" && a.Settings["name"] == b.Settings["name"]
+}
+
+func closeXYZ(a, b XYZ) bool {
+	return math.Abs(a.X-b.X) <= 0.02 && math.Abs(a.Y-b.Y) <= 0.02 && math.Abs(a.Z-b.Z) <= 0.02
+}
+
+func modelOverrides(object ModelObject) map[string]string {
+	out := map[string]string{}
+	for key, value := range object.Settings {
+		if SupportedModelOverride(ModelTarget{}, key) {
+			out[key] = value
+		}
+	}
+	for _, part := range object.Parts {
+		for key, value := range part.Settings {
+			if SupportedModelOverride(ModelTarget{PartID: part.ID}, key) && (key != "extruder" || object.Settings[key] != value) {
+				out["part/"+part.ID+"/"+key] = value
+			}
+		}
+	}
+	return out
+}
+
+func sliceObjectOverrides(model ModelSettings) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, object := range model.Objects {
+		if overrides := modelOverrides(object); len(overrides) > 0 {
+			out[object.ID] = overrides
+		}
+	}
+	return out
+}
+
+func CompareSliceParameters(source, result map[string]json.RawMessage) map[string]ParameterDelta {
+	out := map[string]ParameterDelta{}
+	var rawGroups []string
+	_ = json.Unmarshal(source["different_settings_to_system"], &rawGroups)
+	groups := make([]map[string]bool, len(rawGroups))
+	for i, raw := range rawGroups {
+		groups[i], _ = ProcessOverrideKeys(raw)
+	}
+	for _, key := range []string{
+		"curr_bed_type", "cool_plate_temp", "cool_plate_temp_initial_layer", "eng_plate_temp", "eng_plate_temp_initial_layer",
+		"hot_plate_temp", "hot_plate_temp_initial_layer", "textured_plate_temp", "textured_plate_temp_initial_layer",
+		"nozzle_temperature", "nozzle_temperature_initial_layer", "filament_flow_ratio", "filament_max_volumetric_speed",
+		"fan_min_speed", "fan_max_speed", "overhang_fan_speed", "close_fan_the_first_x_layers", "slow_down_for_layer_cooling",
+		"filament_retraction_length", "filament_retraction_speed", "retraction_length", "retraction_speed",
+		"layer_height", "initial_layer_print_height", "outer_wall_speed", "inner_wall_speed", "initial_layer_speed", "travel_speed",
+		"default_acceleration", "outer_wall_acceleration", "inner_wall_acceleration", "initial_layer_acceleration",
+		"enable_support", "support_type", "support_style", "support_threshold_angle", "support_filament", "support_interface_filament",
+		"support_speed", "support_interface_speed", "support_top_z_distance", "support_object_xy_distance", "filament_settings_id",
+	} {
+		a, b := source[key], result[key]
+		if a != nil || b != nil {
+			var x, y any
+			_ = json.Unmarshal(a, &x)
+			_ = json.Unmarshal(b, &y)
+			delta := ParameterDelta{Source: a, Result: b, Changed: !reflect.DeepEqual(x, y) || (a == nil) != (b == nil)}
+			for i, group := range groups {
+				if group[key] {
+					delta.ProjectOverrideGroups = append(delta.ProjectOverrideGroups, i)
+				}
+			}
+			out[key] = delta
+		}
+	}
+	return out
+}

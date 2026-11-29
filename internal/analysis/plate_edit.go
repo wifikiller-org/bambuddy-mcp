@@ -13,7 +13,7 @@ import (
 )
 
 type PlateChange struct {
-	Operation string            `json:"operation" jsonschema:"add, rename, or move_instance"`
+	Operation string            `json:"operation" jsonschema:"add, rename, move_instance, or normalize_bambu_layout"`
 	PlateID   int               `json:"plate_id,omitempty" jsonschema:"Plate to rename or destination plate to move to. Omit when adding a plate."`
 	Name      string            `json:"name,omitempty"`
 	Target    *InstanceIdentity `json:"target,omitempty" jsonschema:"Exact instance for move_instance, or optionally for add"`
@@ -164,7 +164,7 @@ func ChangeProjectPlate(data []byte, archive *ProjectArchive, in PlateChange) ([
 		return nil, before, empty, err
 	}
 	var edited []byte
-	if in.Operation == "rename" {
+	if in.Operation == "rename" || in.Operation == "normalize_bambu_layout" {
 		edited, err = archive.replaceMembers(replacements, nil)
 	} else {
 		edited, err = archive.replaceLayout(replacements)
@@ -234,6 +234,10 @@ func planPlateChange(data []byte, archive *ProjectArchive, in PlateChange) (map[
 		if (in.Operation == "add" && in.PlateID != 0) || (in.Operation == "rename" && (in.PlateID < 1 || in.Target != nil)) {
 			return nil, layout, fmt.Errorf("invalid add or rename arguments")
 		}
+	case "normalize_bambu_layout":
+		if in.Name != "" || in.PlateID != 0 || in.Target != nil {
+			return nil, layout, fmt.Errorf("layout normalization takes no plate, name or instance in change")
+		}
 	case "move_instance":
 		if in.Name != "" || in.PlateID < 1 || in.Target == nil {
 			return nil, layout, fmt.Errorf("provide a target instance and an exact destination plate ID")
@@ -257,6 +261,10 @@ func planPlateChange(data []byte, archive *ProjectArchive, in PlateChange) (map[
 		if plate.ID != i+1 {
 			return nil, layout, fmt.Errorf("plate edits require ordered contiguous Bambu plate IDs")
 		}
+	}
+	if in.Operation == "normalize_bambu_layout" {
+		members, err := normalizeBambuProject(archive, layout)
+		return members, layout, err
 	}
 	dest, count := in.PlateID, len(xmlPlates)
 	if in.Operation == "add" {

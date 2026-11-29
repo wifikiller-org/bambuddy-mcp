@@ -39,13 +39,22 @@ func planSlicePlacement(ctx context.Context, c *bambuddy.Client, source, target 
 	return &slicePlacement{source: source, sourceFolder: sourceFolder, target: target}, nil
 }
 
-func (g *sliceGate) status(ctx context.Context, c *bambuddy.Client, id int) (any, error) {
+func (g *sliceGate) status(ctx context.Context, c *bambuddy.Client, id int) (value any, resultErr error) {
 	v, err := c.JSON(ctx, http.MethodGet, fmt.Sprintf("/slice-jobs/%d", id), nil)
 	if err != nil {
 		return nil, err
 	}
 	g.mu.Lock()
-	defer g.mu.Unlock()
+	plan := g.validation
+	if plan != nil && plan.Job != id {
+		plan = nil
+	}
+	defer func() {
+		g.mu.Unlock()
+		if resultErr == nil {
+			attachSliceEvidence(ctx, c, value, plan)
+		}
+	}()
 	if last := g.lastPlacement; last != nil && last.job == id && g.active != id {
 		job, ok := v.(map[string]any)
 		if !ok || job["job_id"] != float64(id) || job["source_id"] != float64(last.source) || job["status"] != "completed" || (last.createdAt != "" && job["created_at"] != last.createdAt) {

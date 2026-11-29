@@ -33,11 +33,15 @@ func preparePlateChange(data []byte, p *analysis.ProjectArchive, change analysis
 	}
 	// Name, identity, plate-local positions and all resulting workspace shifts
 	// are included in the machine-readable plan.
-	return map[string]any{"source_sha256": digest(data), "change": change, "before": before, "after": after, "requires_slicing": true}, edited, nil
+	plan := map[string]any{"source_sha256": digest(data), "change": change, "before": before, "after": after, "requires_slicing": true}
+	if change.Operation == "normalize_bambu_layout" {
+		plan["model_metadata_change"] = "add the Bambu Studio layout marker using the embedded project version"
+	}
+	return plan, edited, nil
 }
 
 func registerPlateLayout(s *mcp.Server, c *bambuddy.Client) {
-	mcp.AddTool(s, &mcp.Tool{Name: "preview_project_plate_change", Description: "Preview adding or renaming a Bambu plate or moving one exact instance between plates. Adding can also move a specified instance onto the new plate.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in PlateChangeInput) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "preview_project_plate_change", Description: "Preview adding or renaming a Bambu plate or moving one exact instance between plates. Adding can also move a specified instance onto the new plate. normalize_bambu_layout previews the Slicer identification marker for a compatible multi-plate project.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in PlateChangeInput) (*mcp.CallToolResult, Output, error) {
 		data, p, err := readEditableLayout(ctx, c, in.ID)
 		if err != nil {
 			return nil, Output{}, err

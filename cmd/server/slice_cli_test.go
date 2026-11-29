@@ -164,3 +164,66 @@ func cliCubeModel() string {
 	out.WriteString(`</triangles></mesh></object></resources><build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 20 20 0"/></build></model>`)
 	return out.String()
 }
+
+// The exact slicer and sidecar CLI can be run independently (e.g. in Linux
+// using the release AppImage). Test their output with the same validation
+// code that get_slice_status uses. Repository fixtures do not need that CLI.
+func TestBambuStudioExportReadback(t *testing.T) {
+	sourcePath := os.Getenv("BAMBU_STUDIO_REGRESSION_SOURCE")
+	resultPath := os.Getenv("BAMBU_STUDIO_REGRESSION_RESULT")
+	if sourcePath == "" || resultPath == "" {
+		t.Skip("set BAMBU_STUDIO_REGRESSION_SOURCE and BAMBU_STUDIO_REGRESSION_RESULT to compare local archive exports")
+	}
+	read := func(path string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	source := read(sourcePath)
+	archive, err := analysis.OpenProjectArchive(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, normalized, err := preparePlateChange(source, archive, analysis.PlateChange{Operation: "normalize_bambu_layout"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := analysis.PrepareSlice(normalized, 0)
+	if err != nil || !snapshot.BambuLayout || len(snapshot.Layout.Plates) < 2 {
+		t.Fatalf("normalized source: %+v, %v", snapshot, err)
+	}
+	data := read(resultPath)
+	report, err := analysis.Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := analysis.ValidateSlice(snapshot, data, report)
+	if check.State != "validated" || len(check.ReportedSliced) < 2 || report.Usage.Grams == nil || report.Usage.Millimeters == nil {
+		t.Fatalf("native archive validation: %+v, usage: %+v", check, report.Usage)
+	}
+	if selected := os.Getenv("BAMBU_STUDIO_REGRESSION_SINGLE"); selected != "" {
+		snapshot.RequestedPlate = 2
+		single := read(selected)
+		report, err := analysis.Parse(single)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check := analysis.ValidateSlice(snapshot, single, report)
+		if check.State != "validated" || len(check.ReportedSliced) != 1 || check.ReportedSliced[0] != 2 {
+			t.Fatalf("selected native export: %+v", check)
+		}
+	}
+	if native := os.Getenv("BAMBU_STUDIO_REGRESSION_NATIVE"); native != "" {
+		snapshot, err := analysis.SnapshotSlice(read(native), 0)
+		if err != nil || !snapshot.BambuLayout || len(snapshot.Layout.Plates) != len(check.ExpectedPlates) {
+			t.Fatalf("native Bambu Studio control: %+v, %v", snapshot, err)
+		}
+		check := analysis.ValidateSlice(snapshot, data, report)
+		if check.State != "validated" {
+			t.Fatalf("output versus native Bambu Studio control: %+v", check)
+		}
+	}
+}

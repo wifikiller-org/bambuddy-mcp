@@ -145,6 +145,8 @@ func TestSlicePlacementMovesOnlyExactResultOnce(t *testing.T) {
 				switch r.Method + " " + r.URL.Path {
 				case "GET /api/v1/slice-jobs/9":
 					fmt.Fprint(w, `{"job_id":9,"source_id":1,"kind":"library_file","status":"completed","result":{"library_file_id":2,"name":"Model.gcode.3mf"}}`)
+				case "GET /api/v1/library/files/2/download":
+					http.NotFound(w, r)
 				case "GET /api/v1/library/files/2":
 					folder := tc.source
 					if posts > 0 && !tc.fail {

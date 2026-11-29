@@ -18,6 +18,8 @@ func TestSliceBedTypeWithRepeatedSpoolAssignments(t *testing.T) {
 	const filament = "SUNLU PETG @BBL A1"
 	const process = "0.16mm High Quality @BBL A1"
 	original := projectFixture(t, map[string]string{
+		"3D/3dmodel.model":             cliCubeModel(),
+		analysis.ModelSettingsMember:   `<config><object id="1"><metadata key="name" value="Cube"/></object><plate><metadata key="plater_id" value="1"/><model_instance><metadata key="object_id" value="1"/><metadata key="instance_id" value="0"/></model_instance></plate></config>`,
 		analysis.ProjectSettingsMember: `{"curr_bed_type":"Textured PEI Plate","textured_plate_temp":["70","70","70","70","70"]}`,
 	})
 	requests := make(chan map[string]json.RawMessage, 2)
@@ -25,6 +27,8 @@ func TestSliceBedTypeWithRepeatedSpoolAssignments(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/library/files/35/download":
 			w.Write(original)
+		case "/api/v1/slicer/preset-values":
+			fmt.Fprint(w, `{"resolved":false}`)
 		case "/api/v1/slicer/presets":
 			fmt.Fprintf(w, `{"standard":{"printer":[{"name":%q,"id":%q}],"filament":[{"id":%q,"name":%q,"filament_type":"PETG","compatible_printers":[%q]}]}}`, printer, printer, filament, filament, printer)
 		case "/api/v1/inventory/spools/7":
@@ -43,7 +47,7 @@ func TestSliceBedTypeWithRepeatedSpoolAssignments(t *testing.T) {
 			requests <- payload
 			fmt.Fprint(w, `{"job_id":3}`)
 		case "/api/v1/slice-jobs/3":
-			fmt.Fprint(w, `{"job_id":3,"status":"completed"}`)
+			fmt.Fprint(w, `{"job_id":3,"source_id":35,"kind":"library_file","created_at":"2026-11-29T16:19:44Z","status":"completed"}`)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			http.NotFound(w, r)

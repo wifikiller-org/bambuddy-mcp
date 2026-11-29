@@ -134,6 +134,10 @@ func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
 		if e != nil {
 			return nil, Output{}, fmt.Errorf("embedded project settings required: %w", e)
 		}
+		expectation, e := analysis.PrepareSlice(data, in.Plate)
+		if e != nil {
+			return nil, Output{}, fmt.Errorf("pre-slice layout verification failed: %w", e)
+		}
 		embedded := in.Resolution == nil
 		payload := map[string]any{"plate": in.Plate, "printer_preset": in.Printer, "process_preset": in.Process, "use_embedded_settings": embedded, "export_3mf": true, "auto_arrange": false, "auto_orient": false}
 		if !embedded {
@@ -157,13 +161,24 @@ func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
 			}
 		}
 		payload["filament_presets"] = in.Filaments
-		v, e := gate.submit(ctx, c, in.ID, payload, in.FolderID)
+		plan := &sliceValidationPlan{Source: in.ID, SourceSHA: digest(data), Filaments: resolved, Expectation: expectation,
+			ProcessProfile: sliceProfileEvidence{State: "unavailable", Reference: in.Process}}
+		if embedded {
+			plan.ProcessProfile.State = "embedded_mode"
+		}
+		if !embedded {
+			plan.ProcessProfile = readSliceProcessProfile(ctx, c, in.Process)
+			plan.FilamentProfiles = readSliceFilamentProfiles(ctx, c, resolved)
+		}
+		v, e := gate.submit(ctx, c, in.ID, payload, in.FolderID, plan)
 		if job, ok := v.(map[string]any); e == nil && ok && resolved != nil {
 			job["resolved_filaments"] = resolved
+			job["process_profile"] = plan.ProcessProfile
+			job["filament_profiles"] = plan.FilamentProfiles
 		}
 		return nil, Output{v}, e
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "get_slice_status", Description: "Poll a slice job by exact job ID. With folder_id supplied at submission, verify and if necessary move only the completed result to that folder."}, func(ctx context.Context, _ *mcp.CallToolRequest, in ID) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "get_slice_status", Description: "Poll a slice job by exact job ID. With folder_id supplied at submission, verify and if necessary move only the completed result to that folder. Technical completion, archive validation and filament totals have separate evidence."}, func(ctx context.Context, _ *mcp.CallToolRequest, in ID) (*mcp.CallToolResult, Output, error) {
 		if in.ID < 1 {
 			return nil, Output{}, fmt.Errorf("invalid job ID")
 		}
