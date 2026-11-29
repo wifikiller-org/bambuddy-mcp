@@ -22,9 +22,9 @@ func TestSliceGate(t *testing.T){
   status:="running";if completed.Load(){status="completed"};w.Write([]byte(`{"status":"`+status+`"}`))
  }));defer s.Close()
  g:=&sliceGate{};c:=bambuddy.New(s.URL,"key");ctx:=context.Background()
- if _,e:=g.submit(ctx,c,"/library/files/1/slice",nil);e!=nil{t.Fatal(e)}
- if _,e:=g.submit(ctx,c,"/library/files/1/slice",nil);e==nil{t.Fatal("accepted overlapping job")}
+ if _,e:=g.submit(ctx,c,1,nil,nil);e!=nil{t.Fatal(e)}
+ if _,e:=g.submit(ctx,c,1,nil,nil);e==nil{t.Fatal("accepted overlapping job")}
  completed.Store(true)
- if _,e:=g.submit(ctx,c,"/library/files/1/slice",nil);e!=nil{t.Fatal(e)}
+ if _,e:=g.submit(ctx,c,1,nil,nil);e!=nil{t.Fatal(e)}
  if posts.Load()!=2{t.Fatalf("posts: %d",posts.Load())}
 }

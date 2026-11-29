@@ -13,3 +13,21 @@ writes by fresh readback and keep independent associations intact. Treat
 local preset IDs, Slicer references, spool filament IDs, stored K assignments
 and reported printer calibration as distinct evidence. Test with fixtures
 and mock servers. Review the production MCP tool allowlist when adding tools.
+
+## Mandatory BamBuddy project layout
+
+Create one managed library folder per project and one subfolder per version.
+Look up and reuse existing exact-name folders under the intended parent
+before creating anything. Stop if sibling names or IDs are ambiguous.
+
+Place the unsliced project and its sliced output in the same version folder.
+Keep experimental and test variants under a separate test folder tree.
+Use exact IDs for all folders, files, objects and jobs. Preview 3MF edits
+before writing, use the previewed source hash and save to a distinct file.
+Check the destination for collisions, preserve originals and verify new
+file IDs, names, folders and available byte evidence by readback. Stop when
+a readback is unclear. Never automatically repeat a failed or uncertain write.
+For a targeted slice, poll the exact job until its placement is verified.
+
+Keep printer start, stop, pause, resume, cancel, print-queue operations,
+filament load/unload and calibration outside library workflows.

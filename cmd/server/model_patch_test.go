@@ -109,7 +109,7 @@ func TestModelPatchMCPVerifiedCopyAndWriteGuards(t *testing.T) {
 		{name: "verified copy", wantPosts: 1, wantReadbacks: 1},
 		{name: "stale hash", failure: "source hash differs"},
 		{name: "library denied", failure: "HTTP 403", wantPosts: 1},
-		{name: "readback differs", failure: "readback failed or differs", wantPosts: 1, wantReadbacks: 1},
+		{name: "readback differs", failure: "upload byte readback unconfirmed", wantPosts: 1, wantReadbacks: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var posts, readbacks atomic.Int32
@@ -120,6 +120,8 @@ func TestModelPatchMCPVerifiedCopyAndWriteGuards(t *testing.T) {
 					w.Write(original)
 				case r.Method == "GET" && r.URL.Path == "/api/v1/library/files/1":
 					fmt.Fprint(w, `{"id":1,"filename":"source.3mf"}`)
+				case r.Method == "GET" && r.URL.Path == "/api/v1/library/files":
+					fmt.Fprint(w, `[]`)
 				case r.Method == "POST" && r.URL.Path == "/api/v1/library/files":
 					posts.Add(1)
 					if tc.name == "library denied" {
@@ -149,7 +151,7 @@ func TestModelPatchMCPVerifiedCopyAndWriteGuards(t *testing.T) {
 					}
 					w.Write(uploaded.Load().([]byte))
 				case r.Method == "GET" && r.URL.Path == "/api/v1/library/files/2":
-					fmt.Fprint(w, `{"id":2,"filename":"copy.3mf"}`)
+					fmt.Fprint(w, `{"id":2,"filename":"copy.3mf","folder_id":null}`)
 				default:
 					t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 					w.WriteHeader(500)

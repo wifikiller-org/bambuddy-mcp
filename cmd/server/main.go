@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -28,6 +29,7 @@ type Preset struct {
 	ID     string `json:"id"`
 }
 type Slice struct {
+	FolderTarget
 	ID         int              `json:"id"`
 	Plate      int              `json:"plate" jsonschema:"0 for all plates or 1-based plate index"`
 	Printer    Preset           `json:"printer"`
@@ -71,9 +73,18 @@ func main() {
 			http.Error(w, "invalid 3MF", 400)
 			return
 		}
-		v, e := c.Upload(r.Context(), name, b)
+		var folder *int
+		if r.URL.Query().Has("folder_id") {
+			id, err := strconv.Atoi(r.URL.Query().Get("folder_id"))
+			if err != nil || id < 1 {
+				http.Error(w, "invalid folder ID", http.StatusBadRequest)
+				return
+			}
+			folder = &id
+		}
+		v, e := uploadVerified(r.Context(), c, 0, name, b, folder)
 		if e != nil {
-			http.Error(w, "upload failed", 502)
+			http.Error(w, e.Error(), http.StatusBadGateway)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -99,7 +110,7 @@ func newMCPServer(c *bambuddy.Client) *mcp.Server {
 		}
 		return nil, Output{v}, e
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "slice_model", Description: "Slice a library 3MF. Supply legacy explicit references for embedded-settings mode, or resolution with ordered spool IDs and optional explicit per-spool references to apply resolved presets. Returns a job ID. Inspect the completed output with validate_slice_filament_profiles. Slicing only."}, func(ctx context.Context, _ *mcp.CallToolRequest, in Slice) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "slice_model", Description: "Slice a library 3MF. Supply legacy explicit references for embedded-settings mode, or resolution with ordered spool IDs and optional explicit per-spool references to apply resolved presets. Returns a job ID. Optional folder_id selects the exact destination; get_slice_status verifies or places the result. Inspect the completed output with validate_slice_filament_profiles. Slicing only."}, func(ctx context.Context, _ *mcp.CallToolRequest, in Slice) (*mcp.CallToolResult, Output, error) {
 		if in.ID < 1 || in.Plate < 0 || !validPreset(in.Printer) || !validPreset(in.Process) || len(in.Filaments) > 32 || (in.Resolution == nil && len(in.Filaments) == 0) || (in.Resolution != nil && len(in.Filaments) != 0) {
 			return nil, Output{}, fmt.Errorf("invalid slice parameters")
 		}
@@ -127,17 +138,17 @@ func newMCPServer(c *bambuddy.Client) *mcp.Server {
 				in.Filaments = append(in.Filaments, r.Reference)
 			}
 		}
-		v, e := gate.submit(ctx, c, fmt.Sprintf("/library/files/%d/slice", in.ID), map[string]any{"plate": in.Plate, "printer_preset": in.Printer, "process_preset": in.Process, "filament_presets": in.Filaments, "use_embedded_settings": embedded, "export_3mf": true, "auto_arrange": false, "auto_orient": false})
+		v, e := gate.submit(ctx, c, in.ID, map[string]any{"plate": in.Plate, "printer_preset": in.Printer, "process_preset": in.Process, "filament_presets": in.Filaments, "use_embedded_settings": embedded, "export_3mf": true, "auto_arrange": false, "auto_orient": false}, in.FolderID)
 		if job, ok := v.(map[string]any); e == nil && ok && resolved != nil {
 			job["resolved_filaments"] = resolved
 		}
 		return nil, Output{v}, e
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "get_slice_status", Description: "Poll a slice job by job ID"}, func(ctx context.Context, _ *mcp.CallToolRequest, in ID) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "get_slice_status", Description: "Poll a slice job by exact job ID. With folder_id supplied at submission, verify and if necessary move only the completed result to that folder."}, func(ctx context.Context, _ *mcp.CallToolRequest, in ID) (*mcp.CallToolResult, Output, error) {
 		if in.ID < 1 {
 			return nil, Output{}, fmt.Errorf("invalid job ID")
 		}
-		v, e := c.JSON(ctx, "GET", fmt.Sprintf("/slice-jobs/%d", in.ID), nil)
+		v, e := gate.status(ctx, c, in.ID)
 		return nil, Output{v}, e
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "get_slice_report", Description: "Extract per-plate estimates, filament and recorded warnings from sliced library file"}, func(ctx context.Context, _ *mcp.CallToolRequest, in ID) (*mcp.CallToolResult, analysis.Report, error) {

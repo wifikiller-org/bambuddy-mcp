@@ -85,7 +85,7 @@ func parsePresetArchive(in PresetArchive) ([]originalPreset, error) {
 	case ".zip":
 		z, err := zip.NewReader(bytes.NewReader(in.Data), int64(len(in.Data)))
 		if err != nil {
-			return nil, fmt.Errorf("invalid preset ZIP: %w", err)
+			return nil, fmt.Errorf("invalid preset ZIP container (%d received bytes, SHA-256 %s): %w", len(in.Data), digest(in.Data), err)
 		}
 		if len(z.File) > 128 {
 			return nil, fmt.Errorf("too many ZIP entries")
