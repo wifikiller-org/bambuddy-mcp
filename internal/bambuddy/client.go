@@ -97,6 +97,16 @@ func (c *Client) DownloadLimited(ctx context.Context, id int, limit int64) ([]by
 	return c.request(ctx, "GET", fmt.Sprintf("/library/files/%d/download", id), "", nil, limit)
 }
 func (c *Client) Upload(ctx context.Context, name string, data []byte) (any, error) {
+	return c.UploadToFolder(ctx, name, data, nil)
+}
+func (c *Client) UploadToFolder(ctx context.Context, name string, data []byte, folder *int) (any, error) {
+	path := "/library/files"
+	if folder != nil {
+		if *folder < 1 {
+			return nil, fmt.Errorf("invalid folder ID")
+		}
+		path += fmt.Sprintf("?folder_id=%d", *folder)
+	}
 	if len(data) > MaxFile || len(data) == 0 || filepath.Base(name) != name || strings.ContainsAny(name, "\\\r\n") || !strings.HasSuffix(strings.ToLower(name), ".3mf") {
 		return nil, fmt.Errorf("invalid 3MF name or size")
 	}
@@ -112,7 +122,7 @@ func (c *Client) Upload(ctx context.Context, name string, data []byte) (any, err
 	if e = w.Close(); e != nil {
 		return nil, e
 	}
-	raw, e := c.request(ctx, "POST", "/library/files", w.FormDataContentType(), &b, 4<<20)
+	raw, e := c.request(ctx, "POST", path, w.FormDataContentType(), &b, 4<<20)
 	if e != nil {
 		return nil, e
 	}

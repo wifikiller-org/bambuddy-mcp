@@ -21,6 +21,7 @@ type ProjectChanges struct {
 }
 
 type ProjectWrite struct {
+	FolderTarget
 	ProjectChanges
 	Name      string `json:"filename" jsonschema:"New distinct unsliced .3mf filename"`
 	SourceSHA string `json:"expected_source_sha256" jsonschema:"Source SHA-256 returned by preview"`
@@ -97,32 +98,17 @@ func prepareProjectChanges(data []byte, changes map[string]any) ([]analysis.Sett
 	return plan, updated, err
 }
 
-func saveProjectCopy(ctx context.Context, c *bambuddy.Client, sourceID int, sourceName, name string, edited []byte) (any, error) {
+func saveProjectCopy(ctx context.Context, c *bambuddy.Client, sourceID int, sourceName, name string, edited []byte, folder *int) (any, error) {
 	if strings.EqualFold(sourceName, name) || len(name) > 200 || strings.TrimSpace(name) != name || !strings.HasSuffix(strings.ToLower(name), ".3mf") ||
 		strings.HasSuffix(strings.ToLower(name), ".gcode.3mf") || strings.ContainsAny(name, "/\\:\x00\r\n") || len(name) <= 4 {
 		return nil, fmt.Errorf("provide a distinct valid unsliced .3mf filename")
 	}
-	v, err := c.Upload(ctx, name, edited)
+	result, err := uploadVerified(ctx, c, sourceID, name, edited, folder)
 	if err != nil {
-		return nil, fmt.Errorf("upload outcome unconfirmed; inspect the library before retrying: %w", err)
+		return nil, err
 	}
-	result, err := profileObject(v)
-	if err != nil {
-		return nil, fmt.Errorf("upload result invalid; inspect the library before retrying")
-	}
-	id, ok := result["id"].(float64)
-	if !ok || id < 1 || id > 2147483647 || id != float64(int(id)) || int(id) == sourceID {
-		return nil, fmt.Errorf("upload did not return a distinct valid result ID; inspect the library before retrying")
-	}
-	stored, err := c.DownloadLimited(ctx, int(id), analysis.MaxEditable3MF)
-	if err != nil || !bytes.Equal(stored, edited) {
-		return nil, fmt.Errorf("upload returned file %d but readback failed or differs; inspect that file before retrying", int(id))
-	}
-	actualName, err := exportName(ctx, c, int(id))
-	if err != nil {
-		return nil, fmt.Errorf("file %d bytes verified but metadata lookup failed: %w", int(id), err)
-	}
-	return map[string]any{"file_id": int(id), "filename": actualName, "source_id": sourceID, "sha256": digest(stored), "verified": true, "requires_slicing": true}, nil
+	result["source_id"], result["requires_slicing"] = sourceID, true
+	return result, nil
 }
 
 func registerProjectSettings(s *mcp.Server, c *bambuddy.Client) {
@@ -173,7 +159,7 @@ func registerProjectSettings(s *mcp.Server, c *bambuddy.Client) {
 		if err != nil {
 			return nil, Output{}, err
 		}
-		result, err := saveProjectCopy(ctx, c, in.ID, sourceName, in.Name, edited)
+		result, err := saveProjectCopy(ctx, c, in.ID, sourceName, in.Name, edited, in.FolderID)
 		return nil, Output{result}, err
 	})
 }

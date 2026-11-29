@@ -40,7 +40,7 @@ func TestReleaseToolContractsAndVerifiedProjectWrite(t *testing.T) {
 		case "/api/v1/library/files/1/download":
 			w.Write(original)
 		case "/api/v1/library/files/2":
-			fmt.Fprint(w, `{"id":2,"filename":"edited.3mf"}`)
+			fmt.Fprint(w, `{"id":2,"filename":"edited.3mf","folder_id":null}`)
 		case "/api/v1/library/files/2/download":
 			if failReadback {
 				w.WriteHeader(503)
@@ -48,6 +48,10 @@ func TestReleaseToolContractsAndVerifiedProjectWrite(t *testing.T) {
 			}
 			w.Write(stored)
 		case "/api/v1/library/files":
+			if r.Method == "GET" {
+				fmt.Fprint(w, `[]`)
+				return
+			}
 			if r.Method != "POST" {
 				t.Error("expected upload")
 				w.WriteHeader(405)

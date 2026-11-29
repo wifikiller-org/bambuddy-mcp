@@ -196,3 +196,15 @@ func TestReadbackPreservesIntegerPrecisionAndDetectsDifferences(t *testing.T) {
 		}
 	}
 }
+
+func TestTruncatedPresetZIPReportsReceivedFingerprint(t *testing.T) {
+	original := zipPreset(t, "filament/test.json", samplePreset)
+	received := original[:len(original)-22]
+	_, err := parsePresetArchive(PresetArchive{Filename: "test.zip", Data: received})
+	if err == nil || !strings.Contains(err.Error(), digest(received)) || strings.Contains(err.Error(), digest(original)) {
+		t.Fatalf("expected received ZIP fingerprint, got %v", err)
+	}
+	if _, err := parsePresetArchive(PresetArchive{Filename: "test.zip", Data: original}); err != nil {
+		t.Fatalf("original ZIP must still parse: %v", err)
+	}
+}

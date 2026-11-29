@@ -1,11 +1,12 @@
 # MCP tools
 
-The 0.9.0 server registers 51 tools. `get_server_info` reports the exact runtime list.
+The 0.10.0 server registers 53 tools. `get_server_info` reports the exact runtime list.
 
 - `assign_spool_k_profile`
 - `compare_job_report`
 - `compare_model_settings`
 - `compare_settings`
+- `create_folder`
 - `create_spool`
 - `delete_file`
 - `export_3mf`
@@ -34,6 +35,7 @@ The 0.9.0 server registers 51 tools. `get_server_info` reports the exact runtime
 - `list_spool_filament_presets`
 - `list_spool_k_profiles`
 - `list_spools`
+- `move_file`
 - `patch_3mf_settings`
 - `patch_model_settings`
 - `preview_3mf_changes`

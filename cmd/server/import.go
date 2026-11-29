@@ -24,6 +24,7 @@ type OpenAIFile struct {
 	FileName    string `json:"file_name,omitempty"`
 }
 type ImportInput struct {
+	FolderTarget
 	File OpenAIFile `json:"file"`
 	Name string     `json:"name,omitempty"`
 }
@@ -101,7 +102,7 @@ func downloadChatFileLimited(ctx context.Context, raw string, limit int64) ([]by
 		return nil, fmt.Errorf("file exceeds %d bytes", limit)
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-	if err != nil || len(b) == 0 || int64(len(b)) > limit {
+	if err != nil || len(b) == 0 || int64(len(b)) > limit || (res.ContentLength >= 0 && int64(len(b)) != res.ContentLength) {
 		return nil, fmt.Errorf("invalid file size or download failed")
 	}
 	return b, nil
@@ -110,7 +111,7 @@ func downloadChatFileLimited(ctx context.Context, raw string, limit int64) ([]by
 func registerImport(s *mcp.Server, c *bambuddy.Client) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "import_3mf",
-		Description: "Import a ChatGPT-authorized 3MF file into the BamBuddy library. Creates a library file; does not slice or print. Maximum 64 MiB. Optional name overrides the file name.",
+		Description: "Import a ChatGPT-authorized 3MF file into the BamBuddy library. Creates a library file; does not slice or print. Maximum 64 MiB. Optional name overrides the file name. Optional exact folder_id selects the version folder. Verifies the saved name, folder and bytes.",
 		Meta:        mcp.Meta{"openai/fileParams": []string{"file"}},
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(bool), OpenWorldHint: new(bool)},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in ImportInput) (*mcp.CallToolResult, Output, error) {
@@ -144,7 +145,7 @@ func registerImport(s *mcp.Server, c *bambuddy.Client) {
 			return nil, Output{}, fmt.Errorf("missing or oversized 3MF model")
 		}
 		slog.Info("3mf import", "stage", "upload_started")
-		v, err := c.Upload(ctx, name, b)
+		v, err := uploadVerified(ctx, c, 0, name, b, in.FolderID)
 		if err != nil {
 			slog.Warn("3mf import", "stage", "upload_failed", "elapsed_ms", time.Since(started).Milliseconds())
 		} else {

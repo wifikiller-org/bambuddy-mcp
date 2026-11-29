@@ -57,6 +57,7 @@ func allLibraryFiles(ctx context.Context,c *bambuddy.Client,filter FolderFilter)
 
 func registerLibrary(s *mcp.Server,c *bambuddy.Client){
  registerDeleteFile(s,c)
+ registerLibraryWrites(s,c)
  mcp.AddTool(s,&mcp.Tool{Name:"list_files",Description:"List all visible library files including nested folders, or filter by folder ID."},func(ctx context.Context,_ *mcp.CallToolRequest,in FolderFilter)(*mcp.CallToolResult,Output,error){v,e:=allLibraryFiles(ctx,c,in);return nil,Output{v},e})
  mcp.AddTool(s,&mcp.Tool{Name:"list_folders",Description:"Read visible library folder tree with IDs and parent IDs."},func(ctx context.Context,_ *mcp.CallToolRequest,_ Empty)(*mcp.CallToolResult,Output,error){v,e:=c.JSON(ctx,"GET","/library/folders",nil);return nil,Output{v},e})
 }

@@ -19,6 +19,7 @@ type ModelPatch struct {
 }
 
 type ModelPatchWrite struct {
+	FolderTarget
 	ModelPatch
 	Name      string `json:"filename" jsonschema:"Distinct new .3mf filename"`
 	SourceSHA string `json:"expected_source_sha256" jsonschema:"Exact hash from dry run"`
@@ -136,7 +137,7 @@ func registerModelPatch(s *mcp.Server, c *bambuddy.Client) {
 		if err != nil {
 			return nil, Output{}, err
 		}
-		result, err := saveProjectCopy(ctx, c, in.ID, sourceName, in.Name, edited)
+		result, err := saveProjectCopy(ctx, c, in.ID, sourceName, in.Name, edited, in.FolderID)
 		return nil, Output{result}, err
 	})
 }
