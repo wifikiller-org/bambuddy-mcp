@@ -97,11 +97,17 @@ func (p *ProjectArchive) Verify() error {
 }
 
 func (p *ProjectArchive) Replace(name string, data []byte) ([]byte, error) {
+	return p.replaceMembers(map[string][]byte{name: data}, nil)
+}
+
+func (p *ProjectArchive) replaceMembers(replace map[string][]byte, remove map[string]bool) ([]byte, error) {
 	if p.Sliced {
 		return nil, fmt.Errorf("editing a sliced 3MF is unsupported; choose the source project")
 	}
-	if p.members[name] == nil || len(data) > 8<<20 {
-		return nil, fmt.Errorf("invalid replacement member")
+	for name, data := range replace {
+		if p.members[name] == nil || len(data) > 8<<20 {
+			return nil, fmt.Errorf("invalid replacement member")
+		}
 	}
 	for member := range p.members {
 		if strings.HasPrefix(strings.ToLower(member), "_xmlsignatures/") {
@@ -114,7 +120,11 @@ func (p *ProjectArchive) Replace(name string, data []byte) ([]byte, error) {
 		return nil, err
 	}
 	for _, f := range p.zip.File {
-		if f.Name != name {
+		if remove[f.Name] {
+			continue
+		}
+		data, changed := replace[f.Name]
+		if !changed {
 			if err := w.Copy(f); err != nil {
 				return nil, err
 			}

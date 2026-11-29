@@ -97,3 +97,22 @@ The allowlists were checked against Bambu Studio 02.08.02.61
 [configuration types](https://github.com/bambulab/BambuStudio/blob/v02.08.02.61/src/libslic3r/PrintConfig.cpp),
 [3MF JSON encoding](https://github.com/bambulab/BambuStudio/blob/v02.08.02.61/src/libslic3r/Config.cpp),
 and [object and part scope](https://github.com/bambulab/BambuStudio/blob/v02.08.02.61/src/slic3r/GUI/GUI_Factories.cpp).
+
+## Project instances (0.11 feature branch)
+
+`inspect_project_instances` reports the 3MF build index and transform, Bambu
+object/instance IDs, plate membership, position, dimensions and mesh bounds.
+Object IDs are the root resource IDs. Instance IDs are zero-based within an
+object. Millimetre values include nested component transforms and unit
+conversion. Bambu plate-local coordinates require supported plate metadata
+and, for multi-plate files, the rectangular embedded build area. Euler angles
+describe XYZ rotation for orthogonal, non-mirrored transforms.
+
+Use `preview_instance_transform` with the exact `object_id` and `instance_id`
+and a translation in workspace millimetres, a rotation about the instance
+origin in workspace axes, or both. Rotation applies X, then Y, then Z.
+`patch_instance_transform` takes the same input, the preview SHA-256, a
+distinct filename and the destination version folder ID. It returns the
+stored copy identity and the recorded change. Known cached plate thumbnails
+are removed together with their metadata and package references. The
+edited project requires a fresh slice. Existing files are preserved.

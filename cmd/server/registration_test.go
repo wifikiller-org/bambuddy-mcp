@@ -45,6 +45,7 @@ func TestProductionToolAllowlist(t *testing.T) {
  create_folder create_spool delete_file get_layer_preview get_layer_statistics
  get_local_filament_profile get_plate_preview get_slice_report get_slice_status get_spool
  import_3mf inspect_3mf inspect_geometry inspect_model_settings list_ams_slots
+ inspect_project_instances preview_instance_transform patch_instance_transform
  list_filament_profiles list_files list_folders list_printer_k_profiles list_printers
  list_profile_defaults list_profiles list_spool_filament_presets list_spool_k_profiles
  list_spools move_file resolve_spool_filament_profile save_local_filament_profile
