@@ -1,6 +1,6 @@
 # MCP tools
 
-The 0.10.1 server registers 53 tools. `get_server_info` reports the exact runtime list.
+The 0.11.0 server registers 59 tools. `get_server_info` reports the exact runtime list.
 
 - `assign_spool_k_profile`
 - `compare_job_report`
@@ -24,6 +24,7 @@ The 0.10.1 server registers 53 tools. `get_server_info` reports the exact runtim
 - `inspect_3mf`
 - `inspect_geometry`
 - `inspect_model_settings`
+- `inspect_project_instances`
 - `list_ams_slots`
 - `list_filament_profiles`
 - `list_files`
@@ -38,10 +39,14 @@ The 0.10.1 server registers 53 tools. `get_server_info` reports the exact runtim
 - `move_file`
 - `patch_3mf_settings`
 - `patch_model_settings`
+- `patch_instance_transform`
+- `patch_project_plate`
 - `preview_3mf_changes`
 - `preview_ams_assignment`
 - `preview_filament_profile_attachment`
 - `preview_model_settings_changes`
+- `preview_instance_transform`
+- `preview_project_plate_change`
 - `resolve_spool_filament_profile`
 - `save_local_filament_profile`
 - `save_spool_as_profile_default`
@@ -54,6 +59,7 @@ The 0.10.1 server registers 53 tools. `get_server_info` reports the exact runtim
 - `validate_ams_mapping`
 - `validate_filament_profile_import`
 - `validate_slice_filament_profiles`
+- `validate_project_geometry`
 - `verify_filament_profile_import`
 
 ## Slicing and file transfer
@@ -70,7 +76,7 @@ its digest as `expected_sha256` to `import_3mf`. These optional arguments
 verify the downloaded payload before upload. The upload verifies the stored
 bytes again using BamBuddy readback.
 
-## Expanded process settings (0.11 feature branch)
+## Expanded process settings
 
 The global preview and patch tools accept typed support options including
 `enable_support`, `support_type`, `support_style`, `support_threshold_angle`,
@@ -98,7 +104,7 @@ The allowlists were checked against Bambu Studio 02.08.02.61
 [3MF JSON encoding](https://github.com/bambulab/BambuStudio/blob/v02.08.02.61/src/libslic3r/Config.cpp),
 and [object and part scope](https://github.com/bambulab/BambuStudio/blob/v02.08.02.61/src/slic3r/GUI/GUI_Factories.cpp).
 
-## Project instances (0.11 feature branch)
+## Project instances
 
 `inspect_project_instances` reports the 3MF build index and transform, Bambu
 object/instance IDs, plate membership, position, dimensions and mesh bounds.
@@ -117,7 +123,7 @@ stored copy identity and the recorded change. Known cached plate thumbnails
 are removed together with their metadata and package references. The
 edited project requires a fresh slice. Existing files are preserved.
 
-## Plate layout and geometric validation (0.11 feature branch)
+## Plate layout and geometric validation
 
 `preview_project_plate_change` and `patch_project_plate` support three
 operations on an unsliced Bambu project:

@@ -200,3 +200,13 @@ See the [complete MCP tool inventory](docs/mcp-tools.md) and the
 Spool-aware slicing forwards the project's global plate type to BamBuddy.
 Export/reimport can check the original byte count and SHA-256 before upload.
 See the [0.10.1 acceptance procedure](docs/release-0.10.1.md).
+
+## MCP 0.11.0
+
+Inspect object instances, preview translations and rotations, add or rename
+plates, move instances across plates, and validate the layout. Apply a preview
+to a verified new 3MF in the intended version folder. The process editors
+also cover more support, brim, wall and infill parameters.
+
+The server registers 59 tools. See the [tool reference](docs/mcp-tools.md)
+and [release acceptance procedure](docs/release-0.11.0.md).

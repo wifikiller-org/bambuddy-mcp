@@ -31,3 +31,11 @@ For a targeted slice, poll the exact job until its placement is verified.
 
 Keep printer start, stop, pause, resume, cancel, print-queue operations,
 filament load/unload and calibration outside library workflows.
+
+
+For layout edits, resolve each Bambu object and zero-based instance identity
+against the build and plate metadata. Preserve component and paint payloads,
+clear stale known preview resources, and validate the new archive before
+upload. Report geometric evidence as bounding-box checks. Unsupported
+plate shapes, transforms and toolpath-dependent conditions stay explicitly
+unknown.

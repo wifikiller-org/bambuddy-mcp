@@ -88,3 +88,15 @@ If an exact result exists, use readback and the normal library move workflow
 to reconcile the file before resuming new submissions. The optional journal
 has no effect on jobs submitted directly to BamBuddy. An unset path retains
 the process-local behavior.
+
+## MCP 0.11.0
+
+| Surface | BamBuddy permission | Conditions |
+| --- | --- | --- |
+| Inspect instances, preview layout edits, validate geometry | Library file visibility | Reads a bounded 3MF |
+| Apply a transform or plate change | Source-file visibility and Library upload | Exact version folder, preview source SHA-256, distinct name and verified readback |
+| Edit expanded process parameters | Existing global or model edit access | Typed Bambu Studio allowlists and verified copy |
+| Slice and place a result | Existing Library read, upload/slice and applicable move permissions | Persistent slice journal in the single-replica deployment |
+
+Keep the existing BamBuddy key and bearer configuration. Follow the
+[0.11.0 acceptance procedure](release-0.11.0.md).
