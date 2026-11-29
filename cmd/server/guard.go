@@ -6,26 +6,30 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/wifikiller-org/bambuddy-mcp/internal/bambuddy"
 )
 
-// A single outstanding MCP slice job per process. Fail closed on ambiguous
-// submissions or lost job state; an operator must investigate before restart.
-// This does not restrict jobs submitted directly to BamBuddy.
+// A single outstanding MCP slice job. An optional durable journal preserves
+// the guard across restarts of one MCP replica.
 type sliceGate struct {
 	mu            sync.Mutex
 	active        int
 	uncertain     bool
+	pendingSource int
+	pendingFolder *int
 	placement     *slicePlacement
 	lastPlacement *slicePlacement
+	statePath     string
+	jobCreatedAt  string
 }
 
 func (g *sliceGate) submit(ctx context.Context, c *bambuddy.Client, source int, input any, folder *int) (any, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.uncertain {
-		return nil, fmt.Errorf("previous submission outcome unknown; inspect BamBuddy before restarting MCP")
+		return nil, fmt.Errorf("previous submission outcome unknown for source file %d; reconcile in BamBuddy before clearing the slice guard", g.pendingSource)
 	}
 	if g.active > 0 {
 		if g.placement != nil {
@@ -36,14 +40,14 @@ func (g *sliceGate) submit(ctx context.Context, c *bambuddy.Client, source int, 
 			return nil, fmt.Errorf("cannot verify previous job: %w", e)
 		}
 		m, ok := v.(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("invalid job status")
+		if !ok || (g.jobCreatedAt != "" && m["created_at"] != g.jobCreatedAt) {
+			return nil, fmt.Errorf("previous job identity could not be verified; reconcile in BamBuddy")
 		}
 		status, _ := m["status"].(string)
 		if status != "completed" && status != "failed" {
 			return nil, fmt.Errorf("slice job %d still outstanding", g.active)
 		}
-		g.active = 0
+		g.active, g.jobCreatedAt = 0, ""
 	}
 	var placement *slicePlacement
 	if folder != nil {
@@ -56,7 +60,10 @@ func (g *sliceGate) submit(ctx context.Context, c *bambuddy.Client, source int, 
 			return nil, err
 		}
 	}
-	g.uncertain = true
+	g.uncertain, g.pendingSource, g.pendingFolder = true, source, folder
+	if err := g.persist(); err != nil {
+		return nil, err
+	}
 	v, e := c.JSON(ctx, "POST", fmt.Sprintf("/library/files/%d/slice", source), input)
 	if e != nil {
 		return nil, e
@@ -69,12 +76,28 @@ func (g *sliceGate) submit(ctx context.Context, c *bambuddy.Client, source int, 
 	if !ok || id < 1 || id > 2147483647 || float64(int(id)) != id {
 		return nil, fmt.Errorf("invalid job ID")
 	}
+	if g.statePath != "" {
+		status, err := c.JSON(ctx, "GET", fmt.Sprintf("/slice-jobs/%d", int(id)), nil)
+		job, _ := status.(map[string]any)
+		created, _ := job["created_at"].(string)
+		_, parseErr := time.Parse(time.RFC3339Nano, created)
+		if err != nil || parseErr != nil || job["job_id"] != id || job["kind"] != "library_file" || job["source_id"] != float64(source) {
+			return nil, fmt.Errorf("slice job %d accepted but identity could not be bound to the journal; reconcile in BamBuddy", int(id))
+		}
+		g.jobCreatedAt = created
+	}
+
 	g.active = int(id)
-	g.uncertain = false
+	g.uncertain, g.pendingSource, g.pendingFolder = false, 0, nil
 	g.placement = placement
 	if placement != nil {
 		placement.job = g.active
 		m["target_folder_id"] = placement.target
+	}
+	if err := g.persist(); err != nil {
+		// The job already exists. Keep the in-memory gate and report the
+		// exact job ID so the caller can reconcile the persisted intent.
+		return nil, fmt.Errorf("slice job %d accepted but durable state is unconfirmed: %w", g.active, err)
 	}
 	return v, nil
 }

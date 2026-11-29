@@ -1,6 +1,6 @@
 # MCP tools
 
-The 0.10.0 server registers 53 tools. `get_server_info` reports the exact runtime list.
+The 0.10.1 server registers 53 tools. `get_server_info` reports the exact runtime list.
 
 - `assign_spool_k_profile`
 - `compare_job_report`
@@ -55,3 +55,17 @@ The 0.10.0 server registers 53 tools. `get_server_info` reports the exact runtim
 - `validate_filament_profile_import`
 - `validate_slice_filament_profiles`
 - `verify_filament_profile_import`
+
+## Slicing and file transfer
+
+`slice_model` forwards the source project's global `curr_bed_type` as
+`bed_type` when applying spool-selected presets. A missing global value
+keeps the selected process preset's default. Unknown names produce an MCP
+error before submission. Legacy embedded-settings slicing reads the original
+plate settings directly. Resolved filament references remain in slot order,
+including repeated references.
+
+For an export/reimport, pass the export's byte count as `expected_size` and
+its digest as `expected_sha256` to `import_3mf`. These optional arguments
+verify the downloaded payload before upload. The upload verifies the stored
+bytes again using BamBuddy readback.

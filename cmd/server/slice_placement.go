@@ -13,8 +13,9 @@ import (
 type slicePlacement struct {
 	job, source, target int
 	sourceFolder        *int
+	started             bool
+	createdAt           string
 	result              map[string]any
-	err                 error
 }
 
 func planSlicePlacement(ctx context.Context, c *bambuddy.Client, source, target int) (*slicePlacement, error) {
@@ -45,12 +46,9 @@ func (g *sliceGate) status(ctx context.Context, c *bambuddy.Client, id int) (any
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if last := g.lastPlacement; last != nil && last.job == id {
-		if last.err != nil {
-			return nil, last.err
-		}
+	if last := g.lastPlacement; last != nil && last.job == id && g.active != id {
 		job, ok := v.(map[string]any)
-		if !ok || job["job_id"] != float64(id) || job["source_id"] != float64(last.source) || job["status"] != "completed" {
+		if !ok || job["job_id"] != float64(id) || job["source_id"] != float64(last.source) || job["status"] != "completed" || (last.createdAt != "" && job["created_at"] != last.createdAt) {
 			return nil, fmt.Errorf("slice job %d identity readback failed", id)
 		}
 		jobResult, ok := job["result"].(map[string]any)
@@ -66,6 +64,12 @@ func (g *sliceGate) status(ctx context.Context, c *bambuddy.Client, id int) (any
 		job["placement"] = last.result
 		return job, nil
 	}
+	if g.active == id && g.jobCreatedAt != "" {
+		job, ok := v.(map[string]any)
+		if !ok || job["created_at"] != g.jobCreatedAt {
+			return nil, fmt.Errorf("slice job %d creation time changed; reconcile in BamBuddy", id)
+		}
+	}
 	p := g.placement
 	if p == nil || p.job != id {
 		return v, nil
@@ -79,13 +83,18 @@ func (g *sliceGate) status(ctx context.Context, c *bambuddy.Client, id int) (any
 	case "queued", "running":
 		return job, nil
 	case "failed":
-		g.active, g.placement = 0, nil
+		if err := g.finishPlacement(p, false); err != nil {
+			return nil, err
+		}
 		return job, nil
 	case "completed":
-		p.result, p.err = placeSliceResult(ctx, c, p, job["result"])
-		g.active, g.placement, g.lastPlacement = 0, nil, p
-		if p.err != nil {
-			return nil, p.err
+		result, err := g.placeSliceResult(ctx, c, p, job["result"])
+		if err != nil {
+			return nil, err
+		}
+		p.result = result
+		if err := g.finishPlacement(p, true); err != nil {
+			return nil, err
 		}
 		job["placement"] = p.result
 		return job, nil
@@ -94,7 +103,23 @@ func (g *sliceGate) status(ctx context.Context, c *bambuddy.Client, id int) (any
 	}
 }
 
-func placeSliceResult(ctx context.Context, c *bambuddy.Client, p *slicePlacement, raw any) (map[string]any, error) {
+func (g *sliceGate) finishPlacement(p *slicePlacement, completed bool) error {
+	previousTime := g.jobCreatedAt
+	p.createdAt = previousTime
+	previousLast := g.lastPlacement
+	if completed {
+		g.lastPlacement = p
+	}
+	g.active, g.placement, g.jobCreatedAt = 0, nil, ""
+	if err := g.persist(); err != nil {
+		g.active, g.placement, g.jobCreatedAt = p.job, p, previousTime
+		g.lastPlacement = previousLast
+		return fmt.Errorf("slice job %d terminal state could not be persisted: %w", p.job, err)
+	}
+	return nil
+}
+
+func (g *sliceGate) placeSliceResult(ctx context.Context, c *bambuddy.Client, p *slicePlacement, raw any) (map[string]any, error) {
 	result, ok := raw.(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("slice job %d returned no result; inspect BamBuddy", p.job)
@@ -107,11 +132,21 @@ func placeSliceResult(ctx context.Context, c *bambuddy.Client, p *slicePlacement
 	libraryWrites.Lock()
 	defer libraryWrites.Unlock()
 	f, err := readLibraryFile(ctx, c, id)
-	if err != nil || f.Metadata.SliceSource != p.source || !sameFolder(f.Folder, p.sourceFolder) ||
+	if err != nil || f.Metadata.SliceSource != p.source || (!sameFolder(f.Folder, p.sourceFolder) && !sameFolder(f.Folder, &p.target)) ||
 		!strings.HasSuffix(strings.ToLower(f.Filename), ".gcode.3mf") || result["name"] != f.Filename {
 		return nil, fmt.Errorf("slice job %d result file %d could not be verified in its source folder; inspect before moving (error %v)", p.job, id, err)
 	}
-	placed, err := moveVerified(ctx, c, f, p.target)
+	if p.started && !sameFolder(f.Folder, &p.target) {
+		return nil, fmt.Errorf("slice job %d result %d has uncertain placement; inspect BamBuddy before retrying a move", p.job, id)
+	}
+	placed, err := moveVerifiedWithPreflight(ctx, c, f, p.target, func() error {
+		p.started = true
+		if err := g.persist(); err != nil {
+			p.started = false
+			return err
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, fmt.Errorf("slice job %d produced file %d; destination placement failed: %w", p.job, id, err)
 	}

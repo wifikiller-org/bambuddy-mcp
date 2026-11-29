@@ -57,7 +57,11 @@ func main() {
 		log.Fatal("configure BAMBUDDY_URL, BAMBUDDY_API_KEY and MCP_TOKEN (at least 32 characters)")
 	}
 	c := bambuddy.New(base, key)
-	s := newMCPServer(c)
+	gate, e := loadSliceGate(os.Getenv("MCP_SLICE_STATE_FILE"))
+	if e != nil {
+		log.Fatal(e)
+	}
+	s := newMCPServerWithGate(c, gate)
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", handler)
@@ -100,7 +104,10 @@ func main() {
 	log.Fatal(srv.ListenAndServe())
 }
 func newMCPServer(c *bambuddy.Client) *mcp.Server {
-	gate := &sliceGate{}
+	return newMCPServerWithGate(c, &sliceGate{})
+}
+
+func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "bambuddy-mcp", Version: serverVersion()}, nil)
 	registerLibrary(s, c)
 	mcp.AddTool(s, &mcp.Tool{Name: "list_profiles", Description: "List available slicer presets; optional exact printer ID filter; use local or standard references for slice_model"}, func(ctx context.Context, _ *mcp.CallToolRequest, in ProfileFilter) (*mcp.CallToolResult, Output, error) {
@@ -123,10 +130,21 @@ func newMCPServer(c *bambuddy.Client) *mcp.Server {
 		if e != nil {
 			return nil, Output{}, e
 		}
-		if _, e = analysis.Member(data, "Metadata/project_settings.config", 8<<20); e != nil {
+		settings, e := analysis.Member(data, analysis.ProjectSettingsMember, 8<<20)
+		if e != nil {
 			return nil, Output{}, fmt.Errorf("embedded project settings required: %w", e)
 		}
 		embedded := in.Resolution == nil
+		payload := map[string]any{"plate": in.Plate, "printer_preset": in.Printer, "process_preset": in.Process, "use_embedded_settings": embedded, "export_3mf": true, "auto_arrange": false, "auto_orient": false}
+		if !embedded {
+			bed, err := projectSliceBedType(settings)
+			if err != nil {
+				return nil, Output{}, err
+			}
+			if bed != "" {
+				payload["bed_type"] = bed
+			}
+		}
 		var resolved []resolvedSpool
 		if in.Resolution != nil {
 			var err error
@@ -138,7 +156,8 @@ func newMCPServer(c *bambuddy.Client) *mcp.Server {
 				in.Filaments = append(in.Filaments, r.Reference)
 			}
 		}
-		v, e := gate.submit(ctx, c, in.ID, map[string]any{"plate": in.Plate, "printer_preset": in.Printer, "process_preset": in.Process, "filament_presets": in.Filaments, "use_embedded_settings": embedded, "export_3mf": true, "auto_arrange": false, "auto_orient": false}, in.FolderID)
+		payload["filament_presets"] = in.Filaments
+		v, e := gate.submit(ctx, c, in.ID, payload, in.FolderID)
 		if job, ok := v.(map[string]any); e == nil && ok && resolved != nil {
 			job["resolved_filaments"] = resolved
 		}

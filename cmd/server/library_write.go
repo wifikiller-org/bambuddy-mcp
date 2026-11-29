@@ -236,6 +236,10 @@ func moveLibraryFile(ctx context.Context, c *bambuddy.Client, in FileMove) (any,
 // Called under libraryWrites. Verify the exact file and destination even if the
 // file is already there, and never repeat a failed POST.
 func moveVerified(ctx context.Context, c *bambuddy.Client, f libraryFile, target int) (map[string]any, error) {
+	return moveVerifiedWithPreflight(ctx, c, f, target, nil)
+}
+
+func moveVerifiedWithPreflight(ctx context.Context, c *bambuddy.Client, f libraryFile, target int, beforePost func() error) (map[string]any, error) {
 	if err := writableTarget(ctx, c, &target); err != nil {
 		return nil, err
 	}
@@ -254,6 +258,11 @@ func moveVerified(ctx context.Context, c *bambuddy.Client, f libraryFile, target
 		Files  []int `json:"file_ids"`
 		Folder int   `json:"folder_id"`
 	}{[]int{f.ID}, target}
+	if beforePost != nil {
+		if err := beforePost(); err != nil {
+			return nil, err
+		}
+	}
 	err := c.DecodeJSON(ctx, http.MethodPost, "/library/files/move", payload, &moved)
 	if err != nil || moved.Status != "success" || moved.Moved != 1 || moved.Skipped == nil || *moved.Skipped != 0 {
 		return nil, fmt.Errorf("move of file %d to folder %d is unconfirmed; inspect before retrying (error %v)", f.ID, target, err)

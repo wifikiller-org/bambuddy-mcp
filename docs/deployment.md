@@ -23,7 +23,7 @@ First-layer estimates outside (0,total] are null.
 
 Before deployment: generate and commit go.sum (go mod tidy), format source,
 review auth, test actual API with restricted key, verify preset discovery,
-job concurrency across restarts and file transfer compatibility. The process-local guard admits one outstanding MCP slice job and fails closed on ambiguous submissions. It does not survive restart or constrain jobs submitted outside MCP. Inspect BamBuddy before restarting after an ambiguous submission.
+job concurrency across restarts and file transfer compatibility. The guard admits one outstanding MCP slice job. For restart recovery, configure the persistent slice journal described below.
 No automated Portainer deploy until these checks pass.
 
 For MCP 0.8.0, merge the preset preflight, spool resolution, and AMS changes in
@@ -59,3 +59,32 @@ BamBuddy key and the existing MCP bearer configuration.
 | AMS preview and profile checks | Read Status | Library for optional Slicer preset resolution |
 | Filament attachment preflight and readback | Read Status for local presets | Client must supply authorized file parameters |
 | Direct AMS configuration and local preset writes | Upstream restrictions apply | Operator uses BamBuddy UI |
+
+## MCP 0.10.1
+
+Use the existing Portainer stack and permissions. The 53 tools retain the
+same permission matrix. Spool-aware slicing uses the existing Library slice
+permission and the supported BamBuddy `bed_type` request field. Import
+integrity checks run before the existing Library upload. Follow the
+[0.10.1 acceptance procedure](release-0.10.1.md).
+
+
+### Persistent slice journal
+
+In the current single-replica Portainer stack, mount a writable persistent
+directory at `/state` and set `MCP_SLICE_STATE_FILE=/state/slice-jobs.json`.
+The runtime UID/GID 65532 needs write access to the directory. Keep that mount
+across container updates. The file stores job, source and target IDs, the upstream creation time and
+uncertain write state. A new replica reloads the exact job. BamBuddy itself
+keeps jobs in memory. If it restarts, loses the job or reuses its ID,
+reconcile the original request before resubmitting. An interrupted
+move is verified by readback if the file is already in the destination.
+An unconfirmed move is held for manual reconciliation. An unconfirmed
+submission blocks new slices for that MCP replica.
+
+Keep one writer to the journal. After reconciling an unresolved submission
+in BamBuddy, stop MCP and preserve the old journal before clearing it.
+If an exact result exists, use readback and the normal library move workflow
+to reconcile the file before resuming new submissions. The optional journal
+has no effect on jobs submitted directly to BamBuddy. An unset path retains
+the process-local behavior.

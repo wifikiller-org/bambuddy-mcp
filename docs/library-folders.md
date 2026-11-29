@@ -19,9 +19,7 @@ variants under a separate tree such as `MCP tests/0.10.0/Global override`.
    with `get_slice_status` until it returns a verified `placement`. A
    destination different from the source authorizes a single move of the
    completed output during polling. An omitted destination retains the
-   upstream source-folder behavior. Poll the same MCP instance before
-   restarting it. Placement intent is held in memory. After restart,
-   inspect the job and its exact result ID, then use `move_file` if needed.
+   upstream source-folder behavior. With the [persistent journal](deployment.md#persistent-slice-journal), restart and poll the same job to resume verified placement. With an unset journal path, inspect the job and exact result ID before using `move_file` after restart.
 5. Use `move_file` with the exact file `id` and destination `folder_id`.
    It checks the destination and verifies the resulting file ID, name and
    folder. Moving a file already in that folder is a verified no-op.

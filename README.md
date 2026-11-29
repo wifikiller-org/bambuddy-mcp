@@ -194,3 +194,9 @@ See [upstream API changes](docs/upstream-api.md) for the required write scope.
 
 See the [complete MCP tool inventory](docs/mcp-tools.md) and the
 [deployment guide and scope matrix](docs/deployment.md).
+
+## MCP 0.10.1
+
+Spool-aware slicing forwards the project's global plate type to BamBuddy.
+Export/reimport can check the original byte count and SHA-256 before upload.
+See the [0.10.1 acceptance procedure](docs/release-0.10.1.md).
