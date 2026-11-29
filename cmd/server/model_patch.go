@@ -73,20 +73,8 @@ func prepareModelPatch(data []byte, in ModelPatch) (map[string]any, []byte, erro
 			return nil, nil, err
 		}
 		newValue = &value
-	} else {
-		// Removal is restricted to recognized override keys, never identity or transforms.
-		switch in.Key {
-		case "bed_type":
-			if t.PlateID == "" {
-				return nil, nil, fmt.Errorf("bed_type is plate-scoped")
-			}
-		case "wall_loops", "sparse_infill_density", "sparse_infill_pattern", "top_shell_layers", "bottom_shell_layers", "extruder":
-			if t.PlateID != "" {
-				return nil, nil, fmt.Errorf("invalid plate override")
-			}
-		default:
-			return nil, nil, fmt.Errorf("unsupported removable override")
-		}
+	} else if !analysis.SupportedModelOverride(t, in.Key) {
+		return nil, nil, fmt.Errorf("unsupported removable override")
 	}
 	changed, old, err := analysis.ReplaceModelOverride(raw, t, in.Key, newValue)
 	if err != nil {

@@ -65,13 +65,10 @@ func prepareProjectChanges(data []byte, changes map[string]any) ([]analysis.Sett
 		if (key == "layer_height" || key == "initial_layer_print_height") && !analysis.LayerHeightCompatible(cfg, value) {
 			return nil, nil, fmt.Errorf("%s cannot be verified against the embedded nozzle diameter", key)
 		}
-		updated, _ := json.Marshal(value)
 		before := cfg[key]
-		if before != nil {
-			var scalar *string
-			if json.Unmarshal(before, &scalar) != nil || scalar == nil {
-				return nil, nil, fmt.Errorf("%s has a non-string embedded value; editing vectors or other representations is unsupported", key)
-			}
+		updated, err := analysis.ProjectSettingValue(key, value, before)
+		if err != nil {
+			return nil, nil, err
 		}
 		if bytes.Equal(before, updated) {
 			continue

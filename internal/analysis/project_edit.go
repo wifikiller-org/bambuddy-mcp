@@ -155,20 +155,71 @@ type settingRule struct {
 }
 
 var processRules = map[string]settingRule{
-	"layer_height":               {unit: "mm", min: .05, max: .64},
-	"initial_layer_print_height": {unit: "mm", min: .05, max: .64},
-	"wall_loops":                 {min: 0, max: 20, integer: true},
-	"top_shell_layers":           {min: 0, max: 50, integer: true},
-	"bottom_shell_layers":        {min: 0, max: 50, integer: true},
-	"sparse_infill_density":      {unit: "%", min: 0, max: 100},
-	"sparse_infill_pattern":      {choices: "grid gyroid honeycomb zig-zag cubic"},
-	"seam_position":              {choices: "nearest aligned back random"},
-	"initial_layer_speed":        {unit: "mm/s", min: 1, max: 500},
-	"default_acceleration":       {unit: "mm/s²", min: 1, max: 20000},
-	"brim_width":                 {unit: "mm", min: 0, max: 30},
-	"brim_type":                  {choices: "auto_brim no_brim outer_only inner_only outer_and_inner"},
-	"enable_support":             {unit: "bool"},
-	"support_top_z_distance":     {unit: "mm", min: 0, max: 2},
+	"layer_height":                     {unit: "mm", min: .05, max: .64},
+	"initial_layer_print_height":       {unit: "mm", min: .05, max: .64},
+	"wall_loops":                       {min: 0, max: 20, integer: true},
+	"top_shell_layers":                 {min: 0, max: 50, integer: true},
+	"bottom_shell_layers":              {min: 0, max: 50, integer: true},
+	"sparse_infill_density":            {unit: "%", min: 0, max: 100},
+	"sparse_infill_pattern":            {choices: "grid gyroid honeycomb zig-zag cubic"},
+	"seam_position":                    {choices: "nearest aligned back random"},
+	"initial_layer_speed":              {unit: "mm/s", min: 1, max: 500},
+	"default_acceleration":             {unit: "mm/s²", min: 1, max: 20000},
+	"brim_width":                       {unit: "mm", min: 0, max: 30},
+	"brim_type":                        {choices: "auto_brim brim_ears no_brim outer_only inner_only outer_and_inner"},
+	"enable_support":                   {unit: "bool"},
+	"support_top_z_distance":           {unit: "mm", min: 0, max: 2},
+	"support_type":                     {choices: "normal(auto) tree(auto) normal(manual) tree(manual)"},
+	"support_style":                    {choices: "default grid snug tree_slim tree_strong tree_hybrid tree_organic"},
+	"support_threshold_angle":          {unit: "°", min: 1, max: 90, integer: true},
+	"support_object_xy_distance":       {unit: "mm", min: 0, max: 10},
+	"support_bottom_z_distance":        {unit: "mm", min: 0, max: 2},
+	"support_on_build_plate_only":      {unit: "bool"},
+	"support_interface_top_layers":     {min: 0, max: 20, integer: true},
+	"support_interface_bottom_layers":  {min: -1, max: 20, integer: true},
+	"support_interface_spacing":        {unit: "mm", min: 0, max: 10},
+	"support_bottom_interface_spacing": {unit: "mm", min: 0, max: 10},
+	"support_interface_pattern":        {choices: "auto rectilinear concentric rectilinear_interlaced grid"},
+	"brim_object_gap":                  {unit: "mm", min: 0, max: 2},
+	"initial_layer_infill_speed":       {unit: "mm/s", min: 1, max: 500},
+	"outer_wall_speed":                 {unit: "mm/s", min: 1, max: 500},
+	"inner_wall_speed":                 {unit: "mm/s", min: 1, max: 500},
+	"sparse_infill_speed":              {unit: "mm/s", min: 1, max: 500},
+	"internal_solid_infill_speed":      {unit: "mm/s", min: 1, max: 500},
+	"top_surface_speed":                {unit: "mm/s", min: 1, max: 500},
+	"support_speed":                    {unit: "mm/s", min: 1, max: 500},
+	"support_interface_speed":          {unit: "mm/s", min: 1, max: 500},
+	"initial_layer_acceleration":       {unit: "mm/s²", min: 1, max: 20000},
+	"outer_wall_acceleration":          {unit: "mm/s²", min: 1, max: 20000},
+}
+
+// ProjectSettingValue preserves legacy scalar encodings and the Bambu Studio
+// 2.8 single-entry speed/acceleration vectors. Multi-entry vectors have
+// printer-specific axes, which a scalar edit cannot address unambiguously.
+func ProjectSettingValue(key, value string, before json.RawMessage) (json.RawMessage, error) {
+	var vector bool
+	switch key {
+	case "initial_layer_speed", "default_acceleration", "initial_layer_infill_speed",
+		"outer_wall_speed", "inner_wall_speed", "sparse_infill_speed", "internal_solid_infill_speed",
+		"top_surface_speed", "support_speed", "support_interface_speed",
+		"initial_layer_acceleration", "outer_wall_acceleration":
+		vector = true
+	}
+	if before == nil {
+		if vector {
+			return json.Marshal([]string{value})
+		}
+		return json.Marshal(value)
+	}
+	var scalar *string
+	if json.Unmarshal(before, &scalar) == nil && scalar != nil && (!vector || !strings.Contains(*scalar, ",")) {
+		return json.Marshal(value)
+	}
+	var entries []*string
+	if vector && json.Unmarshal(before, &entries) == nil && len(entries) == 1 && entries[0] != nil && !strings.Contains(*entries[0], ",") {
+		return json.Marshal([]string{value})
+	}
+	return nil, fmt.Errorf("%s has an unsupported embedded representation; multi-entry vectors require explicit axis selection", key)
 }
 
 func EncodeProcessSetting(key string, raw json.RawMessage) (string, error) {

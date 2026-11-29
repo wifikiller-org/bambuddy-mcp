@@ -109,6 +109,25 @@ func locateModelNode(raw []byte, target ModelTarget) (scopedNode, error) {
 	return found[0], nil
 }
 
+// SupportedModelOverride follows the Bambu Studio object/part option lists.
+func SupportedModelOverride(target ModelTarget, key string) bool {
+	if target.PlateID != "" {
+		return key == "bed_type"
+	}
+	switch key {
+	case "wall_loops", "sparse_infill_density", "sparse_infill_pattern", "top_shell_layers", "bottom_shell_layers", "extruder",
+		"inner_wall_speed", "outer_wall_speed", "sparse_infill_speed", "internal_solid_infill_speed", "top_surface_speed":
+		return true
+	case "seam_position", "brim_type", "brim_width", "brim_object_gap", "enable_support", "support_type", "support_style",
+		"support_threshold_angle", "support_on_build_plate_only", "support_object_xy_distance", "support_top_z_distance",
+		"support_bottom_z_distance", "support_interface_top_layers", "support_interface_bottom_layers",
+		"support_interface_spacing", "support_bottom_interface_spacing", "support_speed", "support_interface_speed":
+		return target.PartID == ""
+	default:
+		return false
+	}
+}
+
 func EncodeModelOverride(target ModelTarget, key string, value json.RawMessage, project map[string]json.RawMessage) (string, error) {
 	if target.PlateID != "" {
 		var bed string
@@ -121,16 +140,16 @@ func EncodeModelOverride(target ModelTarget, key string, value json.RawMessage, 
 		}
 		return "", fmt.Errorf("plate scope supports bed_type with a known Bambu plate name")
 	}
-	switch key {
-	case "wall_loops", "sparse_infill_density", "sparse_infill_pattern", "top_shell_layers", "bottom_shell_layers":
-		return EncodeProcessSetting(key, value)
-	case "extruder":
+	if key == "extruder" {
 		var pos int
 		var filaments []string
 		if json.Unmarshal(project["filament_settings_id"], &filaments) != nil || json.Unmarshal(value, &pos) != nil || pos < 1 || pos > len(filaments) || filaments[pos-1] == "" {
 			return "", fmt.Errorf("extruder must reference an existing one-based embedded filament position")
 		}
 		return strconv.Itoa(pos), nil
+	}
+	if SupportedModelOverride(target, key) {
+		return EncodeProcessSetting(key, value)
 	}
 	return "", fmt.Errorf("setting %q cannot be verified for the requested model scope", key)
 }
