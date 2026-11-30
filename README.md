@@ -241,3 +241,12 @@ and [deployment acceptance procedure](docs/release-0.12.0.md).
 
 Project imports validate ZIP manifests and require explicit folder placement when
 linked folders are present. See the [mapping and recovery examples](docs/native-project-api.md#import-folder-placement).
+
+## MCP 0.13.0
+
+Preview filament cloning, parameter edits and bulk nozzle-specific spool
+assignments. Local preset deletion checks inventory references. Saving a
+product default copies filament associations and preserves the target's
+existing K profiles. The release registers 99 tools. BamBuddy 1.3.2 cannot
+serve effective filament values or authorize API-key profile writes. See
+the [filament API requirements and acceptance procedure](docs/filament-management.md).

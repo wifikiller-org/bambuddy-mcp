@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -223,6 +224,28 @@ func assignExistingK(ctx context.Context, c inventoryClient, in AssignKInput) (a
 	}
 	return writeProfile(ctx, c, p+"/k-profiles", target, []string{"printer_id", "extruder", "nozzle_diameter"}, kFields)
 }
+func checkLocalFilamentName(ctx context.Context, c inventoryClient, name string) error {
+	v, err := c.JSON(ctx, "GET", "/local-presets/", nil)
+	if err != nil {
+		return err
+	}
+	r, err := profileObject(v)
+	if err != nil {
+		return err
+	}
+	rows, err := profileRows(r["filament"])
+	if err != nil {
+		return err
+	}
+	for _, p := range rows {
+		existing, _ := p["name"].(string)
+		if equalLabel(existing, name) {
+			return fmt.Errorf("preset exists; use explicit ID to update")
+		}
+	}
+	return nil
+}
+
 func saveLocalFilament(ctx context.Context, c inventoryClient, in LocalFilamentInput) (any, error) {
 	if in.ID < 0 || strings.TrimSpace(in.Name) == "" || len(in.Setting) == 0 {
 		return nil, fmt.Errorf("name and full filament settings required")
@@ -246,22 +269,8 @@ func saveLocalFilament(ctx context.Context, c inventoryClient, in LocalFilamentI
 		}
 	}
 	if in.ID == 0 {
-		v, e := c.JSON(ctx, "GET", path, nil)
-		if e != nil {
-			return nil, e
-		}
-		r, e := profileObject(v)
-		if e != nil {
-			return nil, e
-		}
-		rows, e := profileRows(r["filament"])
-		if e != nil {
-			return nil, e
-		}
-		for _, p := range rows {
-			if p["name"] == in.Name {
-				return nil, fmt.Errorf("preset exists; use explicit ID to update")
-			}
+		if err := checkLocalFilamentName(ctx, c, in.Name); err != nil {
+			return nil, err
 		}
 		payload["preset_type"] = "filament"
 	}
@@ -300,7 +309,7 @@ func saveLocalFilament(ctx context.Context, c inventoryClient, in LocalFilamentI
 	if e != nil {
 		return nil, fmt.Errorf("%s write sent; verification failed; read local presets before retrying: %w", preset, e)
 	}
-	if r["name"] != in.Name || r["preset_type"] != "filament" {
+	if (in.ID > 0 && int(id) != in.ID) || r["id"] != id || r["name"] != in.Name || r["preset_type"] != "filament" {
 		return nil, fmt.Errorf("%s write sent; verification failed: preset readback differs; read local presets before retrying", preset)
 	}
 	setting, e := profileObject(r["setting"])
@@ -343,6 +352,19 @@ func defaultProductKey(r map[string]any) (string, error) {
 	}
 	return strings.Join(parts, "\x1f"), nil
 }
+func validatePresetKeys(rows []map[string]any) error {
+	for i, row := range rows {
+		model := textField(row, "printer_model")
+		nozzle := textField(row, "nozzle_diameter")
+		for _, previous := range rows[:i] {
+			if equalLabel(textField(previous, "printer_model"), model) && textField(previous, "nozzle_diameter") == nozzle {
+				return fmt.Errorf("ambiguous model/nozzle association for %s / %s", model, nozzle)
+			}
+		}
+	}
+	return nil
+}
+
 func saveDefault(ctx context.Context, c inventoryClient, in DefaultFromSpool) (any, error) {
 	p, r, e := activeSpool(ctx, c, in.ID)
 	if e != nil {
@@ -353,6 +375,9 @@ func saveDefault(ctx context.Context, c inventoryClient, in DefaultFromSpool) (a
 	if e != nil {
 		return nil, e
 	}
+	if product["brand"] == "" || product["material"] == "" || (in.AllColors && product["subtype"] == "") {
+		return nil, fmt.Errorf("brand and material are required; all_colors also requires a product subtype")
+	}
 	for key, value := range product {
 		target[key] = value
 	}
@@ -361,21 +386,19 @@ func saveDefault(ctx context.Context, c inventoryClient, in DefaultFromSpool) (a
 	} else if target["color_name"] == "" {
 		return nil, fmt.Errorf("color missing; explicit all_colors required")
 	}
-	for suffix, key := range map[string]string{"/filament-presets": "presets", "/k-profiles": "k_profiles"} {
-		rows, e := readProfileRows(ctx, c, p+suffix)
-		if e != nil {
-			return nil, e
-		}
-		fields := presetFields
-		if key == "k_profiles" {
-			fields = kFields
-		}
-		out := make([]map[string]any, 0, len(rows))
-		for _, row := range rows {
-			out = append(out, pickProfile(row, fields))
-		}
-		target[key] = out
+	presets, e := readProfileRows(ctx, c, p+"/filament-presets")
+	if e != nil {
+		return nil, e
 	}
+	if e := validatePresetKeys(presets); e != nil {
+		return nil, fmt.Errorf("source spool: %w", e)
+	}
+	presetPayload := make([]map[string]any, 0, len(presets))
+	for _, row := range presets {
+		presetPayload = append(presetPayload, pickProfile(row, presetFields))
+	}
+	target["presets"] = presetPayload
+	kPayload := []map[string]any{}
 	path := "/inventory/profile-defaults"
 	key, e := defaultProductKey(target)
 	if e != nil {
@@ -385,15 +408,47 @@ func saveDefault(ctx context.Context, c inventoryClient, in DefaultFromSpool) (a
 	if e != nil {
 		return nil, e
 	}
+	found := false
 	for _, row := range rows {
 		rowKey, e := defaultProductKey(row)
 		if e != nil {
 			return nil, e
 		}
-		if rowKey == key && !in.Replace {
+		if rowKey != key {
+			continue
+		}
+		if found {
+			return nil, fmt.Errorf("ambiguous product default")
+		}
+		found = true
+		if !in.Replace {
 			return nil, fmt.Errorf("default exists; explicit replace required")
 		}
+		previous, e := profileRows(row["presets"])
+		if e != nil {
+			return nil, fmt.Errorf("cannot preserve existing default assignments: %w", e)
+		}
+		if e := validatePresetKeys(previous); e != nil {
+			return nil, fmt.Errorf("existing product default: %w", e)
+		}
+		for _, assignment := range previous {
+			if slices.ContainsFunc(presetPayload, func(preset map[string]any) bool {
+				return equalLabel(textField(preset, "printer_model"), textField(assignment, "printer_model")) && textField(preset, "nozzle_diameter") == textField(assignment, "nozzle_diameter")
+			}) {
+				continue
+			}
+			presetPayload = append(presetPayload, pickProfile(assignment, presetFields))
+		}
+		target["presets"] = presetPayload
+		kRows, e := profileRows(row["k_profiles"])
+		if e != nil {
+			return nil, fmt.Errorf("cannot preserve existing default calibration: %w", e)
+		}
+		for _, k := range kRows {
+			kPayload = append(kPayload, pickProfile(k, kFields))
+		}
 	}
+	target["k_profiles"] = kPayload
 	if _, e = c.JSON(ctx, "PUT", path, target); e != nil {
 		return nil, fmt.Errorf("default write outcome uncertain; read profile defaults before retrying: %w", e)
 	}
@@ -422,8 +477,8 @@ func saveDefault(ctx context.Context, c inventoryClient, in DefaultFromSpool) (a
 	}
 	return nil, fmt.Errorf("default write sent; verification failed: readback differs; read profile defaults before retrying")
 }
-func registerProfileManagement(s *mcp.Server, c *bambuddy.Client) {
-	var mu sync.Mutex
+func registerProfileManagement(s *mcp.Server, c *bambuddy.Client, mu *sync.Mutex) {
+	registerFilamentChanges(s, c, mu)
 	mcp.AddTool(s, &mcp.Tool{Name: "list_printers", Description: "Read registered printers for profile selection"}, func(ctx context.Context, _ *mcp.CallToolRequest, _ Empty) (*mcp.CallToolResult, Output, error) {
 		v, e := c.JSON(ctx, "GET", "/printers/", nil)
 		return nil, Output{v}, e
@@ -495,7 +550,7 @@ func registerProfileManagement(s *mcp.Server, c *bambuddy.Client) {
 		v, e := c.JSON(ctx, "GET", "/inventory/profile-defaults", nil)
 		return nil, Output{v}, e
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "save_spool_as_profile_default", Description: "Copy a spool's current preset and K assignments to a product default for future spools; color specific unless explicitly all_colors"}, func(ctx context.Context, _ *mcp.CallToolRequest, in DefaultFromSpool) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "save_spool_as_profile_default", Description: "Copy a spool's filament assignments to a product default for future spools, retaining the target default's existing calibration. Color specific unless explicitly all_colors"}, func(ctx context.Context, _ *mcp.CallToolRequest, in DefaultFromSpool) (*mcp.CallToolResult, Output, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		v, e := saveDefault(ctx, c, in)

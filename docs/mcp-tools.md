@@ -240,3 +240,15 @@ See the [API coverage matrix and examples](native-project-api.md).
 - `update_project_bom_item`
 - `update_project_file`
 - `upload_project_file`
+
+### Filament profile management in 0.13.0
+
+| Tool | Purpose |
+| --- | --- |
+| `get_standard_filament_profile` | Read one exact standard ID or name and request authoritative Slicer values. |
+| `clone_filament_profile` | Preview or create a local profile from an exact `standard`, `local`, `cloud` or `orca_cloud` ID. |
+| `patch_local_filament_profile` | Preview or update supported parameters of one local profile and compare effective readback. |
+| `delete_local_filament_profile` | Inspect spool and product references and verify deletion by local ID. |
+| `set_spool_filament_presets_batch` | Check an exact printer/nozzle and filament reference against 1–32 spools before applying assignments individually. |
+
+See the [filament API and deployment requirements](filament-management.md).

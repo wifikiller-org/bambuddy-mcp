@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -225,8 +226,9 @@ func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
 	registerGcode(s, c)
 	registerJobCheck(s, c)
 	registerImport(s, c)
-	registerInventory(s, c)
-	registerProfileManagement(s, c)
+	var inventoryWrites sync.Mutex
+	registerInventory(s, c, &inventoryWrites)
+	registerProfileManagement(s, c, &inventoryWrites)
 	registerPresetImportValidation(s, c)
 	registerSpoolResolution(s, c)
 	registerAMS(s, c)

@@ -135,3 +135,10 @@ Use the 0.12.0 acceptance procedure with expected version `0.12.1` and 94
 tools. Refresh the connector so both import tools advertise the new
 `folder_destinations` argument. For linked-folder imports, follow the
 [placement rules](native-project-api.md#import-folder-placement).
+
+## MCP 0.13.0
+
+The expected tool count is 99. Check the [filament readiness and acceptance
+procedure](filament-management.md) before deploying for production filament
+profile changes. BamBuddy 1.3.2 allows catalog inspection and blocks the
+effective-filament and local profile write steps.

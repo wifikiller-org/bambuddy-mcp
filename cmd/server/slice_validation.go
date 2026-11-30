@@ -74,6 +74,15 @@ func readSliceFilamentProfiles(ctx context.Context, c *bambuddy.Client, filament
 			}
 			evidence.LocalOverrides = local[id]
 		}
+		if resolved, err := effectiveFilament(ctx, c, filament.Reference.Source, filament.Reference.ID); err == nil {
+			if raw, err := json.Marshal(resolved["values"]); err == nil {
+				var values map[string]json.RawMessage
+				if json.Unmarshal(raw, &values) == nil {
+					evidence.State = "resolved"
+					evidence.Values = values
+				}
+			}
+		}
 		out = append(out, evidence)
 	}
 	return out

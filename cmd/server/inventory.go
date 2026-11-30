@@ -120,8 +120,7 @@ func updateInventoryWeight(ctx context.Context,c inventoryClient,in SpoolWeightI
  p:=map[string]any{"weight_used":used};if in.CoreWeight!=nil{p["core_weight"]=*in.CoreWeight}
  return c.JSON(ctx,"PATCH",path,p)
 }
-func registerInventory(s *mcp.Server,c *bambuddy.Client){
- var writes sync.Mutex
+func registerInventory(s *mcp.Server,c *bambuddy.Client,writes *sync.Mutex){
  mcp.AddTool(s,&mcp.Tool{Name:"list_spools",Description:"List native BamBuddy inventory spools; archived excluded by default"},func(ctx context.Context,_ *mcp.CallToolRequest,in SpoolList)(*mcp.CallToolResult,Output,error){v,e:=listInventory(ctx,c,in.IncludeArchived);return nil,Output{v},e})
  mcp.AddTool(s,&mcp.Tool{Name:"get_spool",Description:"Read one native inventory spool by ID"},func(ctx context.Context,_ *mcp.CallToolRequest,in SpoolID)(*mcp.CallToolResult,Output,error){p,e:=spoolURL(in.ID);if e!=nil{return nil,Output{},e};v,e:=c.JSON(ctx,"GET",p,nil);return nil,Output{v},e})
  mcp.AddTool(s,&mcp.Tool{Name:"search_spools",Description:"Find native inventory spools by exact case-insensitive brand, material, color and subtype; empty filters ignored"},func(ctx context.Context,_ *mcp.CallToolRequest,in SpoolSearch)(*mcp.CallToolResult,Output,error){v,e:=searchInventory(ctx,c,in);return nil,Output{v},e})

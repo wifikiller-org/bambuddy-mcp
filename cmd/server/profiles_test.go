@@ -167,7 +167,7 @@ func TestDefaultProductScopeAndReplacement(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			writes := 0
 			var saved map[string]any
-			existing := map[string]any{"brand": " bambu ", "material": "pla", "subtype": "basic", "color_name": strings.ToLower(strings.TrimSpace(tc.color))}
+			existing := map[string]any{"brand": " bambu ", "material": "pla", "subtype": "basic", "color_name": strings.ToLower(strings.TrimSpace(tc.color)), "k_profiles": []any{}, "presets": []any{}}
 			client := profileClientFunc(func(_ context.Context, method, path string, input any) (any, error) {
 				switch path {
 				case "/inventory/spools/3":
@@ -287,5 +287,89 @@ func TestDefaultPostWriteErrors(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDefaultPreservesTargetCalibrationAndOtherNozzles(t *testing.T) {
+	const defaultPath = "/inventory/profile-defaults"
+	product := map[string]any{"brand": "SUNLU", "material": "PETG", "subtype": "Basic", "color_name": ""}
+	otherNozzle := map[string]any{
+		"printer_model": "A1", "nozzle_diameter": "0.4", "slicer_filament": "4", "slicer_filament_name": "Existing 0.4",
+	}
+	newNozzle := map[string]any{
+		"printer_model": "A1", "nozzle_diameter": "0.2", "slicer_filament": "7", "slicer_filament_name": "Local 0.2",
+	}
+	calibration := map[string]any{"printer_id": float64(1), "nozzle_diameter": "0.4", "k_value": 0.03}
+	product["presets"] = []any{otherNozzle}
+	product["k_profiles"] = []any{calibration}
+	writes := 0
+	client := profileClientFunc(func(_ context.Context, method, path string, input any) (any, error) {
+		switch path {
+		case "/inventory/spools/3":
+			return map[string]any{"brand": "SUNLU", "material": "PETG", "subtype": "Basic", "color_name": "White"}, nil
+		case "/inventory/spools/3/filament-presets":
+			return []any{newNozzle}, nil
+		case defaultPath:
+			if method == "PUT" {
+				writes++
+				payload := input.(map[string]any)
+				if !verifyProfiles(payload["presets"].([]map[string]any), []map[string]any{newNozzle, otherNozzle}, presetFields) {
+					t.Errorf("unexpected preset rows: %v", payload["presets"])
+				}
+				if !verifyProfiles(payload["k_profiles"].([]map[string]any), []map[string]any{calibration}, kFields) {
+					t.Errorf("unexpected K rows: %v", payload["k_profiles"])
+				}
+				product["presets"] = []any{newNozzle, otherNozzle}
+			}
+			return []any{product}, nil
+		default:
+			t.Fatalf("unexpected request %s %s", method, path)
+			return nil, nil
+		}
+	})
+	if _, err := saveDefault(context.Background(), client, DefaultFromSpool{ID: 3, AllColors: true, Replace: true}); err != nil || writes != 1 {
+		t.Fatalf("writes=%d err=%v", writes, err)
+	}
+}
+
+func TestSaveLocalRejectsPaddedNameCollision(t *testing.T) {
+	client := profileClientFunc(func(_ context.Context, method, path string, _ any) (any, error) {
+		if method != "GET" || path != "/local-presets/" {
+			t.Fatalf("unexpected request %s %s", method, path)
+		}
+		return map[string]any{"filament": []any{map[string]any{"name": " Copy "}}}, nil
+	})
+	_, err := saveLocalFilament(context.Background(), client, LocalFilamentInput{Name: " Copy ", Setting: map[string]any{"type": "filament"}})
+	if err == nil || !strings.Contains(err.Error(), "preset exists") {
+		t.Fatalf("expected name collision, got %v", err)
+	}
+}
+
+func TestSaveDefaultRejectsAmbiguousExistingNozzleKeys(t *testing.T) {
+	client := profileClientFunc(func(_ context.Context, method, path string, _ any) (any, error) {
+		if method != "GET" {
+			t.Fatalf("unexpected write %s %s", method, path)
+		}
+		switch path {
+		case "/inventory/spools/3":
+			return map[string]any{"brand": "SUNLU", "material": "PETG", "subtype": "Basic", "color_name": "White"}, nil
+		case "/inventory/spools/3/filament-presets":
+			return []any{map[string]any{"printer_model": "A1", "nozzle_diameter": "0.2"}}, nil
+		case "/inventory/profile-defaults":
+			return []any{map[string]any{
+				"brand": "SUNLU", "material": "PETG", "subtype": "Basic", "color_name": "",
+				"presets": []any{
+					map[string]any{"printer_model": "A1", "nozzle_diameter": "0.4"},
+					map[string]any{"printer_model": "a1", "nozzle_diameter": "0.4"},
+				},
+			}}, nil
+		default:
+			t.Fatalf("unexpected request %s %s", method, path)
+			return nil, nil
+		}
+	})
+	_, err := saveDefault(context.Background(), client, DefaultFromSpool{ID: 3, AllColors: true, Replace: true})
+	if err == nil || !strings.Contains(err.Error(), "ambiguous model/nozzle association") {
+		t.Fatalf("expected normalized key conflict, got %v", err)
 	}
 }
