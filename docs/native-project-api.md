@@ -43,8 +43,8 @@ All paths below are relative to `/api/v1`. **Release** means exercised through M
 | Instantiate template | POST `/projects/from-template/{id}` | Optional query `name`. New `ProjectResponse` | `create_project_from_template` | Same as make template | Implemented / Release | Ordinary duplication is available as a two-step reusable template copy |
 | Timeline | GET `/projects/{id}/timeline` | Optional `limit`, returns `TimelineEvent[]` | `get_project_timeline` | `projects:read`, event visibility also depends on underlying records | Implemented / Release | Upstream exposes only the most recent events without offset |
 | JSON/ZIP export | GET `/projects/{id}/export?format=json` or `format=zip` | Export manifest and optionally ZIP members. MCP checks ZIP paths, CRCs, expansion and manifest and normalizes ZIP headers | `export_project` | `projects:read`; library own/all controls contents | Implemented / Mock, Release | BOM and explicitly linked folders, files and thumbnails. Cover, URL, raw histories, attachments, direct-only files, children and nested exports are omitted by upstream |
-| Structured import | POST `/projects/import` | Name, description, color, status, plate/part/set targets, notes, tags, due_date, priority, budget, BOM rows and linked-folder names | `import_project` | `projects:create` + project/BOM readback. Folder import also needs library upload and visibility for created folders and files | Implemented / Release | Import BOM fields include acquired quantity; upstream omits archive links. Use new root folder names |
-| JSON/ZIP import file | POST `/projects/import`, then POST `/library/folders` and multipart POST `/library/files` as needed | Typed manifest plus safe content in `files/<folder>/<filename>`; each newly created ID is independently verified | `import_project_file` | Same as structured import | Implemented / Mock, Release | MCP skips bundled thumbnails. BamBuddy may generate thumbnails during library upload. Visible root name collisions are rejected. An unseen same-name folder is preserved and a new folder is created |
+| Structured import | POST `/projects/import` | Name, description, color, status, plate/part/set targets, notes, tags, due_date, priority, budget, BOM rows and linked-folder names | `import_project` | `projects:create` + project/BOM readback. Folder import also needs library upload and visibility for created folders and files | Implemented / Release | Import BOM fields include acquired quantity; upstream omits archive links. Provide explicit folder destinations when linked folders are present |
+| JSON/ZIP import file | POST `/projects/import`, then POST `/library/folders` and multipart POST `/library/files` as needed | Typed manifest plus safe content in `files/<folder>/<filename>`; each newly created ID is independently verified | `import_project_file` | Same as structured import | Implemented / Mock, Release | MCP skips bundled thumbnails. BamBuddy may generate thumbnails during library upload. Visible root name collisions are rejected case-insensitively. An unseen same-name folder is preserved and a new folder is created |
 | Project-specific queue | GET `/projects/{id}/queue`, POST `/projects/{id}/add-queue` | Queue records and queue assignment | — | Project read/update; queue own/all | Excluded / Contract | The MCP release is limited to archived print history |
 | Other background relationships | Pending-upload and queue batch routes | Can attach to projects during pending-archive or queue workflows | — | Upstream scope varies | Excluded / Contract | These routes perform operations outside project/history curation |
 | Image gallery and attachments | Single cover route; legacy `attachments` metadata in project detail | Gallery titles, descriptions, sorting and independent attachment operations have no native project routes in 1.3.2 | Cover tools; linked library files for documents | See corresponding rows | Upstream limit / Contract | There is no separate cover thumbnail endpoint or UI gallery to call with an API key |
@@ -66,6 +66,22 @@ All paths below are relative to `/api/v1`. **Release** means exercised through M
 - Removing a direct file association preserves the original library record, folder and bytes. Detaching a folder preserves its files. Removing print membership preserves the source archive and runs.
 - Removing a cover deletes the active cover file and clears the reference. Replacing a cover also deletes the old file. BamBuddy deletes the old cover before storing its replacement. An interrupted replacement can leave a stale cover reference.
 - Deleting a project cascades to BOM rows, moves direct children to the deleted project's parent, and clears related project foreign keys (library files and folders, archives, pending uploads and queue records where present). The source files and print archives remain. The project DELETE code does not clean the cover directory, so remove the cover separately when cleanup is required. Inspect project detail, BOM and related lists before confirming deletion.
+
+## Import folder placement
+
+BamBuddy 1.3.2 exports folder names without parent identifiers. Supply
+`folder_destinations` for every linked folder. Use the exact source name as
+the key and the exact name of another imported folder as its parent. An
+empty string explicitly places a folder at the library root. For example,
+`{"Workshop":"","v1":"Workshop"}` creates the project folder and its version
+subfolder. Supply this map as a tool argument alongside the attachment or
+base64 for file imports, or alongside `linked_folders` for structured imports.
+An import with no linked folders needs no map.
+
+ZIP imports require every file declared in the manifest to exist under its
+exact `files/<folder>/<filename>` path. JSON imports carry metadata only.
+For an unverified partial import, `imported_folders` lists the known
+`folder_id` and `file_ids` for reconciliation before continuing.
 
 ## Example workflow
 

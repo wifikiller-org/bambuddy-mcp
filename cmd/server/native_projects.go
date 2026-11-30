@@ -230,8 +230,15 @@ func projectMatches(observed projectRecord, expected map[string]any) error {
 		if !exists || json.Unmarshal(raw, &got) != nil {
 			return fmt.Errorf("missing readback field %s", field)
 		}
-		encoded, _ := json.Marshal(want)
-		_ = json.Unmarshal(encoded, &want)
+		encoded, err := json.Marshal(want)
+		if err != nil {
+			return fmt.Errorf("invalid expected readback field %s: %w", field, err)
+		}
+		var normalized any
+		if err := json.Unmarshal(encoded, &normalized); err != nil {
+			return fmt.Errorf("invalid expected readback field %s: %w", field, err)
+		}
+		want = normalized
 		if field == "due_date" && got != nil && want != nil {
 			gotDate, _ := got.(string)
 			wantDate, _ := want.(string)
@@ -248,7 +255,7 @@ func projectMatches(observed projectRecord, expected map[string]any) error {
 	return nil
 }
 
-func projectEvidence(id int, observed any, err error) any {
+func projectEvidence(id int, observed any, err error) map[string]any {
 	result := map[string]any{"id": id, "state": "verified", "observed": observed}
 	if err != nil {
 		result["state"] = "unverified"

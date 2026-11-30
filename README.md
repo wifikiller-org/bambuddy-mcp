@@ -236,3 +236,8 @@ The release registers 94 tools. `get_server_info` lists the live catalog
 and reports project read probes. See the [tool reference](docs/mcp-tools.md),
 [API coverage and examples](docs/native-project-api.md),
 and [deployment acceptance procedure](docs/release-0.12.0.md).
+
+## MCP 0.12.1
+
+Project imports validate ZIP manifests and require explicit folder placement when
+linked folders are present. See the [mapping and recovery examples](docs/native-project-api.md#import-folder-placement).

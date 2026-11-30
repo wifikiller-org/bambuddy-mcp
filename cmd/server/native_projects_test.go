@@ -509,11 +509,29 @@ func TestNativeProjectsReleaseContainer(t *testing.T) {
 	imported := callProjectTest(t, s, ctx, "import_project", map[string]any{"name": "Imported fixture", "status": "completed", "bom_items": []map[string]any{{"name": "Mutter", "quantity_needed": 3, "quantity_acquired": 1}}})
 	requireProjectState(t, imported, "verified")
 	archive := projectZIPFixture(t, time.Time{}, [][2]string{
-		{"project.json", `{"name":"ZIP fixture","status":"archived","linked_folders":[{"name":"Imported root"}]}`},
-		{"files/Imported root/manual.txt", "Assembly instructions"},
+		{"project.json", `{"name":"ZIP fixture","status":"archived","bom_items":[{"name":"Bolt"},{"name":"Zero","quantity_needed":0}],"linked_folders":[{"name":"Version 1","files":[{"filename":"manual.txt"}]},{"name":"Imported root"}]}`},
+		{"files/Version 1/manual.txt", "Assembly instructions"},
 	})
-	fromZIP := callProjectTest(t, s, ctx, "import_project_file", map[string]any{"filename": "fixture.zip", "base64": base64.StdEncoding.EncodeToString(archive)})
+	fromZIP := callProjectTest(t, s, ctx, "import_project_file", map[string]any{"filename": "fixture.zip", "base64": base64.StdEncoding.EncodeToString(archive), "folder_destinations": map[string]string{"Imported root": "", "Version 1": "Imported root"}})
 	requireProjectState(t, fromZIP, "verified")
+	folders := callProjectTest(t, s, ctx, "list_project_folders", map[string]any{"project_id": fromZIP["id"]})["items"].([]any)
+	var root, childParent any
+	for _, item := range folders {
+		row := item.(map[string]any)
+		switch row["name"] {
+		case "Imported root":
+			root = row["id"]
+		case "Version 1":
+			childParent = row["parent_id"]
+		}
+	}
+	if root == nil || root != childParent {
+		t.Fatal(folders)
+	}
+	bomRows := callProjectTest(t, s, ctx, "list_project_bom", map[string]any{"project_id": fromZIP["id"]})["items"].([]any)
+	if len(bomRows) != 2 || bomRows[0].(map[string]any)["quantity_needed"] != float64(1) || bomRows[1].(map[string]any)["quantity_needed"] != float64(0) {
+		t.Fatal(bomRows)
+	}
 	requireProjectState(t, callProjectTest(t, s, ctx, "delete_project_bom_item", map[string]any{"project_id": id, "item_id": item["id"]}), "verified")
 	requireProjectState(t, callProjectTest(t, s, ctx, "remove_project_folder", map[string]any{"project_id": id, "folder_id": folder["id"]}), "verified")
 	for _, project := range []any{child["id"], template["id"], imported["id"], fromZIP["id"], id} {
@@ -603,7 +621,7 @@ func TestNativeImportOnlyCreatesExactNewFolders(t *testing.T) {
 	defer upstream.Close()
 	s, ctx := projectTestSession(t, upstream.URL)
 	got := callProjectTest(t, s, ctx, "import_project", map[string]any{
-		"name": "Fixture", "linked_folders": []map[string]string{{"name": "Invisible existing name"}},
+		"name": "Fixture", "linked_folders": []map[string]string{{"name": "Invisible existing name"}}, "folder_destinations": map[string]string{"Invisible existing name": ""},
 	})
 	requireProjectState(t, got, "verified")
 }
@@ -635,5 +653,103 @@ func TestNativeProjectFileRenameRejectsSiblingCollision(t *testing.T) {
 	}})
 	if err != nil || !result.IsError || !strings.Contains(result.Content[0].(*mcp.TextContent).Text, "destination already contains") {
 		t.Fatalf("expected collision, got %v %v", result, err)
+	}
+}
+
+func TestProjectImportRejectsAmbiguousOrIncompleteInputBeforeWriting(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" && r.URL.Path == "/api/v1/library/folders" {
+			fmt.Fprint(w, `[{"id":2,"name":"Widget","parent_id":null}]`)
+			return
+		}
+		t.Errorf("unexpected request %s %s", r.Method, r.URL)
+		w.WriteHeader(500)
+	}))
+	defer upstream.Close()
+	s, ctx := projectTestSession(t, upstream.URL)
+	for _, test := range []struct {
+		name, manifest, want string
+		mapping              map[string]string
+	}{
+		{"missing mapping", `{"name":"Fixture","linked_folders":[{"name":"New"}]}`, "one folder_destinations", nil},
+		{"existing root", `{"name":"Fixture","linked_folders":[{"name":"widget"}]}`, "already exists", map[string]string{"widget": ""}},
+		{"duplicate source", `{"name":"Fixture","linked_folders":[{"name":"Foo"},{"name":"foo"}]}`, "duplicate import folder", map[string]string{"Foo": "", "foo": ""}},
+		{"cycle", `{"name":"Fixture","linked_folders":[{"name":"A"},{"name":"B"}]}`, "cycle in folder_destinations", map[string]string{"A": "B", "B": "A"}},
+		{"missing ZIP member", `{"name":"Fixture","linked_folders":[{"name":"New","files":[{"filename":"manual.txt"}]}]}`, "invalid or missing", map[string]string{"New": ""}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			data := zipProjectTest(t, "project.json", test.manifest)
+			args := map[string]any{"filename": "fixture.zip", "base64": base64.StdEncoding.EncodeToString(data)}
+			if test.mapping != nil {
+				args["folder_destinations"] = test.mapping
+			}
+			result, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "import_project_file", Arguments: args})
+			if err != nil || !result.IsError || !strings.Contains(result.Content[0].(*mcp.TextContent).Text, test.want) {
+				t.Fatalf("expected %q, got %v %v", test.want, result, err)
+			}
+		})
+	}
+}
+
+func TestProjectImportPreservesFileAndFolderIDsOnByteMismatch(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/library/folders", "GET /api/v1/projects/7/bom":
+			fmt.Fprint(w, `[]`)
+		case "POST /api/v1/projects/import", "GET /api/v1/projects/7":
+			fmt.Fprint(w, `{"id":7,"name":"Fixture"}`)
+		case "POST /api/v1/library/folders":
+			fmt.Fprint(w, `{"id":19}`)
+		case "GET /api/v1/library/folders/19":
+			fmt.Fprint(w, `{"id":19,"project_id":7,"parent_id":null,"name":"New","is_external":false}`)
+		case "POST /api/v1/library/files":
+			fmt.Fprint(w, `{"id":23}`)
+		case "GET /api/v1/library/files/23":
+			fmt.Fprint(w, `{"id":23,"project_id":null,"folder_id":19,"filename":"manual.txt"}`)
+		case "GET /api/v1/library/files/23/download":
+			fmt.Fprint(w, "bad")
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			w.WriteHeader(500)
+		}
+	}))
+	defer upstream.Close()
+	s, ctx := projectTestSession(t, upstream.URL)
+	data := projectZIPFixture(t, time.Time{}, [][2]string{{"project.json", `{"name":"Fixture","linked_folders":[{"name":"New","files":[{"filename":"manual.txt"}]}]}`}, {"files/New/manual.txt", "good"}})
+	got := callProjectTest(t, s, ctx, "import_project_file", map[string]any{"filename": "fixture.zip", "base64": base64.StdEncoding.EncodeToString(data), "folder_destinations": map[string]string{"New": ""}})
+	requireProjectState(t, got, "unverified")
+	folder := got["imported_folders"].([]any)[0].(map[string]any)
+	if folder["folder_id"] != float64(19) || folder["file_ids"].(map[string]any)["manual.txt"] != float64(23) {
+		t.Fatal(got)
+	}
+}
+
+func TestCreateProjectFolderRejectsExternalParentAndCaseCollision(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/projects/7":
+			fmt.Fprint(w, `{"id":7}`)
+		case "GET /api/v1/library/folders":
+			fmt.Fprint(w, `[{"id":2,"name":"Widget","parent_id":null}]`)
+		case "GET /api/v1/library/folders/2":
+			fmt.Fprint(w, `{"id":2,"name":"External","parent_id":null,"is_external":true,"can_write":true}`)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			w.WriteHeader(500)
+		}
+	}))
+	defer upstream.Close()
+	s, ctx := projectTestSession(t, upstream.URL)
+	for _, test := range []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{"project_id": 7, "name": "widget"}, "differently cased"},
+		{map[string]any{"project_id": 7, "name": "Version 1", "parent_id": 2}, "writable managed storage"},
+	} {
+		result, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "create_project_folder", Arguments: test.args})
+		if err != nil || !result.IsError || !strings.Contains(result.Content[0].(*mcp.TextContent).Text, test.want) {
+			t.Fatalf("expected %q, got %v %v", test.want, result, err)
+		}
 	}
 }

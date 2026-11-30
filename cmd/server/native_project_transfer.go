@@ -21,7 +21,7 @@ import (
 
 type projectImportBOM struct {
 	Name             string   `json:"name"`
-	QuantityNeeded   int      `json:"quantity_needed"`
+	QuantityNeeded   *int     `json:"quantity_needed,omitempty" jsonschema:"Required units, default 1 when omitted"`
 	QuantityAcquired int      `json:"quantity_acquired"`
 	UnitPrice        *float64 `json:"unit_price,omitempty"`
 	SourcingURL      *string  `json:"sourcing_url,omitempty"`
@@ -29,23 +29,31 @@ type projectImportBOM struct {
 	Remarks          *string  `json:"remarks,omitempty"`
 }
 type projectImportFolder struct {
-	Name string `json:"name"`
+	Name  string `json:"name"`
+	Files []struct {
+		Filename string `json:"filename"`
+	} `json:"files,omitempty"`
+}
+type projectImportUpload struct {
+	projectUpload
+	FolderDestinations map[string]string `json:"folder_destinations,omitempty" jsonschema:"Map each linked folder name to its parent among the imported folders; use an empty string for a root folder"`
 }
 type projectImport struct {
-	Name             string                `json:"name"`
-	Description      *string               `json:"description,omitempty"`
-	Color            *string               `json:"color,omitempty"`
-	Status           *string               `json:"status,omitempty"`
-	TargetCount      *int                  `json:"target_count,omitempty"`
-	TargetPartsCount *int                  `json:"target_parts_count,omitempty"`
-	TargetSets       *int                  `json:"target_sets,omitempty"`
-	Notes            *string               `json:"notes,omitempty"`
-	Tags             *string               `json:"tags,omitempty"`
-	DueDate          *string               `json:"due_date,omitempty"`
-	Priority         *string               `json:"priority,omitempty"`
-	Budget           *float64              `json:"budget,omitempty"`
-	BOMItems         []projectImportBOM    `json:"bom_items,omitempty"`
-	LinkedFolders    []projectImportFolder `json:"linked_folders,omitempty" jsonschema:"Names of new root folders. Existing names are rejected."`
+	Name               string                `json:"name"`
+	Description        *string               `json:"description,omitempty"`
+	Color              *string               `json:"color,omitempty"`
+	Status             *string               `json:"status,omitempty"`
+	TargetCount        *int                  `json:"target_count,omitempty"`
+	TargetPartsCount   *int                  `json:"target_parts_count,omitempty"`
+	TargetSets         *int                  `json:"target_sets,omitempty"`
+	Notes              *string               `json:"notes,omitempty"`
+	Tags               *string               `json:"tags,omitempty"`
+	DueDate            *string               `json:"due_date,omitempty"`
+	Priority           *string               `json:"priority,omitempty"`
+	Budget             *float64              `json:"budget,omitempty"`
+	BOMItems           []projectImportBOM    `json:"bom_items,omitempty"`
+	LinkedFolders      []projectImportFolder `json:"linked_folders,omitempty" jsonschema:"Names of linked folders to create"`
+	FolderDestinations map[string]string     `json:"folder_destinations,omitempty" jsonschema:"Map each linked folder name to its parent among the imported folders; use an empty string for a root folder"`
 }
 type projectExport struct {
 	projectID
@@ -173,6 +181,9 @@ func projectImportPayload(in projectImport) (map[string]any, []map[string]any, e
 		if err != nil {
 			return nil, nil, err
 		}
+		if item.QuantityNeeded == nil {
+			expected["quantity_needed"] = 1
+		}
 		for _, field := range []string{"unit_price", "sourcing_url", "stl_filename", "remarks"} {
 			if _, ok := expected[field]; !ok {
 				expected[field] = nil
@@ -191,22 +202,33 @@ func importNativeProject(ctx context.Context, c *bambuddy.Client, in projectImpo
 	if err != nil {
 		return nil, err
 	}
-	linked := make(map[string]bool, len(in.LinkedFolders))
-	if len(in.LinkedFolders) > 0 {
+	order, linked, err := importFolderOrder(in.LinkedFolders, in.FolderDestinations)
+	if err != nil {
+		return nil, err
+	}
+	if len(order) > 0 {
 		existing, err := projectRows(ctx, c, "/library/folders")
 		if err != nil {
 			return nil, err
 		}
-		for _, folder := range in.LinkedFolders {
-			if !projectSafeName(folder.Name) || linked[folder.Name] {
-				return nil, fmt.Errorf("invalid or duplicate import folder name")
+		for _, name := range order {
+			if in.FolderDestinations[name] != "" {
+				continue
 			}
 			for _, row := range existing {
-				if projectValue[string](row, "name") == folder.Name {
-					return nil, fmt.Errorf("root folder name %q already exists", folder.Name)
+				if sameFolder(row["parent_id"], nil) && strings.EqualFold(projectValue[string](row, "name"), name) {
+					return nil, fmt.Errorf("root folder name %q already exists", name)
 				}
 			}
-			linked[folder.Name] = true
+		}
+	}
+	if archive != nil {
+		for _, folder := range in.LinkedFolders {
+			for _, file := range folder.Files {
+				if _, exists := archive["files/"+folder.Name+"/"+file.Filename]; !projectSafeName(file.Filename) || !exists {
+					return nil, fmt.Errorf("ZIP manifest file %q in folder %q is invalid or missing", file.Filename, folder.Name)
+				}
+			}
 		}
 	}
 	files := map[string]map[string]projectImportFile{}
@@ -239,6 +261,7 @@ func importNativeProject(ctx context.Context, c *bambuddy.Client, in projectImpo
 	// folders that are invisible to this key. Import metadata only, then
 	// create new folders and upload against their freshly verified IDs.
 	delete(payload, "linked_folders")
+	delete(payload, "folder_destinations")
 	var ack projectRecord
 	err = c.DecodeJSON(ctx, "POST", projectsPath+"/import", payload, &ack)
 	if err != nil {
@@ -253,16 +276,79 @@ func importNativeProject(ctx context.Context, c *bambuddy.Client, in projectImpo
 	if err == nil {
 		err = verifyImportedBOM(ctx, c, id, bom)
 	}
+	imported := []importedProjectFolder{}
+	ids := map[string]int{}
 	if err == nil {
-		for _, folder := range in.LinkedFolders {
-			err = importProjectFolder(ctx, c, id, folder.Name, files[folder.Name])
-			if err != nil {
-				err = fmt.Errorf("import folder %q: %w", folder.Name, err)
+		for _, name := range order {
+			var parent *int
+			if parentID := ids[in.FolderDestinations[name]]; parentID > 0 {
+				parent = &parentID
+			}
+			folder, folderErr := importProjectFolder(ctx, c, projectFolderCreate{
+				projectID: projectID{ProjectID: id}, Name: name, ParentID: parent,
+			}, files[name])
+			imported = append(imported, folder)
+			if folderErr != nil {
+				err = fmt.Errorf("import folder %q: %w", name, folderErr)
 				break
 			}
+			ids[name] = folder.ID
 		}
 	}
-	return projectEvidence(id, got, err), nil
+	result := projectEvidence(id, got, err)
+	if len(imported) > 0 {
+		result["imported_folders"] = imported
+	}
+	return result, nil
+}
+
+func importFolderOrder(folders []projectImportFolder, destinations map[string]string) ([]string, map[string]bool, error) {
+	linked := make(map[string]bool, len(folders))
+	for _, folder := range folders {
+		if !projectSafeName(folder.Name) {
+			return nil, nil, fmt.Errorf("invalid import folder name %q", folder.Name)
+		}
+		for name := range linked {
+			if strings.EqualFold(name, folder.Name) {
+				return nil, nil, fmt.Errorf("duplicate import folder name %q", folder.Name)
+			}
+		}
+		linked[folder.Name] = true
+	}
+	if len(destinations) != len(linked) {
+		return nil, nil, fmt.Errorf("provide one folder_destinations entry for each linked folder")
+	}
+	var order []string
+	visiting := map[string]bool{}
+	done := map[string]bool{}
+	var visit func(string) error
+	visit = func(name string) error {
+		if done[name] {
+			return nil
+		}
+		parent, set := destinations[name]
+		if !set || !linked[name] {
+			return fmt.Errorf("unknown or unmapped import folder %q", name)
+		}
+		if visiting[name] {
+			return fmt.Errorf("cycle in folder_destinations at %q", name)
+		}
+		visiting[name] = true
+		if parent != "" {
+			if err := visit(parent); err != nil {
+				return err
+			}
+		}
+		done[name] = true
+		order = append(order, name)
+		return nil
+	}
+	for _, folder := range folders {
+		if err := visit(folder.Name); err != nil {
+			return nil, nil, err
+		}
+	}
+	return order, linked, nil
 }
 
 type projectImportFile struct {
@@ -270,20 +356,33 @@ type projectImportFile struct {
 	mediaType string
 }
 
-func importProjectFolder(ctx context.Context, c *bambuddy.Client, project int, name string, files map[string]projectImportFile) error {
-	folder, err := createLinkedProjectFolder(ctx, c, projectFolderCreate{
-		projectID: projectID{ProjectID: project}, Name: name,
-	})
+type importedProjectFolder struct {
+	Name  string         `json:"name"`
+	ID    int            `json:"folder_id,omitempty"`
+	Files map[string]int `json:"file_ids,omitempty"`
+}
+
+func importProjectFolder(ctx context.Context, c *bambuddy.Client, in projectFolderCreate, files map[string]projectImportFile) (importedProjectFolder, error) {
+	evidence := importedProjectFolder{Name: in.Name, Files: map[string]int{}}
+	if err := writableTarget(ctx, c, in.ParentID); err != nil {
+		return evidence, err
+	}
+	folder, err := createLinkedProjectFolder(ctx, c, in)
+	evidence.ID = projectValue[int](folder, "id")
 	if err != nil {
-		return err
+		return evidence, err
 	}
 	for _, filename := range slices.Sorted(maps.Keys(files)) {
 		file := files[filename]
-		if _, err := uploadLinkedProjectFile(ctx, c, project, projectValue[int](folder, "id"), filename, file.mediaType, file.data); err != nil {
-			return fmt.Errorf("upload %q: %w", filename, err)
+		record, err := uploadLinkedProjectFile(ctx, c, in.ProjectID, evidence.ID, filename, file.mediaType, file.data)
+		if id := projectValue[int](record, "id"); id > 0 {
+			evidence.Files[filename] = id
+		}
+		if err != nil {
+			return evidence, fmt.Errorf("upload %q: %w", filename, err)
 		}
 	}
-	return nil
+	return evidence, nil
 }
 
 func registerProjectTransfers(s *mcp.Server, c *bambuddy.Client) {
@@ -310,7 +409,7 @@ func registerProjectTransfers(s *mcp.Server, c *bambuddy.Client) {
 	registerProjectTool(s, "import_project", "Import native project metadata, a BOM and optional new linked folders from typed fields.", false, false, func(ctx context.Context, in projectImport) (any, error) {
 		return importNativeProject(ctx, c, in, nil)
 	})
-	registerProjectTool(s, "import_project_file", "Import a native project from JSON or ZIP given as a ChatGPT attachment (16 MiB) or base64 (700 KiB). ZIP imports check names, expansion and file contents.", false, false, func(ctx context.Context, in projectUpload) (any, error) {
+	registerProjectTool(s, "import_project_file", "Import a native project from JSON or ZIP given as a ChatGPT attachment (16 MiB) or base64 (700 KiB). ZIP imports check names, expansion and file contents.", false, false, func(ctx context.Context, in projectImportUpload) (any, error) {
 		data, err := in.decode(ctx, projectAttachmentLimit)
 		if err != nil {
 			return nil, err
@@ -331,6 +430,7 @@ func registerProjectTransfers(s *mcp.Server, c *bambuddy.Client) {
 		if err = json.Unmarshal(data, &project); err != nil {
 			return nil, fmt.Errorf("invalid project JSON: %w", err)
 		}
+		project.FolderDestinations = in.FolderDestinations
 		return importNativeProject(ctx, c, project, members)
 	}, projectAttachmentSchema)
 	registerProjectTool(s, "upload_project_file", "Upload a validated ChatGPT attachment (16 MiB) or base64 (700 KiB) to an explicitly linked, managed library folder and verify persisted bytes.", false, false, func(ctx context.Context, in projectFileUpload) (any, error) {
@@ -365,18 +465,22 @@ func registerProjectTransfers(s *mcp.Server, c *bambuddy.Client) {
 		if _, err := projectGet(ctx, c, in.ProjectID); err != nil {
 			return nil, err
 		}
-		matches, err := folderMatches(ctx, c, in.Name, in.ParentID)
+		if err := writableTarget(ctx, c, in.ParentID); err != nil {
+			return nil, err
+		}
+		id, err := matchingFolder(ctx, c, FolderCreate{Name: in.Name, ParentID: in.ParentID})
 		if err != nil {
 			return nil, err
 		}
-		if len(matches) > 1 {
-			return nil, fmt.Errorf("ambiguous sibling folder name")
-		}
-		if len(matches) == 1 {
-			if projectValue[int](matches[0], "project_id") == in.ProjectID && !projectValue[bool](matches[0], "is_external") {
-				return projectEvidence(projectValue[int](matches[0], "id"), matches[0], nil), nil
+		if id != 0 {
+			record, err := projectRead(ctx, c, libraryProjectPath("folders", id), id)
+			if err != nil {
+				return nil, err
 			}
-			return nil, fmt.Errorf("sibling folder with the same name already exists")
+			if err := projectMatches(record, map[string]any{"name": in.Name, "project_id": in.ProjectID, "parent_id": in.ParentID, "is_external": false}); err != nil {
+				return nil, fmt.Errorf("existing sibling folder %d: %w", id, err)
+			}
+			return projectEvidence(id, record, nil), nil
 		}
 		after, err := createLinkedProjectFolder(ctx, c, in)
 		return projectEvidence(projectValue[int](after, "id"), after, err), nil
@@ -414,27 +518,4 @@ func uploadLinkedProjectFile(ctx context.Context, c *bambuddy.Client, project, f
 		err = fmt.Errorf("uploaded file bytes differ")
 	}
 	return after, err
-}
-
-func folderMatches(ctx context.Context, c *bambuddy.Client, name string, parent *int) ([]projectRecord, error) {
-	rows, err := projectRows(ctx, c, "/library/folders")
-	if err != nil {
-		return nil, err
-	}
-	parentID := 0
-	if parent != nil {
-		parentID = *parent
-	}
-	var matches []projectRecord
-	var walk func([]projectRecord)
-	walk = func(rows []projectRecord) {
-		for _, row := range rows {
-			if projectValue[string](row, "name") == name && projectValue[int](row, "parent_id") == parentID {
-				matches = append(matches, row)
-			}
-			walk(projectValue[[]projectRecord](row, "children"))
-		}
-	}
-	walk(rows)
-	return matches, nil
 }

@@ -128,3 +128,10 @@ about write permissions.
 
 The [0.12.0 acceptance procedure](release-0.12.0.md) requires separate
 authorization before productive writes.
+
+## MCP 0.12.1
+
+Use the 0.12.0 acceptance procedure with expected version `0.12.1` and 94
+tools. Refresh the connector so both import tools advertise the new
+`folder_destinations` argument. For linked-folder imports, follow the
+[placement rules](native-project-api.md#import-folder-placement).
