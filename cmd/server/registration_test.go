@@ -52,7 +52,15 @@ func TestProductionToolAllowlist(t *testing.T) {
  list_spools move_file resolve_spool_filament_profile save_local_filament_profile
  save_spool_as_profile_default search_spools set_spool_filament_preset slice_model
  update_spool update_spool_weight validate_ams_mapping validate_filament_profile_import
- validate_slice_filament_profiles verify_filament_profile_import`)
+ validate_slice_filament_profiles verify_filament_profile_import
+ list_projects get_project create_project update_project delete_project
+ get_project_cover set_project_cover remove_project_cover
+ list_project_folders add_project_folder remove_project_folder create_project_folder
+ list_project_files get_project_file add_project_file remove_project_file update_project_file download_project_file upload_project_file
+ list_project_prints add_project_print remove_project_print get_project_file_progress get_project_print_runs
+ list_project_bom add_project_bom_item update_project_bom_item delete_project_bom_item
+ list_project_templates create_project_template create_project_from_template get_project_timeline
+ export_project import_project import_project_file`)
 	var got []string
 	for tool, err := range session.Tools(ctx, nil) {
 		if err != nil {

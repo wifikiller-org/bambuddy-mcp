@@ -221,3 +221,18 @@ a previewed, hash-checked version copy before multi-plate slicing.
 
 The tool inventory stays at 59. See the [tool reference](docs/mcp-tools.md)
 and [0.11.1 acceptance procedure](docs/release-0.11.1.md).
+
+## MCP 0.12.0
+
+Manage native BamBuddy projects, their metadata, cover, library links,
+existing print archives, BOM and templates. Create a project with
+`create_project`, edit its fields with `update_project`, then attach a
+cover with `set_project_cover`. Link a managed folder containing the
+version's 3MF files, associate existing archives with `add_project_print`,
+and use `export_project` for JSON or ZIP. Check for `state:verified` after
+every mutation.
+
+The release registers 94 tools. `get_server_info` lists the live catalog
+and reports project read probes. See the [tool reference](docs/mcp-tools.md),
+[API coverage and examples](docs/native-project-api.md),
+and [deployment acceptance procedure](docs/release-0.12.0.md).

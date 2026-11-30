@@ -155,11 +155,37 @@ func registerStatus(s *mcp.Server, c *bambuddy.Client) {
 		}
 		var printers json.RawMessage
 		var catalog statusCatalog
+		var projects []projectRecord
 		api := probe(ctx, c, "/updates/version", &version)
 		printerRead := probe(ctx, c, "/printers/", &printers)
 		presets := probe(ctx, c, "/slicer/presets", &catalog)
+		projectList := probe(ctx, c, projectsPath+"/", &projects)
+		projectState := projectList["state"]
+		projectProbes := map[string]any{"list": projectList, "detail": map[string]any{"state": "not_sampled"}}
+		if projectState == "available" {
+			if projects == nil {
+				projectList["state"] = "unverified"
+				projectState = "unverified"
+			} else if len(projects) > 0 {
+				if id := projectValue[int](projects[0], "id"); id > 0 {
+					var sample projectRecord
+					detail := probe(ctx, c, nativePath(id), &sample)
+					if detail["state"] == "available" && projectValue[int](sample, "id") != id {
+						detail["state"] = "unverified"
+					}
+					projectProbes["detail"] = detail
+					if detail["state"] != "available" {
+						projectState = "partially_available"
+					}
+				} else {
+					projectProbes["detail"] = map[string]any{"state": "unverified"}
+					projectState = "partially_available"
+				}
+			}
+		}
 		return nil, Output{map[string]any{"mcp_version": serverVersion(), "tool_count": len(names), "tools": names,
 			"bambuddy_version": version.Version, "version_endpoint": api,
+			"project_management":  map[string]any{"availability": projectState, "read_probes": projectProbes, "write_permissions": "unverified"},
 			"read_probes":         map[string]any{"printers": printerRead, "slicer_catalog": presets},
 			"slicer":              probeSlicer(ctx, c, catalog),
 			"permission_evidence": "Read probes only; write permissions are unverified"}}, nil

@@ -111,3 +111,20 @@ Keep the existing BamBuddy key and bearer configuration. Follow the
 
 Use the same API key and persistent journal mount. See the
 [0.11.1 acceptance procedure](release-0.11.1.md).
+
+## MCP 0.12.0
+
+After review and merge, wait for the main workflow to publish the image.
+Redeploy the existing Portainer stack with the GHCR tag for the reviewed
+merge commit. Use the existing BamBuddy API key and MCP bearer. Any
+required project, library or archive scopes must be granted to that key
+where applicable. See [the project API matrix](native-project-api.md).
+
+Refresh the tool inventory for the existing ChatGPT connector. Compare
+the connector's catalog with the 94 tools returned by `get_server_info`.
+Confirm the MCP and BamBuddy versions and the project list/detail probe
+states before considering write checks. The probes report no evidence
+about write permissions.
+
+The [0.12.0 acceptance procedure](release-0.12.0.md) requires separate
+authorization before productive writes.

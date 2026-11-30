@@ -1,6 +1,6 @@
 # MCP tools
 
-The 0.11.0 server registers 59 tools. `get_server_info` reports the exact runtime list.
+The 0.12.0 server registers 94 tools. `get_server_info` reports the exact runtime list.
 
 - `assign_spool_k_profile`
 - `compare_job_report`
@@ -200,3 +200,43 @@ Pair coverage is reported as unknown above 256 instances.
   values. BamBuddy 1.3.2 does not expose flattened filament values through
   its process-only preset-values endpoint. A recorded value or a G-code
   setpoint does not establish actual temperatures or effective inherited settings.
+
+## Native project tools in 0.12.0
+
+See the [API coverage matrix and examples](native-project-api.md).
+
+- `add_project_bom_item`
+- `add_project_file`
+- `add_project_folder`
+- `add_project_print`
+- `create_project`
+- `create_project_folder`
+- `create_project_from_template`
+- `create_project_template`
+- `delete_project`
+- `delete_project_bom_item`
+- `download_project_file`
+- `export_project`
+- `get_project`
+- `get_project_cover`
+- `get_project_file`
+- `get_project_file_progress`
+- `get_project_print_runs`
+- `get_project_timeline`
+- `import_project`
+- `import_project_file`
+- `list_project_bom`
+- `list_project_files`
+- `list_project_folders`
+- `list_project_prints`
+- `list_project_templates`
+- `list_projects`
+- `remove_project_cover`
+- `remove_project_file`
+- `remove_project_folder`
+- `remove_project_print`
+- `set_project_cover`
+- `update_project`
+- `update_project_bom_item`
+- `update_project_file`
+- `upload_project_file`

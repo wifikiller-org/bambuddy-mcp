@@ -95,6 +95,7 @@ func main() {
 		json.NewEncoder(w).Encode(v)
 	})
 	mux.HandleFunc("GET /files/{id}", func(w http.ResponseWriter, r *http.Request) { serveExport(c, w, r) })
+	registerNativeProjectDownloads(mux, c)
 	outer := protect(mux, token)
 	addr := os.Getenv("LISTEN_ADDR")
 	if addr == "" {
@@ -232,6 +233,7 @@ func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
 	registerStatus(s, c)
 	registerExport(s, c)
 	registerProjectSettings(s, c)
+	registerNativeProjects(s, c)
 	registerModelPatch(s, c)
 	registerAMSPreview(s, c)
 	registerFilamentAttachment(s, c)

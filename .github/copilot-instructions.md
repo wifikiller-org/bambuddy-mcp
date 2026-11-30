@@ -39,3 +39,12 @@ clear stale known preview resources, and validate the new archive before
 upload. Report geometric evidence as bounding-box checks. Unsupported
 plate shapes, transforms and toolpath-dependent conditions stay explicitly
 unknown.
+
+## Native BamBuddy project records
+
+Use native project IDs and the versioned project API matrix. Preserve the
+managed library version layout when linking project folders. Use the shared
+BamBuddy API key, retain the archive-only history scope, and require fresh
+readback before dependent writes. ChatGPT attachments use the existing
+validated attachment transport. Update the regression test's production
+tool allowlist when changing the catalog.

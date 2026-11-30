@@ -31,7 +31,7 @@ func TestReleaseToolContractsAndVerifiedProjectWrite(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/updates/version":
 			fmt.Fprint(w, `{"version":"1.3.2"}`)
-		case "/api/v1/printers/":
+		case "/api/v1/printers/", "/api/v1/projects/":
 			fmt.Fprint(w, `[]`)
 		case "/api/v1/slicer/presets":
 			fmt.Fprint(w, `{}`)
