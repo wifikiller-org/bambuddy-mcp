@@ -29,6 +29,9 @@ go.work.sum
 # env file
 .env
 
+# Copilot review and session artifacts
+.copilot-tracking/
+
 # Editor/IDE
 # .idea/
 # .vscode/
