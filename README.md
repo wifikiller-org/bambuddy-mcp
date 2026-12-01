@@ -250,3 +250,15 @@ product default copies filament associations and preserves the target's
 existing K profiles. The release registers 99 tools. BamBuddy 1.3.2 cannot
 serve effective filament values or authorize API-key profile writes. See
 the [filament API requirements and acceptance procedure](docs/filament-management.md).
+
+## MCP 0.14.0
+
+Read print archives and their runs, inspect the archived 3MF without a
+library file, and rebuild a re-sliceable project from a sliced file or an
+archive on the server. Optionally keep only selected objects or plates, move
+them to one plate or centre them, and change process or per-position filament
+values in the same verified copy. Slicing with embedded settings checks the
+result's object labels and G-code configuration. Process profiles can be
+listed, read, compared and checked for compatibility. The release registers
+111 tools. See [archive and reprint workflow](docs/archive-reprint.md) and
+the [acceptance procedure](docs/release-0.14.0.md).

@@ -1,6 +1,6 @@
 # MCP tools
 
-The 0.12.0 server registers 94 tools. `get_server_info` reports the exact runtime list.
+The 0.14.0 server registers 111 tools. `get_server_info` reports the exact runtime list and count.
 
 - `assign_spool_k_profile`
 - `compare_job_report`
@@ -252,3 +252,31 @@ See the [API coverage matrix and examples](native-project-api.md).
 | `set_spool_filament_presets_batch` | Check an exact printer/nozzle and filament reference against 1–32 spools before applying assignments individually. |
 
 See the [filament API and deployment requirements](filament-management.md).
+
+## Archive and reprint tools in 0.14.0
+
+See [archive access, reconstruction and reprint workflow](archive-reprint.md).
+
+| Tool | Purpose |
+| --- | --- |
+| `list_archives` | Search and page print archives by text, printer, project, dates, status and material. |
+| `get_archive` | All archive metadata, planned vs recorded values, plates, filaments and SHA-256-identical library files. |
+| `get_archive_print_runs` | Every recorded run of an archive. |
+| `get_archive_image` | Archive thumbnail, plate thumbnail or finish photo. |
+| `inspect_archive_3mf` | Settings, profiles, objects, parts, modifiers, plates, transforms, painting, slice report and layer summary for `library`, `archive` or `archive_source`. |
+| `preview_editable_project` | Read-only rebuild of a re-sliceable project, with optional object/plate selection, centering and settings changes. |
+| `create_editable_project` | Hash-checked, collision-checked, verified write of that project to a version folder. |
+| `list_process_profiles` | Process profiles filtered by printer, nozzle and material name. |
+| `get_process_profile` | Resolved process values and compatibility checks. |
+| `compare_process_profiles` | Differences between two resolved process profiles. |
+| `save_local_process_profile` | Preview or create/update a local process profile (requires upstream write permission). |
+| `delete_local_process_profile` | Preview or delete a local process profile. |
+
+Changed: `preview_3mf_changes` and `patch_3mf_settings` accept
+`filament_changes` per filament position and make `changes` optional; the
+process allowlist adds all Bambu sparse infill patterns,
+`internal_solid_infill_pattern`, `infill_wall_overlap`,
+`support_base_pattern_spacing`, `bridge_speed` and the overhang speeds,
+which object and part overrides also accept in their Bambu scope.
+`slice_model` records embedded-settings mode, and `get_slice_status`
+adds `sliced_objects`, `gcode_config` (per plate) and `additional_evidence`.

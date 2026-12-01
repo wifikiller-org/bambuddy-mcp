@@ -151,7 +151,9 @@ func TestSliceReadbackWithJournal(t *testing.T) {
 	broken["3D/3dmodel.model"] = members["3D/3dmodel.model"]
 	markedBroken := projectFixture(t, broken)
 	members["Metadata/slice_info.config"] = "<config>" + sliceReportPlate(1, "22.82") + sliceReportPlate(2, "22.82") + "</config>"
-	members["Metadata/plate_1.gcode"], members["Metadata/plate_2.gcode"] = "M140 S60\n", "M140 S60\n"
+	// Embedded-settings slices record the applied values in each plate's CONFIG_BLOCK.
+	block := "; CONFIG_BLOCK_START\n; curr_bed_type = Textured PEI Plate\n; textured_plate_temp = 70,70\n; filament_settings_id = \"SUNLU PETG\";\"SUNLU PETG\"\n; CONFIG_BLOCK_END\n"
+	members["Metadata/plate_1.gcode"], members["Metadata/plate_2.gcode"] = block+"M140 S60\n", block+"M140 S60\n"
 	resultArchive := projectFixture(t, members)
 	var reused atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

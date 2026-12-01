@@ -48,3 +48,12 @@ BamBuddy API key, retain the archive-only history scope, and require fresh
 readback before dependent writes. ChatGPT attachments use the existing
 validated attachment transport. Update the regression test's production
 tool allowlist when changing the catalog.
+
+## Archives and reconstructed projects
+
+Archive IDs, library file IDs, slice job IDs and per-file object/instance
+IDs are separate namespaces; take explicit source types. Archive tools are
+read-only. Reconstruction removes only slicing artifacts and their package
+references, copies all other members byte for byte and verifies the result
+before the existing verified library upload. Filament values are edited per
+filament position inside the project, never in shared profiles.

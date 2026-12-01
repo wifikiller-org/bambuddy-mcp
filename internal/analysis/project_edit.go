@@ -105,7 +105,14 @@ func (p *ProjectArchive) Replace(name string, data []byte) ([]byte, error) {
 }
 
 func (p *ProjectArchive) replaceMembers(replace map[string][]byte, remove map[string]bool) ([]byte, error) {
-	if p.Sliced {
+	return p.writeMembers(replace, remove, false)
+}
+
+// writeMembers copies unchanged members byte-for-byte. allowSliced is only
+// used by reconstruction, which verifies afterwards that no slicing artifact
+// remains.
+func (p *ProjectArchive) writeMembers(replace map[string][]byte, remove map[string]bool, allowSliced bool) ([]byte, error) {
+	if p.Sliced && !allowSliced {
 		return nil, fmt.Errorf("editing a sliced 3MF is unsupported; choose the source project")
 	}
 	for name, data := range replace {
@@ -175,7 +182,16 @@ var processRules = map[string]settingRule{
 	"top_shell_layers":                 {min: 0, max: 50, integer: true},
 	"bottom_shell_layers":              {min: 0, max: 50, integer: true},
 	"sparse_infill_density":            {unit: "%", min: 0, max: 100},
-	"sparse_infill_pattern":            {choices: "grid gyroid honeycomb zig-zag cubic"},
+	"sparse_infill_pattern":            {choices: "concentric zig-zag grid line cubic triangles tri-hexagon gyroid honeycomb adaptivecubic alignedrectilinear 3dhoneycomb hilbertcurve archimedeanchords octagramspiral supportcubic lightning crosshatch zigzag crosszag lockedzag 2dlattice"},
+	"internal_solid_infill_pattern":    {choices: "concentric zig-zag monotonic monotonicline alignedrectilinear hilbertcurve archimedeanchords octagramspiral"},
+	"infill_wall_overlap":              {unit: "%", min: 0, max: 100},
+	"support_base_pattern_spacing":     {unit: "mm", min: 0, max: 10},
+	"bridge_speed":                     {unit: "mm/s", min: 1, max: 500},
+	"overhang_1_4_speed":               {unit: "mm/s", min: 0, max: 500},
+	"overhang_2_4_speed":               {unit: "mm/s", min: 0, max: 500},
+	"overhang_3_4_speed":               {unit: "mm/s", min: 0, max: 500},
+	"overhang_4_4_speed":               {unit: "mm/s", min: 0, max: 500},
+	"overhang_totally_speed":           {unit: "mm/s", min: 0, max: 500},
 	"seam_position":                    {choices: "nearest aligned back random"},
 	"initial_layer_speed":              {unit: "mm/s", min: 1, max: 500},
 	"default_acceleration":             {unit: "mm/s²", min: 1, max: 20000},
@@ -216,7 +232,8 @@ func ProjectSettingValue(key, value string, before json.RawMessage) (json.RawMes
 	case "initial_layer_speed", "default_acceleration", "initial_layer_infill_speed",
 		"outer_wall_speed", "inner_wall_speed", "sparse_infill_speed", "internal_solid_infill_speed",
 		"top_surface_speed", "support_speed", "support_interface_speed",
-		"initial_layer_acceleration", "outer_wall_acceleration":
+		"initial_layer_acceleration", "outer_wall_acceleration", "bridge_speed",
+		"overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed", "overhang_4_4_speed", "overhang_totally_speed":
 		vector = true
 	}
 	if before == nil {
@@ -239,6 +256,9 @@ func ProjectSettingValue(key, value string, before json.RawMessage) (json.RawMes
 func EncodeProcessSetting(key string, raw json.RawMessage) (string, error) {
 	r, ok := processRules[key]
 	if !ok {
+		if IsFilamentSetting(key) {
+			return "", fmt.Errorf("%s is filament-scoped; use filament_changes with a filament position", key)
+		}
 		return "", fmt.Errorf("unsupported process setting %q", key)
 	}
 	if r.choices != "" {

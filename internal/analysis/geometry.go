@@ -27,6 +27,8 @@ type instance struct {
 	ID        int
 	Path      string
 	Transform string
+	// NotPrintable is set by printable="0" or "false" on a build item.
+	NotPrintable bool
 }
 
 func (in *instance) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
@@ -35,7 +37,7 @@ func (in *instance) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
 	for _, attr := range start.Attr {
 		name := attr.Name
 		switch {
-		case name.Space == "" && (name.Local == "objectid" || name.Local == "transform"):
+		case name.Space == "" && (name.Local == "objectid" || name.Local == "transform" || name.Local == "printable"):
 		case name.Local == "path" && (name.Space == production || name.Space == ""):
 		default:
 			continue
@@ -55,6 +57,14 @@ func (in *instance) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
 			in.Transform = attr.Value
 		case "path":
 			in.Path = attr.Value
+		case "printable":
+			switch strings.TrimSpace(attr.Value) {
+			case "0", "false":
+				in.NotPrintable = true
+			case "1", "true":
+			default:
+				return fmt.Errorf("invalid printable attribute %q", attr.Value)
+			}
 		}
 	}
 	return d.Skip()

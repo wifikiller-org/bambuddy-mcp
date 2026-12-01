@@ -16,8 +16,9 @@ import (
 )
 
 type ProjectChanges struct {
-	ID      int            `json:"id" jsonschema:"Unsliced library 3MF ID"`
-	Changes map[string]any `json:"changes" jsonschema:"Allowlisted global process settings with typed values. Infill uses percentage points; heights in mm."`
+	ID              int                       `json:"id" jsonschema:"Unsliced library 3MF ID"`
+	Changes         map[string]any            `json:"changes,omitempty" jsonschema:"Allowlisted global process settings with typed values. Infill uses percentage points; heights in mm."`
+	FilamentChanges []analysis.FilamentChange `json:"filament_changes,omitempty" jsonschema:"Project-specific filament settings per one-based filament position (temperatures, cooling, flow, volumetric speed). Profiles and spools stay unchanged."`
 }
 
 type ProjectWrite struct {
@@ -29,76 +30,118 @@ type ProjectWrite struct {
 
 func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 
+type settingsPlan struct {
+	Process  []analysis.SettingChange         `json:"process_changes"`
+	Filament []analysis.FilamentSettingChange `json:"filament_changes"`
+	Warnings []string                         `json:"warnings,omitempty"`
+}
+
+func (p settingsPlan) empty() bool { return len(p.Process) == 0 && len(p.Filament) == 0 }
+
 func prepareProjectChanges(data []byte, changes map[string]any) ([]analysis.SettingChange, []byte, error) {
 	if len(changes) == 0 || len(changes) > 32 {
 		return nil, nil, fmt.Errorf("provide 1–32 changes")
 	}
+	plan, edited, err := prepareSettingsChanges(data, changes, nil)
+	return plan.Process, edited, err
+}
+
+// prepareSettingsChanges applies process settings globally and filament
+// settings to their filament position. Project-specific filament values stay
+// in this project; profiles and spool assignments are not touched.
+func prepareSettingsChanges(data []byte, changes map[string]any, filaments []analysis.FilamentChange) (settingsPlan, []byte, error) {
+	plan := settingsPlan{Process: []analysis.SettingChange{}, Filament: []analysis.FilamentSettingChange{}}
+	if len(changes)+len(filaments) == 0 || len(changes) > 32 || len(filaments) > 64 {
+		return plan, nil, fmt.Errorf("provide 1–32 process changes and up to 64 filament changes")
+	}
 	p, err := analysis.OpenProjectArchive(data)
 	if err != nil {
-		return nil, nil, err
+		return plan, nil, err
 	}
 	if p.Sliced {
-		return nil, nil, fmt.Errorf("use an unsliced project")
+		return plan, nil, fmt.Errorf("use an unsliced project; preview_editable_project reconstructs one from a sliced file or archive")
 	}
 	if err = p.Verify(); err != nil {
-		return nil, nil, err
+		return plan, nil, err
 	}
 	cfg, err := analysis.ReadProjectConfig(p)
 	if err != nil {
-		return nil, nil, err
+		return plan, nil, err
 	}
 	keys := make([]string, 0, len(changes))
 	for key := range changes {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	plan := []analysis.SettingChange{}
 	for _, key := range keys {
 		raw, err := json.Marshal(changes[key])
 		if err != nil {
-			return nil, nil, fmt.Errorf("invalid value for %s: %w", key, err)
+			return plan, nil, fmt.Errorf("invalid value for %s: %w", key, err)
 		}
 		value, err := analysis.EncodeProcessSetting(key, raw)
 		if err != nil {
-			return nil, nil, err
+			return plan, nil, err
 		}
 		if (key == "layer_height" || key == "initial_layer_print_height") && !analysis.LayerHeightCompatible(cfg, value) {
-			return nil, nil, fmt.Errorf("%s cannot be verified against the embedded nozzle diameter", key)
+			return plan, nil, fmt.Errorf("%s cannot be verified against the embedded nozzle diameter", key)
 		}
 		before := cfg[key]
 		updated, err := analysis.ProjectSettingValue(key, value, before)
 		if err != nil {
-			return nil, nil, err
+			return plan, nil, err
 		}
 		if bytes.Equal(before, updated) {
 			continue
 		}
-		plan = append(plan, analysis.SettingChange{Key: key, Before: before, After: updated})
+		plan.Process = append(plan.Process, analysis.SettingChange{Key: key, Before: before, After: updated})
 		cfg[key] = updated
 	}
-	if len(plan) == 0 {
+	plan.Filament, plan.Warnings, err = analysis.ApplyFilamentChanges(cfg, filaments)
+	if err != nil {
+		return plan, nil, err
+	}
+	if plan.Filament == nil {
+		plan.Filament = []analysis.FilamentSettingChange{}
+	}
+	if plan.empty() {
 		return plan, nil, nil
 	}
 	if changes["sparse_infill_density"] != nil || changes["sparse_infill_pattern"] != nil {
 		if err = validateSolidInfill(cfg); err != nil {
-			return nil, nil, err
+			return plan, nil, err
 		}
 	}
-	if err = recordProcessOverrides(cfg, plan); err != nil {
-		return nil, nil, err
+	processKeys := make([]string, 0, len(plan.Process))
+	for _, change := range plan.Process {
+		processKeys = append(processKeys, change.Key)
+	}
+	if err = recordOverrides(cfg, 0, processKeys); err != nil {
+		return plan, nil, err
+	}
+	for _, change := range plan.Filament {
+		if err = recordOverrides(cfg, change.Position, []string{change.Key}); err != nil {
+			return plan, nil, err
+		}
 	}
 	encoded, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
-		return nil, nil, err
+		return plan, nil, err
 	}
 	updated, err := p.Replace(analysis.ProjectSettingsMember, encoded)
 	return plan, updated, err
 }
 
-func saveProjectCopy(ctx context.Context, c *bambuddy.Client, sourceID int, sourceName, name string, edited []byte, folder *int) (any, error) {
+func validCopyName(sourceName, name string) error {
 	if strings.EqualFold(sourceName, name) || len(name) > 200 || strings.TrimSpace(name) != name || !strings.HasSuffix(strings.ToLower(name), ".3mf") ||
 		strings.HasSuffix(strings.ToLower(name), ".gcode.3mf") || strings.ContainsAny(name, "/\\:\x00\r\n") || len(name) <= 4 {
-		return nil, fmt.Errorf("provide a distinct valid unsliced .3mf filename")
+		return fmt.Errorf("provide a distinct valid unsliced .3mf filename")
+	}
+	return nil
+}
+
+func saveProjectCopy(ctx context.Context, c *bambuddy.Client, sourceID int, sourceName, name string, edited []byte, folder *int) (any, error) {
+	if err := validCopyName(sourceName, name); err != nil {
+		return nil, err
 	}
 	result, err := uploadVerified(ctx, c, sourceID, name, edited, folder)
 	if err != nil {
@@ -126,18 +169,19 @@ func registerProjectSettings(s *mcp.Server, c *bambuddy.Client) {
 		}
 		return nil, Output{map[string]any{"sha256": digest(b), "slicing_artifacts": p.Sliced, "structure_valid": true}}, nil
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "preview_3mf_changes", Description: "Read-only dry run for allowlisted global process settings on an unsliced library 3MF. Reports original/new values and source hash. Does not change profile assignments or hardware.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in ProjectChanges) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "preview_3mf_changes", Description: "Read-only dry run for allowlisted global process settings (changes) and project-specific filament settings per filament position (filament_changes) on an unsliced library 3MF. Reports original/new values and source hash. Does not change profiles, spool assignments or hardware.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in ProjectChanges) (*mcp.CallToolResult, Output, error) {
 		b, err := c.DownloadLimited(ctx, in.ID, analysis.MaxEditable3MF)
 		if err != nil {
 			return nil, Output{}, err
 		}
-		plan, _, err := prepareProjectChanges(b, in.Changes)
+		plan, _, err := prepareSettingsChanges(b, in.Changes, in.FilamentChanges)
 		if err != nil {
 			return nil, Output{}, err
 		}
-		return nil, Output{map[string]any{"source_sha256": digest(b), "changes": plan, "requires_slicing": true}}, nil
+		return nil, Output{map[string]any{"source_sha256": digest(b), "changes": plan.Process, "filament_changes": plan.Filament, "warnings": plan.Warnings,
+			"requires_slicing": true, "slicing_note": "Filament changes take effect when slicing with embedded project settings (slice_model with explicit filaments, no resolution)."}}, nil
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "patch_3mf_settings", Description: "Create a new library 3MF with previewed global process values and verify exact bytes by readback. Requires unchanged preview source hash and Library upload rights. Existing files are preserved.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(bool)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in ProjectWrite) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "patch_3mf_settings", Description: "Create a new library 3MF with previewed process and per-position filament values and verify exact bytes by readback. Requires unchanged preview source hash and Library upload rights. Existing files are preserved.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(bool)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in ProjectWrite) (*mcp.CallToolResult, Output, error) {
 		b, err := c.DownloadLimited(ctx, in.ID, analysis.MaxEditable3MF)
 		if err != nil {
 			return nil, Output{}, err
@@ -145,11 +189,11 @@ func registerProjectSettings(s *mcp.Server, c *bambuddy.Client) {
 		if digest(b) != in.SourceSHA {
 			return nil, Output{}, fmt.Errorf("source hash differs; preview again")
 		}
-		plan, edited, err := prepareProjectChanges(b, in.Changes)
+		plan, edited, err := prepareSettingsChanges(b, in.Changes, in.FilamentChanges)
 		if err != nil {
 			return nil, Output{}, err
 		}
-		if len(plan) == 0 {
+		if plan.empty() {
 			return nil, Output{}, fmt.Errorf("no changes")
 		}
 		sourceName, err := exportName(ctx, c, in.ID)
@@ -161,44 +205,52 @@ func registerProjectSettings(s *mcp.Server, c *bambuddy.Client) {
 	})
 }
 
-// The first entry is the process preset's escaped list. Keep every existing
-// byte of that list and all other preset entries while appending simple keys.
-func recordProcessOverrides(cfg map[string]json.RawMessage, changes []analysis.SettingChange) error {
+// different_settings_to_system holds escaped key lists: the process preset
+// first, then one per filament position, then the printer preset. Existing
+// bytes of each list are kept while new keys are appended.
+func recordOverrides(cfg map[string]json.RawMessage, group int, keys []string) error {
+	if len(keys) == 0 {
+		return nil
+	}
 	const key = "different_settings_to_system"
+	var filaments []json.RawMessage
+	if raw, ok := cfg["filament_settings_id"]; ok && json.Unmarshal(raw, &filaments) != nil {
+		return fmt.Errorf("invalid embedded filament list")
+	}
 	var groups []json.RawMessage
 	if raw, ok := cfg[key]; ok {
 		if json.Unmarshal(raw, &groups) != nil || len(groups) < 1 {
 			return fmt.Errorf("invalid process override metadata")
 		}
 	} else {
-		var filaments []json.RawMessage
-		if raw, ok := cfg["filament_settings_id"]; ok && json.Unmarshal(raw, &filaments) != nil {
-			return fmt.Errorf("invalid embedded filament list")
-		}
 		groups = make([]json.RawMessage, len(filaments)+2)
 		for i := range groups {
 			groups[i] = json.RawMessage(`""`)
 		}
 	}
-	var process *string
-	if json.Unmarshal(groups[0], &process) != nil || process == nil {
-		return fmt.Errorf("invalid escaped process override list")
+	if group > 0 && (len(groups) != len(filaments)+2 || group > len(filaments)) {
+		return fmt.Errorf("filament override metadata has %d groups for %d filaments; the position mapping is ambiguous", len(groups), len(filaments))
 	}
-	existing, err := analysis.ProcessOverrideKeys(*process)
+	var current *string
+	if json.Unmarshal(groups[group], &current) != nil || current == nil {
+		return fmt.Errorf("invalid escaped override list")
+	}
+	existing, err := analysis.ProcessOverrideKeys(*current)
 	if err != nil {
 		return err
 	}
-	value := *process
-	for _, change := range changes {
-		if existing[change.Key] {
+	value := *current
+	for _, k := range keys {
+		if existing[k] {
 			continue
 		}
+		existing[k] = true
 		if value != "" {
 			value += ";"
 		}
-		value += change.Key
+		value += k
 	}
-	groups[0], _ = json.Marshal(value)
+	groups[group], _ = json.Marshal(value)
 	cfg[key], err = json.Marshal(groups)
 	return err
 }

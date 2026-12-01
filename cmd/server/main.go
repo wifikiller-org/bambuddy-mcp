@@ -119,7 +119,7 @@ func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
 		}
 		return nil, Output{v}, e
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "slice_model", Description: "Slice a library 3MF. Supply legacy explicit references for embedded-settings mode, or resolution with ordered spool IDs and optional explicit per-spool references to apply resolved presets. Returns a job ID. Optional folder_id selects the exact destination; get_slice_status verifies or places the result. Inspect the completed output with validate_slice_filament_profiles. Slicing only."}, func(ctx context.Context, _ *mcp.CallToolRequest, in Slice) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "slice_model", Description: "Slice a library 3MF. Supply explicit references (filaments, no resolution) for embedded-settings mode, which slices with the project's own process and per-position filament values and verifies them against the G-code config block afterwards; or resolution with ordered spool IDs and optional explicit per-spool references to apply resolved presets. Returns a job ID. Optional folder_id selects the exact destination; get_slice_status verifies or places the result. Inspect the completed output with validate_slice_filament_profiles. Slicing only."}, func(ctx context.Context, _ *mcp.CallToolRequest, in Slice) (*mcp.CallToolResult, Output, error) {
 		if in.ID < 1 || in.Plate < 0 || !validPreset(in.Printer) || !validPreset(in.Process) || len(in.Filaments) > 32 || (in.Resolution == nil && len(in.Filaments) == 0) || (in.Resolution != nil && len(in.Filaments) != 0) {
 			return nil, Output{}, fmt.Errorf("invalid slice parameters")
 		}
@@ -141,6 +141,7 @@ func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
 			return nil, Output{}, fmt.Errorf("pre-slice layout verification failed: %w", e)
 		}
 		embedded := in.Resolution == nil
+		expectation.EmbeddedSettings = embedded
 		payload := map[string]any{"plate": in.Plate, "printer_preset": in.Printer, "process_preset": in.Process, "use_embedded_settings": embedded, "export_3mf": true, "auto_arrange": false, "auto_orient": false}
 		if !embedded {
 			bed, err := projectSliceBedType(settings)
@@ -239,6 +240,9 @@ func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
 	registerModelPatch(s, c)
 	registerAMSPreview(s, c)
 	registerFilamentAttachment(s, c)
+	registerArchives(s, c)
+	registerEditableProjects(s, c)
+	registerProcessProfiles(s, c, &inventoryWrites)
 	return s
 }
 

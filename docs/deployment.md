@@ -142,3 +142,19 @@ The expected tool count is 99. Check the [filament readiness and acceptance
 procedure](filament-management.md) before deploying for production filament
 profile changes. BamBuddy 1.3.2 allows catalog inspection and blocks the
 effective-filament and local profile write steps.
+
+## MCP 0.14.0
+
+Use the same image workflow, Portainer stack, API key and MCP bearer.
+
+| Surface | BamBuddy permission | Conditions |
+| --- | --- | --- |
+| Archive list, detail, runs, images and 3MF inspection | Archive read own/all and printer scope of the key's owner | Read-only |
+| SHA-256 library matching | Library read | Reads candidate file records |
+| Editable project preview | Archive or library read | Read-only, bounded 64 MiB input |
+| Editable project write | Library upload | Preview SHA-256, managed version folder, distinct name, verified readback |
+| Process profile reads | Library upload (Slicer value resolver) and settings read | Slicer sidecar must be reachable |
+| Local process profile writes | `settings:update` | Unavailable to API keys in BamBuddy 1.3.2 |
+
+No new environment variable, key or volume is required. Follow the
+[0.14.0 acceptance procedure](release-0.14.0.md).

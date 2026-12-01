@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"bytes"
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -30,6 +31,7 @@ type InstanceIdentity struct {
 type ProjectInstance struct {
 	InstanceIdentity
 	BuildItem     int       `json:"build_item" jsonschema:"One-based index in the main 3MF build"`
+	Printable     bool      `json:"printable"`
 	ResourcePath  string    `json:"resource_path"`
 	PlateID       *int      `json:"plate_id"`
 	Bounds        Bounds3D  `json:"bounds_mm"`
@@ -40,6 +42,18 @@ type ProjectInstance struct {
 	PlatePosition *XYZ      `json:"plate_position_mm"`
 	PlateBounds   *Bounds3D `json:"plate_bounds_mm"`
 	unitScale     float64
+}
+
+// UnmarshalJSON treats a missing printable flag as printable, which is how
+// snapshots persisted before 0.14.0 were sliced.
+func (p *ProjectInstance) UnmarshalJSON(data []byte) error {
+	type plain ProjectInstance
+	decoded := plain{Printable: true}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*p = ProjectInstance(decoded)
+	return nil
 }
 
 type ProjectPlate struct {
@@ -69,7 +83,7 @@ func InspectProjectInstances(data []byte, archive *ProjectArchive) (InstanceLayo
 		minimum, maximum := geometryBounds(in.vertices)
 		index[id] = len(layout.Instances)
 		layout.Instances = append(layout.Instances, ProjectInstance{
-			InstanceIdentity: id, BuildItem: in.index + 1, ResourcePath: in.path,
+			InstanceIdentity: id, BuildItem: in.index + 1, ResourcePath: in.path, Printable: !in.item.NotPrintable,
 			Bounds:     Bounds3D{XYZ(minimum), XYZ(maximum)},
 			Position:   XYZ{transform[9] * in.scale, transform[10] * in.scale, transform[11] * in.scale},
 			Dimensions: XYZ{maximum.X - minimum.X, maximum.Y - minimum.Y, maximum.Z - minimum.Z},

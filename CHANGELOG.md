@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.14.0
+
+- Add read-only archive tools: `list_archives`, `get_archive`, `get_archive_print_runs`, `get_archive_image` and `inspect_archive_3mf`. Separate planned slicer values from recorded run values, mark missing data as unavailable and link library files only by identical SHA-256.
+- Add `preview_editable_project` and `create_editable_project`: rebuild a re-sliceable 3MF from a sliced library file, a G-code 3MF, a print archive or an editable project on the server. Only G-code, its checksums, the slice report and their references are removed; everything else is copied byte for byte and verified.
+- Select exact objects/instances or plates for a reprint, optionally on one plate or centred, keeping parts, modifiers, overrides and painting.
+- Add project-specific `filament_changes` per filament position and extend process and object/part allowlists (infill patterns, wall overlap, support base spacing, bridge and overhang speeds).
+- Validate slice results against recorded object labels and, in embedded-settings mode, against the G-code configuration block.
+- Add process profile listing, reading, comparison, compatibility checks and guarded local profile writes.
+
 ## 0.13.0
 
 - Add exact standard filament lookup, cloning, targeted patching, deletion with an inventory reference scan, and bulk spool assignment with per-write verification.

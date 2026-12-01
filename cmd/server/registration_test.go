@@ -61,7 +61,10 @@ func TestProductionToolAllowlist(t *testing.T) {
  list_project_prints add_project_print remove_project_print get_project_file_progress get_project_print_runs
  list_project_bom add_project_bom_item update_project_bom_item delete_project_bom_item
  list_project_templates create_project_template create_project_from_template get_project_timeline
- export_project import_project import_project_file`)
+ export_project import_project import_project_file
+ list_archives get_archive get_archive_print_runs get_archive_image inspect_archive_3mf
+ preview_editable_project create_editable_project
+ list_process_profiles get_process_profile compare_process_profiles save_local_process_profile delete_local_process_profile`)
 	var got []string
 	for tool, err := range session.Tools(ctx, nil) {
 		if err != nil {
@@ -73,5 +76,13 @@ func TestProductionToolAllowlist(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(want, got) {
 		t.Fatalf("tool list mismatch\nwant %v\n got %v", want, got)
+	}
+	info, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_server_info", Arguments: map[string]any{}})
+	if err != nil || info.IsError {
+		t.Fatalf("get_server_info: %v %v", err, info)
+	}
+	count := info.StructuredContent.(map[string]any)["data"].(map[string]any)["tool_count"]
+	if count != float64(len(want)) {
+		t.Fatalf("get_server_info reports %v tools, %d registered", count, len(want))
 	}
 }

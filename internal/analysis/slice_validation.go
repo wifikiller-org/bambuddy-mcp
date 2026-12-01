@@ -8,27 +8,47 @@ import (
 	"math"
 	"reflect"
 	"strconv"
+	"strings"
 )
 
 type SliceExpectation struct {
-	BambuLayout    bool                       `json:"bambu_layout"`
-	RequestedPlate int                        `json:"requested_plate"`
-	Layout         InstanceLayout             `json:"layout"`
-	Model          ModelSettings              `json:"model"`
-	Settings       map[string]json.RawMessage `json:"settings"`
+	BambuLayout      bool                       `json:"bambu_layout"`
+	RequestedPlate   int                        `json:"requested_plate"`
+	Layout           InstanceLayout             `json:"layout"`
+	Model            ModelSettings              `json:"model"`
+	Settings         map[string]json.RawMessage `json:"settings"`
+	EmbeddedSettings bool                       `json:"embedded_settings,omitempty"`
 }
 
 type SliceValidation struct {
-	State                 string                       `json:"state"`
-	ExpectedPlates        []int                        `json:"expected_plates"`
-	ExpectedSliced        []int                        `json:"expected_sliced_plates"`
-	ReportedSliced        []int                        `json:"reported_sliced_plates"`
-	Failures              []string                     `json:"failures"`
-	Unknown               []string                     `json:"unknown"`
-	GCodeTemperatures     map[int]map[string][]float64 `json:"gcode_temperature_commands,omitempty"`
-	SourceObjectOverrides map[string]map[string]string `json:"source_object_overrides,omitempty"`
-	ResultObjectOverrides map[string]map[string]string `json:"result_object_overrides,omitempty"`
-	Parameters            map[string]ParameterDelta    `json:"parameters,omitempty"`
+	State                 string                              `json:"state"`
+	ExpectedPlates        []int                               `json:"expected_plates"`
+	ExpectedSliced        []int                               `json:"expected_sliced_plates"`
+	ReportedSliced        []int                               `json:"reported_sliced_plates"`
+	Failures              []string                            `json:"failures"`
+	Unknown               []string                            `json:"unknown"`
+	GCodeTemperatures     map[int]map[string][]float64        `json:"gcode_temperature_commands,omitempty"`
+	SourceObjectOverrides map[string]map[string]string        `json:"source_object_overrides,omitempty"`
+	ResultObjectOverrides map[string]map[string]string        `json:"result_object_overrides,omitempty"`
+	Parameters            map[string]ParameterDelta           `json:"parameters,omitempty"`
+	SlicedObjects         map[int][]SlicedObject              `json:"sliced_objects,omitempty"`
+	GCodeConfig           map[int]map[string]GCodeConfigCheck `json:"gcode_config,omitempty"`
+	Evidence              map[string]string                   `json:"additional_evidence,omitempty"`
+}
+
+type SlicedObject struct {
+	IdentifyID string `json:"identify_id" xml:"identify_id,attr"`
+	Name       string `json:"name" xml:"name,attr"`
+	Skipped    bool   `json:"skipped" xml:"skipped,attr"`
+}
+
+// GCodeConfigCheck compares the slicer's CONFIG_BLOCK record with the value
+// embedded in the submitted project.
+type GCodeConfigCheck struct {
+	Plate    int    `json:"plate"`
+	Embedded string `json:"project_embedded"`
+	GCode    string `json:"gcode_config_block"`
+	Matches  bool   `json:"matches"`
 }
 
 type ParameterDelta struct {
@@ -148,11 +168,12 @@ func ValidateSlice(source *SliceExpectation, data []byte, report Report) (out Sl
 		return
 	}
 	out.GCodeTemperatures = map[int]map[string][]float64{}
+	var gcodes = map[int][]byte{}
 	occupied := map[int]bool{}
 	for _, instance := range source.Layout.Instances {
 		if instance.PlateID == nil {
 			out.Unknown = append(out.Unknown, fmt.Sprintf("source plate unknown for build item %d", instance.BuildItem))
-		} else {
+		} else if instance.Printable {
 			occupied[*instance.PlateID] = true
 		}
 	}
@@ -169,8 +190,11 @@ func ValidateSlice(source *SliceExpectation, data []byte, report Report) (out Sl
 			gcode, err := Member(data, fmt.Sprintf("Metadata/plate_%d.gcode", plate.ID), 128<<20)
 			if err != nil || len(bytes.TrimSpace(gcode)) == 0 {
 				out.Failures = append(out.Failures, fmt.Sprintf("plate %d missing or unreadable G-code", plate.ID))
-			} else if commands := gcodeTemperatures(gcode); len(commands) > 0 {
-				out.GCodeTemperatures[plate.ID] = commands
+			} else {
+				gcodes[plate.ID] = gcode
+				if commands := gcodeTemperatures(gcode); len(commands) > 0 {
+					out.GCodeTemperatures[plate.ID] = commands
+				}
 			}
 		}
 		delete(actual, plate.ID)
@@ -212,7 +236,208 @@ func ValidateSlice(source *SliceExpectation, data []byte, report Report) (out Sl
 	out.ResultObjectOverrides = sliceObjectOverrides(result.Model)
 	compareSliceOccupancy(source, result, &out)
 	compareSliceInstances(source, result, &out)
+	out.Evidence = map[string]string{}
+	compareSlicedObjects(source, data, &out)
+	compareGCodeConfig(source, gcodes, &out)
 	return
+}
+
+// compareSlicedObjects checks the object labels the slicer recorded per plate
+// against the names of the project instances expected on that plate. Missing
+// labels are reported as unavailable evidence.
+func compareSlicedObjects(source *SliceExpectation, data []byte, out *SliceValidation) {
+	out.Evidence["object_labels"] = "unavailable"
+	labels, err := SlicedObjectLabels(data)
+	if err != nil {
+		return
+	}
+	names := map[string]string{}
+	for _, object := range source.Model.Objects {
+		names[object.ID] = object.Settings["name"]
+	}
+	out.SlicedObjects = labels
+	checked := 0
+	for _, plate := range out.ExpectedSliced {
+		objects, ok := out.SlicedObjects[plate]
+		if !ok {
+			continue
+		}
+		checked++
+		want := map[string]int{}
+		// Bambu Studio omits printable=false instances from the slice report.
+		for _, instance := range source.Layout.Instances {
+			if instance.PlateID != nil && *instance.PlateID == plate && instance.Printable {
+				want[names[strconv.Itoa(instance.ObjectID)]]++
+			}
+		}
+		got := map[string]int{}
+		for _, object := range objects {
+			if !object.Skipped {
+				got[object.Name]++
+			}
+		}
+		for name, count := range got {
+			if want[name] != count {
+				out.Failures = append(out.Failures, fmt.Sprintf("plate %d: slice result contains %d %q object(s), project expects %d", plate, count, name, want[name]))
+			}
+		}
+		for name, count := range want {
+			if _, ok := got[name]; !ok {
+				out.Failures = append(out.Failures, fmt.Sprintf("plate %d: expected %d %q object(s) missing from slice result", plate, count, name))
+			}
+		}
+	}
+	switch {
+	case checked == len(out.ExpectedSliced) && checked > 0:
+		out.Evidence["object_labels"] = "compared_for_all_sliced_plates"
+	case checked > 0:
+		out.Evidence["object_labels"] = "compared_for_some_sliced_plates"
+	}
+}
+
+// gcodeConfigKeys are compared between the submitted project and the G-code
+// CONFIG_BLOCK. In embedded-settings mode a mismatch means the slicer did not
+// use the project's values.
+var gcodeConfigKeys = []string{
+	"layer_height", "wall_loops", "top_shell_layers", "bottom_shell_layers", "sparse_infill_density", "sparse_infill_pattern",
+	"internal_solid_infill_pattern", "infill_wall_overlap", "enable_support", "support_type", "support_style", "support_threshold_angle",
+	"support_top_z_distance", "support_bottom_z_distance", "support_interface_top_layers", "support_interface_bottom_layers",
+	"support_interface_spacing", "support_interface_speed", "support_object_xy_distance", "support_base_pattern_spacing",
+	"outer_wall_speed", "inner_wall_speed", "sparse_infill_speed", "support_speed", "bridge_speed",
+	"overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed", "overhang_4_4_speed", "overhang_totally_speed",
+	"fan_min_speed", "fan_max_speed", "overhang_fan_speed", "overhang_fan_threshold", "enable_overhang_bridge_fan",
+	"close_fan_the_first_x_layers", "full_fan_speed_layer", "slow_down_for_layer_cooling", "slow_down_layer_time", "slow_down_min_speed",
+	"nozzle_temperature", "nozzle_temperature_initial_layer", "cool_plate_temp", "cool_plate_temp_initial_layer", "eng_plate_temp",
+	"eng_plate_temp_initial_layer", "hot_plate_temp", "hot_plate_temp_initial_layer", "textured_plate_temp", "textured_plate_temp_initial_layer",
+	"supertack_plate_temp", "supertack_plate_temp_initial_layer", "filament_max_volumetric_speed", "filament_flow_ratio",
+	"curr_bed_type", "filament_settings_id", "print_settings_id", "printer_settings_id",
+}
+
+// compareGCodeConfig checks the CONFIG_BLOCK of every expected sliced plate,
+// so a matching plate cannot hide different values on another plate. In
+// embedded-settings mode, missing blocks or missing values stay unverified.
+func compareGCodeConfig(source *SliceExpectation, gcodes map[int][]byte, out *SliceValidation) {
+	out.Evidence["gcode_config_block"] = "unavailable"
+	bedTypes := map[int]string{}
+	for _, plate := range source.Layout.Plates {
+		// Bambu Studio maps a plate's bed_type metadata to that plate's curr_bed_type.
+		if bed := plate.Settings["bed_type"]; bed != "" && bed != "Default Plate" {
+			bedTypes[plate.ID] = bed
+		}
+	}
+	compared, missing := 0, []int{}
+	for _, plate := range out.ExpectedSliced {
+		if gcodes[plate] == nil {
+			continue
+		}
+		config := GCodeConfigBlock(gcodes[plate])
+		if len(config) == 0 {
+			missing = append(missing, plate)
+			continue
+		}
+		compared++
+		if out.GCodeConfig == nil {
+			out.GCodeConfig = map[int]map[string]GCodeConfigCheck{}
+		}
+		checks := map[string]GCodeConfigCheck{}
+		var absent []string
+		for _, key := range gcodeConfigKeys {
+			raw, embedded := source.Settings[key]
+			if !embedded {
+				continue
+			}
+			value := configText(raw)
+			if bed, ok := bedTypes[plate]; ok && key == "curr_bed_type" {
+				value = bed
+			}
+			recorded, inGCode := config[key]
+			if !inGCode {
+				// Profile names are informational and never decide the result.
+				if !strings.HasSuffix(key, "_settings_id") {
+					absent = append(absent, key)
+				}
+				continue
+			}
+			check := GCodeConfigCheck{Plate: plate, Embedded: value, GCode: recorded, Matches: sameConfigValue(value, recorded)}
+			checks[key] = check
+			if !check.Matches && source.EmbeddedSettings && !strings.HasSuffix(key, "_settings_id") {
+				out.Failures = append(out.Failures, fmt.Sprintf("plate %d: G-code was sliced with %s = %s, project embeds %s", plate, key, recorded, value))
+			}
+		}
+		out.GCodeConfig[plate] = checks
+		if len(absent) > 0 && source.EmbeddedSettings {
+			out.Unknown = append(out.Unknown, fmt.Sprintf("plate %d: embedded %s missing from the G-code CONFIG_BLOCK", plate, strings.Join(absent, ", ")))
+		}
+	}
+	if len(missing) > 0 && source.EmbeddedSettings {
+		out.Unknown = append(out.Unknown, fmt.Sprintf("embedded settings unverified for plates %v without G-code CONFIG_BLOCK", missing))
+	}
+	if compared == 0 {
+		return
+	}
+	mode := "compared_with_project_values"
+	if !source.EmbeddedSettings {
+		mode = "compared_for_information; presets mode applies selected profiles"
+	}
+	if len(missing) > 0 {
+		mode += fmt.Sprintf("; no CONFIG_BLOCK on plates %v", missing)
+	}
+	out.Evidence["gcode_config_block"] = mode
+}
+
+// GCodeConfigBlock reads "; key = value" lines between the Bambu CONFIG_BLOCK markers.
+func GCodeConfigBlock(gcode []byte) map[string]string {
+	out := map[string]string{}
+	inside := false
+	for line := range bytes.SplitSeq(gcode, []byte{'\n'}) {
+		text := strings.TrimSpace(string(line))
+		switch text {
+		case "; CONFIG_BLOCK_START":
+			inside = true
+			continue
+		case "; CONFIG_BLOCK_END":
+			return out
+		}
+		if !inside || !strings.HasPrefix(text, "; ") {
+			continue
+		}
+		key, value, ok := strings.Cut(text[2:], " = ")
+		if ok && len(out) < 10000 {
+			out[strings.TrimSpace(key)] = strings.TrimSpace(value)
+		}
+	}
+	return out
+}
+
+func configText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var list []string
+	if json.Unmarshal(raw, &list) == nil {
+		return strings.Join(list, ",")
+	}
+	return string(raw)
+}
+
+func sameConfigValue(a, b string) bool {
+	x, y := strings.Split(a, ","), strings.Split(b, ",")
+	if len(x) != len(y) {
+		return a == b
+	}
+	for i := range x {
+		p, q := strings.Trim(strings.TrimSpace(x[i]), `"`), strings.Trim(strings.TrimSpace(y[i]), `"`)
+		if p == q {
+			continue
+		}
+		m, e1 := strconv.ParseFloat(strings.TrimSuffix(p, "%"), 64)
+		n, e2 := strconv.ParseFloat(strings.TrimSuffix(q, "%"), 64)
+		if e1 != nil || e2 != nil || strings.HasSuffix(p, "%") != strings.HasSuffix(q, "%") || math.Abs(m-n) > 1e-9 {
+			return false
+		}
+	}
+	return true
 }
 
 func compareSliceOccupancy(source, result *SliceExpectation, out *SliceValidation) {
@@ -383,6 +608,12 @@ func CompareSliceParameters(source, result map[string]json.RawMessage) map[strin
 		"default_acceleration", "outer_wall_acceleration", "inner_wall_acceleration", "initial_layer_acceleration",
 		"enable_support", "support_type", "support_style", "support_threshold_angle", "support_filament", "support_interface_filament",
 		"support_speed", "support_interface_speed", "support_top_z_distance", "support_object_xy_distance", "filament_settings_id",
+		"wall_loops", "top_shell_layers", "bottom_shell_layers", "sparse_infill_density", "sparse_infill_pattern", "internal_solid_infill_pattern",
+		"infill_wall_overlap", "sparse_infill_speed", "bridge_speed", "overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed",
+		"overhang_4_4_speed", "overhang_totally_speed", "support_bottom_z_distance", "support_interface_top_layers",
+		"support_interface_bottom_layers", "support_interface_spacing", "support_base_pattern_spacing", "overhang_fan_threshold",
+		"enable_overhang_bridge_fan", "full_fan_speed_layer", "slow_down_layer_time", "slow_down_min_speed",
+		"supertack_plate_temp", "supertack_plate_temp_initial_layer",
 	} {
 		a, b := source[key], result[key]
 		if a != nil || b != nil {

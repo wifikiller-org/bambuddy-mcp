@@ -87,6 +87,15 @@ func (c *Client) DecodeJSON(ctx context.Context, method, path string, input, out
 	return json.Unmarshal(b, out)
 }
 
+// Bytes performs an authenticated GET for a binary resource such as an
+// archive 3MF or image. The response is bounded by limit.
+func (c *Client) Bytes(ctx context.Context, path string, limit int64) ([]byte, error) {
+	if !strings.HasPrefix(path, "/") || limit < 1 {
+		return nil, fmt.Errorf("invalid binary request")
+	}
+	return c.request(ctx, "GET", path, "", nil, limit)
+}
+
 func (c *Client) Download(ctx context.Context, id int) ([]byte, error) {
 	return c.DownloadLimited(ctx, id, MaxFile)
 }

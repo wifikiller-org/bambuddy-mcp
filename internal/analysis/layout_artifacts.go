@@ -13,10 +13,26 @@ import (
 var bambuPlatePreview = regexp.MustCompile(`(?i)^metadata/(plate_(no_light_)?[0-9]+(_small)?|top_[0-9]+|pick_[0-9]+|bbl_thumbnail)\.png$|^metadata/plate_[0-9]+\.json$`)
 
 func (p *ProjectArchive) replaceLayout(replacements map[string][]byte) ([]byte, error) {
-	remove := map[string]bool{}
-	for name := range p.members {
-		if bambuPlatePreview.MatchString(name) {
-			remove[name] = true
+	return p.replaceLayoutRemoving(replacements, nil, nil)
+}
+
+// PackageReference records one removed metadata element, relationship or
+// content-type override.
+type PackageReference struct {
+	Member string `json:"member"`
+	Kind   string `json:"kind"`
+	Key    string `json:"key,omitempty"`
+	Value  string `json:"value"`
+}
+
+// rewritePackage removes members together with plate metadata entries chosen
+// by dropPlate and every package relationship or content-type override that
+// targets a removed member. dropPlate receives the metadata key and the
+// cleaned package path of its value; it may add further members to remove.
+func (p *ProjectArchive) rewritePackage(replacements map[string][]byte, remove map[string]bool, dropPlate func(key, target string) bool, log *[]PackageReference, allowSliced bool) ([]byte, error) {
+	record := func(member, kind, key, value string) {
+		if log != nil {
+			*log = append(*log, PackageReference{Member: member, Kind: kind, Key: key, Value: value})
 		}
 	}
 	model := replacements[ModelSettingsMember]
@@ -30,13 +46,14 @@ func (p *ProjectArchive) replaceLayout(replacements map[string][]byte) ([]byte, 
 	if model != nil {
 		metadata, changed, err := filterLayoutXML(model, func(stack []xml.Name, elem xml.StartElement) bool {
 			if len(stack) != 2 || stack[0] != (xml.Name{Local: "config"}) || stack[1] != (xml.Name{Local: "plate"}) ||
-				elem.Name != (xml.Name{Local: "metadata"}) || !previewMetadataKey(attribute(elem, "key")) {
+				elem.Name != (xml.Name{Local: "metadata"}) {
 				return false
 			}
-			name := path.Clean(strings.TrimPrefix(attribute(elem, "value"), "/"))
-			if p.members[name] != nil && strings.HasPrefix(name, "Metadata/") && (strings.EqualFold(path.Ext(name), ".png") || bambuPlatePreview.MatchString(name)) {
-				remove[name] = true
+			key, value := attribute(elem, "key"), attribute(elem, "value")
+			if !dropPlate(key, path.Clean(strings.TrimPrefix(value, "/"))) {
+				return false
 			}
+			record(ModelSettingsMember, "plate_metadata", key, value)
 			return true
 		})
 		if err != nil {
@@ -69,14 +86,22 @@ func (p *ProjectArchive) replaceLayout(replacements map[string][]byte) ([]byte, 
 				if !strings.HasPrefix(u.Path, "/") {
 					target = path.Join(path.Dir(path.Dir(name)), target)
 				}
-				return remove[path.Clean(target)]
+				if remove[path.Clean(target)] {
+					record(name, "relationship", attribute(elem, "Type"), attribute(elem, "Target"))
+					return true
+				}
+				return false
 			}
 			if isRels || stack[0].Local != "Types" || elem.Name.Local != "Override" {
 				return false
 			}
 			u, err := url.Parse(attribute(elem, "PartName"))
-			return err == nil && !u.IsAbs() && u.Host == "" && strings.HasPrefix(u.Path, "/") &&
-				remove[strings.TrimPrefix(path.Clean(u.Path), "/")]
+			if err == nil && !u.IsAbs() && u.Host == "" && strings.HasPrefix(u.Path, "/") &&
+				remove[strings.TrimPrefix(path.Clean(u.Path), "/")] {
+				record(name, "content_type_override", attribute(elem, "ContentType"), attribute(elem, "PartName"))
+				return true
+			}
+			return false
 		})
 		if err != nil {
 			return nil, err
@@ -85,7 +110,7 @@ func (p *ProjectArchive) replaceLayout(replacements map[string][]byte) ([]byte, 
 			replacements[name] = metadata
 		}
 	}
-	return p.replaceMembers(replacements, remove)
+	return p.writeMembers(replacements, remove, allowSliced)
 }
 
 func previewMetadataKey(key string) bool {
