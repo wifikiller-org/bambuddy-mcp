@@ -19,10 +19,12 @@ type BatchFilamentInput struct {
 }
 
 type spoolFilamentChange struct {
-	ID       int              `json:"id"`
-	Before   []map[string]any `json:"before"`
-	After    []map[string]any `json:"after"`
-	Verified bool             `json:"verified"`
+	ID               int              `json:"id"`
+	Before           []map[string]any `json:"before"`
+	After            []map[string]any `json:"after"`
+	Verified         bool             `json:"verified"`
+	expectedMaterial string
+	expectedVendor   string
 }
 
 func filamentBrand(label string) string {
@@ -113,7 +115,10 @@ func setSpoolFilamentBatch(ctx context.Context, c *bambuddy.Client, in BatchFila
 		if err != nil {
 			return nil, err
 		}
-		writes = append(writes, spoolFilamentChange{ID: profile.SpoolID, Before: rows, After: next})
+		writes = append(writes, spoolFilamentChange{
+			ID: profile.SpoolID, Before: rows, After: next,
+			expectedMaterial: profile.Material, expectedVendor: vendor,
+		})
 	}
 	result := map[string]any{"dry_run": in.DryRun, "spools": writes}
 	if in.DryRun {
@@ -139,6 +144,16 @@ func writeSpoolFilamentChange(ctx context.Context, c *bambuddy.Client, target Sp
 	}
 	if !verifyProfiles(current, entry.Before, presetFields) {
 		return fmt.Errorf("spool assignments changed after preflight")
+	}
+	_, spool, err := activeSpool(ctx, c, entry.ID)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(textField(spool, "material"), entry.expectedMaterial) {
+		return fmt.Errorf("spool material changed after preflight")
+	}
+	if filamentBrand(textField(spool, "brand")) != filamentBrand(entry.expectedVendor) {
+		return fmt.Errorf("spool vendor changed after preflight")
 	}
 	if _, err := c.JSON(ctx, "PUT", path, entry.After); err != nil {
 		return fmt.Errorf("assignment failed; check current spool state before retrying: %w", err)

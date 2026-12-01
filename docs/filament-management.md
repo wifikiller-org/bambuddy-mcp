@@ -1,4 +1,7 @@
-# Filament profile management
+---
+title: Filament profile management
+description: BamBuddy API requirements, guarded MCP behavior, and acceptance steps for filament profile management
+---
 
 ## BamBuddy 1.3.2 API behavior
 

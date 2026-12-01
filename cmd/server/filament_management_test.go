@@ -195,8 +195,17 @@ func TestDeleteFilamentInventoryReferences(t *testing.T) {
 }
 
 func TestSpoolFilamentBatchStopsOnFirstReadbackFailure(t *testing.T) {
-	for _, drift := range []bool{false, true} {
-		t.Run(fmt.Sprint("drift=", drift), func(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		readbackDrift bool
+		spoolDrift    string
+	}{
+		{name: "verified"},
+		{name: "association drift", readbackDrift: true},
+		{name: "spool vendor drift", spoolDrift: "vendor"},
+		{name: "spool material drift", spoolDrift: "material"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			writes := 0
 			rows := map[string][]map[string]any{}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -206,6 +215,14 @@ func TestSpoolFilamentBatchStopsOnFirstReadbackFailure(t *testing.T) {
 				case "/api/v1/slicer/preset-values":
 					fmt.Fprint(w, `{"resolved":true,"values":{"filament_vendor":["SUNLU"]}}`)
 				case "/api/v1/inventory/spools/1", "/api/v1/inventory/spools/2":
+					if tc.spoolDrift != "" && path == "/api/v1/inventory/spools/2" && writes == 1 {
+						if tc.spoolDrift == "material" {
+							fmt.Fprint(w, `{"brand":"SUNLU","material":"PLA"}`)
+						} else {
+							fmt.Fprint(w, `{"brand":"Other","material":"PETG"}`)
+						}
+						return
+					}
 					fmt.Fprint(w, `{"brand":"SUNLU","material":"PETG"}`)
 				case "/api/v1/inventory/spools/1/filament-presets", "/api/v1/inventory/spools/2/filament-presets":
 					if rows[path] == nil {
@@ -217,7 +234,7 @@ func TestSpoolFilamentBatchStopsOnFirstReadbackFailure(t *testing.T) {
 						if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 							t.Error(err)
 						}
-						if !drift {
+						if !tc.readbackDrift {
 							rows[path] = payload
 						}
 					}
@@ -235,10 +252,13 @@ func TestSpoolFilamentBatchStopsOnFirstReadbackFailure(t *testing.T) {
 			}
 			out := got.(map[string]any)
 			spools := out["spools"].([]spoolFilamentChange)
-			if drift && (writes != 1 || out["stopped_at_spool_id"] != 1 || spools[0].Verified || spools[1].Verified) {
+			if tc.readbackDrift && (writes != 1 || out["stopped_at_spool_id"] != 1 || spools[0].Verified || spools[1].Verified) {
 				t.Fatalf("did not stop safely: %v, writes=%d", out, writes)
 			}
-			if !drift && (writes != 2 || !spools[0].Verified || !spools[1].Verified || len(spools[0].After) != 2 || spools[0].After[0]["nozzle_diameter"] != "0.4") {
+			if tc.spoolDrift != "" && (writes != 1 || out["stopped_at_spool_id"] != 2 || !spools[0].Verified || spools[1].Verified) {
+				t.Fatalf("did not stop after spool drift: %v, writes=%d", out, writes)
+			}
+			if !tc.readbackDrift && tc.spoolDrift == "" && (writes != 2 || !spools[0].Verified || !spools[1].Verified || len(spools[0].After) != 2 || spools[0].After[0]["nozzle_diameter"] != "0.4") {
 				t.Fatalf("did not verify or preserve other nozzle: %v, writes=%d", out, writes)
 			}
 		})
