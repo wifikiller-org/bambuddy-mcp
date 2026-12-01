@@ -37,6 +37,7 @@ type Slice struct {
 	Process    Preset           `json:"process"`
 	Filaments  []Preset         `json:"filaments,omitempty"`
 	Resolution *SpoolResolution `json:"resolution,omitempty"`
+	BedType    string           `json:"bed_type,omitempty" jsonschema:"Explicit desired BamBuddy build-plate type; never infers the physically installed plate"`
 }
 type Compare struct {
 	Original int `json:"original"`
@@ -143,14 +144,27 @@ func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
 		embedded := in.Resolution == nil
 		expectation.EmbeddedSettings = embedded
 		payload := map[string]any{"plate": in.Plate, "printer_preset": in.Printer, "process_preset": in.Process, "use_embedded_settings": embedded, "export_3mf": true, "auto_arrange": false, "auto_orient": false}
-		if !embedded {
-			bed, err := projectSliceBedType(settings)
+		embeddedBedType, err := projectSliceBedType(settings)
+		if err != nil {
+			return nil, Output{}, err
+		}
+		desiredBedType := embeddedBedType
+		warnings := []string{}
+		if in.BedType != "" {
+			desiredBedType, err = normalizeSliceBedType(in.BedType)
 			if err != nil {
 				return nil, Output{}, err
 			}
-			if bed != "" {
-				payload["bed_type"] = bed
+			if desiredBedType != embeddedBedType {
+				warnings = append(warnings, fmt.Sprintf("desired bed type %q differs from embedded project bed type %q", desiredBedType, embeddedBedType))
 			}
+		}
+		if !embedded {
+			if desiredBedType != "" {
+				payload["bed_type"] = desiredBedType
+			}
+		} else if in.BedType != "" {
+			warnings = append(warnings, "embedded-settings historical slices retain the project's bed type; bed_type does not override it")
 		}
 		var resolved []resolvedSpool
 		if in.Resolution != nil {
@@ -164,7 +178,7 @@ func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
 			}
 		}
 		payload["filament_presets"] = in.Filaments
-		plan := &sliceValidationPlan{Source: in.ID, SourceSHA: digest(data), Filaments: resolved, Expectation: expectation,
+		plan := &sliceValidationPlan{Source: in.ID, SourceSHA: digest(data), Filaments: resolved, Expectation: expectation, DesiredBedType: desiredBedType, Warnings: warnings,
 			ProcessProfile: sliceProfileEvidence{State: "unavailable", Reference: in.Process}}
 		if embedded {
 			plan.ProcessProfile.State = "embedded_mode"
@@ -178,6 +192,9 @@ func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
 			job["resolved_filaments"] = resolved
 			job["process_profile"] = plan.ProcessProfile
 			job["filament_profiles"] = plan.FilamentProfiles
+		}
+		if job, ok := v.(map[string]any); e == nil && ok && len(warnings) > 0 {
+			job["warnings"] = warnings
 		}
 		return nil, Output{v}, e
 	})

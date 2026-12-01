@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.14.1
+
+- Fix local filament patching on BamBuddy 1.3.2 by reading the stored
+  `/local-presets/{id}` JSON directly. The process-only `preset-values`
+  endpoint is no longer called for local filament patches.
+- Accept typed filament values and Bambu string-array encodings, retain all
+  unchanged settings and profile identity fields, provide a no-write dry run,
+  and verify the exact stored preset with an independent readback. Reject
+  inherited stored snapshots that BamBuddy 1.3.2 would materialize during PUT.
+- Read local process profiles from `/local-presets/` as well as the unified
+  Slicer catalog, preserving numeric local IDs while standard profiles retain
+  their exact-name IDs.
+- Add explicit optional slice bed-type intent, warn on differences from
+  embedded historical settings, and verify selected profile bed temperatures
+  against the G-code configuration and bed-temperature commands.
+- Normalize semicolon-separated quoted filament profile names from G-code
+  against JSON arrays without losing filament position order.
+
 ## 0.14.0
 
 - Add read-only archive tools: `list_archives`, `get_archive`, `get_archive_print_runs`, `get_archive_image` and `inspect_archive_3mf`. Separate planned slicer values from recorded run values, mark missing data as unavailable and link library files only by identical SHA-256.

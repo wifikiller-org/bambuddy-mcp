@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/wifikiller-org/bambuddy-mcp/internal/analysis"
@@ -19,6 +22,8 @@ type sliceValidationPlan struct {
 	ProcessProfile   sliceProfileEvidence       `json:"process_profile"`
 	Source           int                        `json:"source"`
 	Expectation      *analysis.SliceExpectation `json:"expectation,omitempty"`
+	DesiredBedType   string                     `json:"desired_bed_type,omitempty"`
+	Warnings         []string                   `json:"warnings,omitempty"`
 	CreatedAt        string                     `json:"created_at,omitempty"`
 	Filaments        []resolvedSpool            `json:"resolved_filaments,omitempty"`
 }
@@ -74,12 +79,16 @@ func readSliceFilamentProfiles(ctx context.Context, c *bambuddy.Client, filament
 			}
 			evidence.LocalOverrides = local[id]
 		}
-		if resolved, err := effectiveFilament(ctx, c, filament.Reference.Source, filament.Reference.ID); err == nil {
-			if raw, err := json.Marshal(resolved["values"]); err == nil {
-				var values map[string]json.RawMessage
-				if json.Unmarshal(raw, &values) == nil {
-					evidence.State = "resolved"
-					evidence.Values = values
+		if evidence.LocalOverrides != nil {
+			evidence.State = "stored_local_preset"
+		} else if filament.Reference.Source != "local" {
+			if resolved, err := effectiveFilament(ctx, c, filament.Reference.Source, filament.Reference.ID); err == nil {
+				if raw, err := json.Marshal(resolved["values"]); err == nil {
+					var values map[string]json.RawMessage
+					if json.Unmarshal(raw, &values) == nil {
+						evidence.State = "resolved"
+						evidence.Values = values
+					}
 				}
 			}
 		}
@@ -146,28 +155,29 @@ func attachSliceEvidence(ctx context.Context, c *bambuddy.Client, value any, pla
 		if len(plan.Filaments) > 0 {
 			job["resolved_filaments"] = plan.Filaments
 		}
+		if plan.DesiredBedType != "" {
+			job["desired_bed_type"] = plan.DesiredBedType
+		}
+		if len(plan.Warnings) > 0 {
+			job["warnings"] = plan.Warnings
+		}
 	}
 	validation = analysis.ValidateSlice(expectation, data, report)
 	if plan != nil && len(validation.ExpectedSliced) > 0 && len(plan.Filaments) > 0 {
-		validateResolvedSlice(data, plan.Filaments, expectation.RequestedPlate, report, &validation)
+		validateResolvedSlice(data, plan, expectation.RequestedPlate, report, &validation)
 	}
 }
 
-func validateResolvedSlice(data []byte, expected []resolvedSpool, plate int, report analysis.Report, out *analysis.SliceValidation) {
+func validateResolvedSlice(data []byte, plan *sliceValidationPlan, plate int, report analysis.Report, out *analysis.SliceValidation) {
+	expected := plan.Filaments
 	settings, err := projectSettings(data)
 	if err != nil {
-		out.Unknown = append(out.Unknown, "result filament profiles unavailable")
-		if out.State == "validated" {
-			out.State = "unknown"
-		}
+		markSliceUnknown(out, "result filament profiles unavailable")
 		return
 	}
 	var names []string
 	if json.Unmarshal(settings["filament_settings_id"], &names) != nil {
-		out.Unknown = append(out.Unknown, "result filament profile names unavailable")
-		if out.State == "validated" {
-			out.State = "unknown"
-		}
+		markSliceUnknown(out, "result filament profile names unavailable")
 		return
 	}
 	if plate == 0 && len(names) != len(expected) {
@@ -176,19 +186,16 @@ func validateResolvedSlice(data []byte, expected []resolvedSpool, plate int, rep
 		return
 	}
 	used := map[int]bool{}
-	for _, sliced := range report.Plates {
-		for _, filament := range sliced.Filaments {
-			if filament.Grams > 0 || filament.Meters > 0 {
-				used[filament.ID] = true
-			}
+	if plate != 0 {
+		positions, usageKnown := usedFilamentPositions(report, plate, len(expected))
+		if !usageKnown {
+			markSliceUnknown(out, "used filament positions unavailable for the selected plate")
+			validateResolvedPlateTemperatures(data, plan, report, out)
+			return
 		}
-	}
-	if plate != 0 && len(used) == 0 {
-		out.Unknown = append(out.Unknown, "used filament positions unavailable for the selected plate")
-		if out.State == "validated" {
-			out.State = "unknown"
+		for _, position := range positions {
+			used[position] = true
 		}
-		return
 	}
 	for i, profile := range expected {
 		if plate != 0 && !used[i+1] {
@@ -199,6 +206,218 @@ func validateResolvedSlice(data []byte, expected []resolvedSpool, plate int, rep
 			out.State = "failed"
 		}
 	}
+	validateResolvedPlateTemperatures(data, plan, report, out)
+}
+
+func validateResolvedPlateTemperatures(data []byte, plan *sliceValidationPlan, report analysis.Report, out *analysis.SliceValidation) {
+	bedType := plan.DesiredBedType
+	if bedType == "" || len(out.ExpectedSliced) == 0 {
+		return
+	}
+	temperatureKeys := map[string][2]string{
+		"Cool Plate":          {"cool_plate_temp", "cool_plate_temp_initial_layer"},
+		"Engineering Plate":   {"eng_plate_temp", "eng_plate_temp_initial_layer"},
+		"High Temp Plate":     {"hot_plate_temp", "hot_plate_temp_initial_layer"},
+		"Textured PEI Plate":  {"textured_plate_temp", "textured_plate_temp_initial_layer"},
+		"Supertack Plate":     {"supertack_plate_temp", "supertack_plate_temp_initial_layer"},
+		"Textured Cool Plate": {"textured_cool_plate_temp", "textured_cool_plate_temp_initial_layer"},
+	}
+	keys, ok := temperatureKeys[bedType]
+	if !ok {
+		markSliceUnknown(out, fmt.Sprintf("expected bed-temperature fields unknown for %s", bedType))
+		return
+	}
+	out.DesiredBedType = bedType
+	configs := map[int]map[string]string{}
+	for _, plate := range out.ExpectedSliced {
+		gcode, err := analysis.Member(data, fmt.Sprintf("Metadata/plate_%d.gcode", plate), 128<<20)
+		if err != nil {
+			continue
+		}
+		config := analysis.GCodeConfigBlock(gcode)
+		configs[plate] = config
+		recordedType := config["curr_bed_type"]
+		if recordedType == "" {
+			markSliceUnknown(out, fmt.Sprintf("plate %d: G-code bed type unavailable", plate))
+		} else {
+			out.ActualBedTypes = ensurePlateStrings(out.ActualBedTypes)
+			out.ActualBedTypes[plate] = recordedType
+			normalized, err := normalizeSliceBedType(recordedType)
+			if err != nil || normalized != bedType {
+				out.Failures = append(out.Failures, fmt.Sprintf("plate %d: G-code bed type %q differs from desired %q", plate, recordedType, bedType))
+				out.State = "failed"
+			}
+		}
+	}
+	expected := map[string][]float64{}
+	temperatureEvidence := true
+	for _, evidence := range plan.FilamentProfiles {
+		values := evidence.LocalOverrides
+		if len(values) == 0 {
+			values = evidence.Values
+		}
+		for _, key := range keys {
+			parsed := []float64{}
+			for _, value := range storedTemperatureValues(values[key]) {
+				n, err := strconv.ParseFloat(value, 64)
+				if err != nil {
+					temperatureEvidence = false
+					break
+				}
+				parsed = append(parsed, n)
+			}
+			if len(parsed) == 0 || !allEqual(parsed) {
+				temperatureEvidence = false
+				continue
+			}
+			expected[key] = append(expected[key], parsed[0])
+		}
+	}
+	if !temperatureEvidence || len(expected[keys[0]]) != len(plan.FilamentProfiles) || len(expected[keys[1]]) != len(plan.FilamentProfiles) {
+		markSliceUnknown(out, fmt.Sprintf("expected %s bed temperatures unavailable from all selected filament profiles", bedType))
+		return
+	}
+	out.ExpectedBedTemperatures = expected
+	for _, plate := range out.ExpectedSliced {
+		config := configs[plate]
+		for _, key := range keys {
+			recorded, err := parseGCodeTemperatures(config[key])
+			switch {
+			case err != nil:
+				markSliceUnknown(out, fmt.Sprintf("plate %d: G-code %s unavailable", plate, key))
+			case len(recorded) != len(expected[key]) && !(len(recorded) == 1 && allEqual(expected[key])):
+				markSliceUnknown(out, fmt.Sprintf("plate %d: G-code %s position layout is ambiguous", plate, key))
+			case !temperatureListsMatch(recorded, expected[key]):
+				out.Failures = append(out.Failures, fmt.Sprintf("plate %d: G-code %s %v °C differs from selected-profile values %v", plate, key, recorded, expected[key]))
+				out.State = "failed"
+			}
+		}
+		used, usageKnown := usedFilamentPositions(report, plate, len(plan.FilamentProfiles))
+		if !usageKnown {
+			markSliceUnknown(out, fmt.Sprintf("plate %d: used filament positions unavailable for bed-temperature command validation", plate))
+			continue
+		}
+		if len(used) == 0 {
+			markSliceUnknown(out, fmt.Sprintf("plate %d: no used filament positions recorded for bed-temperature command validation", plate))
+			continue
+		}
+		commands := out.GCodeTemperatures[plate]
+		for _, key := range keys {
+			need := make([]float64, 0, len(used))
+			for _, position := range used {
+				need = append(need, expected[key][position-1])
+			}
+			found := make(map[float64]bool, len(need))
+			for command, values := range commands {
+				if command != "M140 S" && command != "M140 R" && command != "M190 S" && command != "M190 R" {
+					continue
+				}
+				for _, wanted := range need {
+					found[wanted] = found[wanted] || slices.Contains(values, wanted)
+				}
+			}
+			allFound := true
+			for _, wanted := range need {
+				allFound = allFound && found[wanted]
+			}
+			if !allFound {
+				out.Failures = append(out.Failures, fmt.Sprintf("plate %d: G-code bed-temperature commands do not contain expected %s %v °C", plate, key, need))
+				out.State = "failed"
+			}
+		}
+	}
+}
+
+func usedFilamentPositions(report analysis.Report, plate, filaments int) ([]int, bool) {
+	var found *analysis.Plate
+	for i := range report.Plates {
+		if report.Plates[i].Index == plate {
+			if found != nil {
+				return nil, false
+			}
+			found = &report.Plates[i]
+		}
+	}
+	if found == nil || len(found.Filaments) == 0 {
+		return nil, false
+	}
+	seen := map[int]bool{}
+	used := []int{}
+	for _, filament := range found.Filaments {
+		if filament.ID < 1 || filament.ID > filaments || seen[filament.ID] {
+			return nil, false
+		}
+		if filament.UsedGrams == nil && filament.UsedMeters == nil {
+			return nil, false
+		}
+		seen[filament.ID] = true
+		if filament.Grams > 0 || filament.Meters > 0 {
+			used = append(used, filament.ID)
+		}
+	}
+	slices.Sort(used)
+	return used, true
+}
+
+func markSliceUnknown(out *analysis.SliceValidation, message string) {
+	out.Unknown = append(out.Unknown, message)
+	if out.State != "failed" {
+		out.State = "unknown"
+	}
+}
+
+func parseGCodeTemperatures(value string) ([]float64, error) {
+	if strings.TrimSpace(value) == "" {
+		return nil, fmt.Errorf("missing")
+	}
+	parts := strings.Split(value, ",")
+	out := make([]float64, 0, len(parts))
+	for _, part := range parts {
+		n, err := strconv.ParseFloat(strings.Trim(strings.TrimSpace(part), `"`), 64)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, nil
+}
+
+func temperatureListsMatch(gcode, expected []float64) bool {
+	if len(gcode) == 1 && allEqual(expected) {
+		return gcode[0] == expected[0]
+	}
+	return slices.Equal(gcode, expected)
+}
+
+func allEqual(values []float64) bool {
+	if len(values) == 0 {
+		return false
+	}
+	for _, value := range values[1:] {
+		if value != values[0] {
+			return false
+		}
+	}
+	return true
+}
+
+func storedTemperatureValues(raw json.RawMessage) []string {
+	var values []string
+	if json.Unmarshal(raw, &values) == nil {
+		return values
+	}
+	var value string
+	if json.Unmarshal(raw, &value) == nil {
+		return []string{value}
+	}
+	return nil
+}
+
+func ensurePlateStrings(values map[int]string) map[int]string {
+	if values == nil {
+		return map[int]string{}
+	}
+	return values
 }
 
 func usageDiffers(raw any, computed *float64, tolerance float64) *bool {

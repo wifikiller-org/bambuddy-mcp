@@ -222,3 +222,18 @@ func TestEmbeddedConfigEvidenceGaps(t *testing.T) {
 		}
 	})
 }
+
+func TestConfigValuesNormalizeJSONAndBambuProfileNames(t *testing.T) {
+	for _, pair := range [][2]string{
+		{`["SUNLU PETG @BBL A1","SUNLU PETG @BBL A1"]`, `"SUNLU PETG @BBL A1";"SUNLU PETG @BBL A1"`},
+		{`["Name, with comma","Second"]`, `"Name, with comma";"Second"`},
+		{`["70","70"]`, `70,70`},
+	} {
+		if !sameConfigValue(pair[0], pair[1]) {
+			t.Errorf("values differ semantically: %q %q", pair[0], pair[1])
+		}
+	}
+	if sameConfigValue(`["A","B"]`, `"B";"A"`) {
+		t.Fatal("filament position order was ignored")
+	}
+}

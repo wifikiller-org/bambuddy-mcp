@@ -252,3 +252,137 @@ func TestSliceReadbackWithJournal(t *testing.T) {
 	}
 
 }
+
+func float64Pointer(value float64) *float64 { return &value }
+
+func TestResolvedPlateTemperatureValidation(t *testing.T) {
+	members := sliceStructureMembers()
+	members["Metadata/plate_1.gcode"] = "; CONFIG_BLOCK_START\n; curr_bed_type = Textured PEI Plate\n; textured_plate_temp = 70\n; textured_plate_temp_initial_layer = 75\n; CONFIG_BLOCK_END\nM140 S70\nM190 S75\n"
+	data := projectFixture(t, members)
+	plan := &sliceValidationPlan{
+		DesiredBedType: "Textured PEI Plate",
+		FilamentProfiles: []sliceProfileEvidence{{LocalOverrides: map[string]json.RawMessage{
+			"textured_plate_temp": json.RawMessage(`["70"]`), "textured_plate_temp_initial_layer": json.RawMessage(`["75"]`),
+		}}},
+	}
+	out := analysis.SliceValidation{
+		ExpectedSliced:          []int{1},
+		GCodeTemperatures:       map[int]map[string][]float64{1: {"M140 S": {70}, "M190 S": {75}}},
+		ActualBedTypes:          map[int]string{},
+		ExpectedBedTemperatures: map[string][]float64{},
+	}
+	validateResolvedPlateTemperatures(data, plan, analysis.Report{Plates: []analysis.Plate{{Index: 1, Filaments: []analysis.Filament{{ID: 1, Grams: 1, UsedGrams: float64Pointer(1)}}}}}, &out)
+	if out.State == "failed" || len(out.Failures) != 0 || out.ActualBedTypes[1] != "Textured PEI Plate" ||
+		!reflect.DeepEqual(out.ExpectedBedTemperatures["textured_plate_temp"], []float64{70}) {
+		t.Fatalf("temperature validation %+v", out)
+	}
+
+	members["Metadata/plate_1.gcode"] = strings.Replace(members["Metadata/plate_1.gcode"], "M190 S75", "M190 S60", 1)
+	data = projectFixture(t, members)
+	out = analysis.SliceValidation{ExpectedSliced: []int{1}, GCodeTemperatures: map[int]map[string][]float64{1: {"M140 S": {70}, "M190 S": {60}}}}
+	validateResolvedPlateTemperatures(data, plan, analysis.Report{Plates: []analysis.Plate{{Index: 1, Filaments: []analysis.Filament{{ID: 1, Grams: 1, UsedGrams: float64Pointer(1)}}}}}, &out)
+	if out.State != "failed" || !strings.Contains(strings.Join(out.Failures, "\n"), "initial_layer") {
+		t.Fatalf("missing command mismatch %+v", out)
+	}
+
+	members["Metadata/plate_1.gcode"] = "; CONFIG_BLOCK_START\n; curr_bed_type = Textured PEI Plate\n; textured_plate_temp = 60\n; textured_plate_temp_initial_layer = 75\n; CONFIG_BLOCK_END\nM140 S70\nM190 S75\n"
+	data = projectFixture(t, members)
+	out = analysis.SliceValidation{ExpectedSliced: []int{1}, GCodeTemperatures: map[int]map[string][]float64{1: {"M140 S": {70}, "M190 S": {75}}}}
+	validateResolvedPlateTemperatures(data, plan, analysis.Report{Plates: []analysis.Plate{{Index: 1, Filaments: []analysis.Filament{{ID: 1, Grams: 1, UsedGrams: float64Pointer(1)}}}}}, &out)
+	if out.State != "failed" || !strings.Contains(strings.Join(out.Failures, "\n"), "differs from selected-profile") {
+		t.Fatalf("incorrect config temperature accepted %+v", out)
+	}
+}
+
+func TestResolvedBedTypeCheckedWithoutProfileTemperatures(t *testing.T) {
+	members := sliceStructureMembers()
+	members["Metadata/plate_1.gcode"] = "; CONFIG_BLOCK_START\n; curr_bed_type = Textured PEI Plate\n; CONFIG_BLOCK_END\n"
+	data := projectFixture(t, members)
+	plan := &sliceValidationPlan{DesiredBedType: "High Temp Plate", FilamentProfiles: []sliceProfileEvidence{{}}}
+	out := analysis.SliceValidation{ExpectedSliced: []int{1}, GCodeTemperatures: map[int]map[string][]float64{1: {}}}
+	validateResolvedPlateTemperatures(data, plan, analysis.Report{}, &out)
+	if out.State != "failed" || !strings.Contains(strings.Join(out.Failures, "\n"), "bed type") {
+		t.Fatalf("bed mismatch lost behind missing temperatures: %+v", out)
+	}
+}
+
+func TestTargetedSliceChecksBedTypeWhenUsageIsUnavailable(t *testing.T) {
+	members := sliceStructureMembers()
+	members["Metadata/plate_1.gcode"] = "; CONFIG_BLOCK_START\n; curr_bed_type = Textured PEI Plate\n; hot_plate_temp = 80\n; hot_plate_temp_initial_layer = 85\n; CONFIG_BLOCK_END\n"
+	data := projectFixture(t, members)
+	plan := &sliceValidationPlan{
+		DesiredBedType: "High Temp Plate",
+		Filaments:      []resolvedSpool{{Name: "SUNLU PETG @BBL A1"}},
+		FilamentProfiles: []sliceProfileEvidence{{LocalOverrides: map[string]json.RawMessage{
+			"hot_plate_temp": json.RawMessage(`["80"]`), "hot_plate_temp_initial_layer": json.RawMessage(`["85"]`),
+		}}},
+	}
+	out := analysis.SliceValidation{ExpectedSliced: []int{1}}
+	validateResolvedSlice(data, plan, 1, analysis.Report{}, &out)
+	joined := strings.Join(out.Failures, "\n")
+	if out.State != "failed" || !strings.Contains(joined, "bed type") {
+		t.Fatalf("bed mismatch hidden by unavailable usage: %+v", out)
+	}
+}
+
+func TestResolvedTexturedCoolPlateUsesItsOwnTemperatures(t *testing.T) {
+	members := sliceStructureMembers()
+	members["Metadata/plate_1.gcode"] = "; CONFIG_BLOCK_START\n; curr_bed_type = Textured Cool Plate\n; textured_cool_plate_temp = 30\n; textured_cool_plate_temp_initial_layer = 35\n; CONFIG_BLOCK_END\nM140 S30\nM190 S35\n"
+	data := projectFixture(t, members)
+	plan := &sliceValidationPlan{DesiredBedType: "Textured Cool Plate", FilamentProfiles: []sliceProfileEvidence{{LocalOverrides: map[string]json.RawMessage{
+		"textured_cool_plate_temp": json.RawMessage(`["30"]`), "textured_cool_plate_temp_initial_layer": json.RawMessage(`["35"]`),
+	}}}}
+	out := analysis.SliceValidation{ExpectedSliced: []int{1}, GCodeTemperatures: map[int]map[string][]float64{1: {"M140 S": {30}, "M190 S": {35}}}}
+	validateResolvedPlateTemperatures(data, plan, analysis.Report{Plates: []analysis.Plate{{Index: 1, Filaments: []analysis.Filament{{ID: 1, Grams: 1, UsedGrams: float64Pointer(1)}}}}}, &out)
+	if out.State == "failed" || len(out.Failures) != 0 {
+		t.Fatalf("textured cool validation %+v", out)
+	}
+}
+
+func TestResolvedPlateCommandsUseOnlyUsedFilamentPositions(t *testing.T) {
+	members := sliceStructureMembers()
+	members["Metadata/plate_1.gcode"] = "; CONFIG_BLOCK_START\n; curr_bed_type = Textured PEI Plate\n; textured_plate_temp = 70,80\n; textured_plate_temp_initial_layer = 75,85\n; CONFIG_BLOCK_END\nM140 S70\nM190 S75\n"
+	data := projectFixture(t, members)
+	plan := &sliceValidationPlan{
+		DesiredBedType: "Textured PEI Plate",
+		FilamentProfiles: []sliceProfileEvidence{
+			{LocalOverrides: map[string]json.RawMessage{
+				"textured_plate_temp": json.RawMessage(`["70"]`), "textured_plate_temp_initial_layer": json.RawMessage(`["75"]`),
+			}},
+			{LocalOverrides: map[string]json.RawMessage{
+				"textured_plate_temp": json.RawMessage(`["80"]`), "textured_plate_temp_initial_layer": json.RawMessage(`["85"]`),
+			}},
+		},
+	}
+	used, unused := 1.0, 0.0
+	report := analysis.Report{Plates: []analysis.Plate{{Index: 1, Filaments: []analysis.Filament{
+		{ID: 1, Grams: 1, UsedGrams: &used}, {ID: 2, UsedGrams: &unused},
+	}}}}
+	out := analysis.SliceValidation{ExpectedSliced: []int{1}, GCodeTemperatures: map[int]map[string][]float64{1: {"M140 S": {70}, "M190 S": {75}}}}
+	validateResolvedPlateTemperatures(data, plan, report, &out)
+	if out.State == "failed" || len(out.Failures) != 0 {
+		t.Fatalf("unused filament temperature rejected plate: %+v", out)
+	}
+}
+
+func TestMissingFilamentUsageAttributesRemainUnknown(t *testing.T) {
+	members := sliceStructureMembers()
+	members["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/><metadata key="prediction" value="30"/><filament id="1" used_g="1" used_m="0.5"/><filament id="2"/></plate></config>`
+	report, err := analysis.Parse(projectFixture(t, members))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if used, known := usedFilamentPositions(report, 1, 2); known || used != nil {
+		t.Fatalf("missing usage evidence accepted as unused: %v, %v", used, known)
+	}
+
+	members["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/><metadata key="prediction" value="30"/><filament id="1" used_g="1" used_m="0.5"/><filament id="2" used_g="0" used_m="0"/></plate></config>`
+	report, err = analysis.Parse(projectFixture(t, members))
+	if err != nil {
+		t.Fatal(err)
+	}
+	used, known := usedFilamentPositions(report, 1, 2)
+	if !known || !reflect.DeepEqual(used, []int{1}) {
+		t.Fatalf("explicit zero usage not preserved: %v, %v", used, known)
+	}
+}

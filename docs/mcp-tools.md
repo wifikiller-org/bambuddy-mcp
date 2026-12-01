@@ -1,6 +1,6 @@
 # MCP tools
 
-The 0.14.0 server registers 111 tools. `get_server_info` reports the exact runtime list and count.
+The 0.14.1 server registers 111 tools. `get_server_info` reports the exact runtime list and count.
 
 - `assign_spool_k_profile`
 - `compare_job_report`
@@ -247,7 +247,7 @@ See the [API coverage matrix and examples](native-project-api.md).
 | --- | --- |
 | `get_standard_filament_profile` | Read one exact standard ID or name and request authoritative Slicer values. |
 | `clone_filament_profile` | Preview or create a local profile from an exact `standard`, `local`, `cloud` or `orca_cloud` ID. |
-| `patch_local_filament_profile` | Preview or update supported parameters of one local profile and compare effective readback. |
+| `patch_local_filament_profile` | Preview or update supported parameters of one local profile from stored `/local-presets/{id}` settings and verify independent stored readback. |
 | `delete_local_filament_profile` | Inspect spool and product references and verify deletion by local ID. |
 | `set_spool_filament_presets_batch` | Check an exact printer/nozzle and filament reference against 1–32 spools before applying assignments individually. |
 
@@ -271,6 +271,22 @@ See [archive access, reconstruction and reprint workflow](archive-reprint.md).
 | `compare_process_profiles` | Differences between two resolved process profiles. |
 | `save_local_process_profile` | Preview or create/update a local process profile (requires upstream write permission). |
 | `delete_local_process_profile` | Preview or delete a local process profile. |
+
+## 0.14.1 slicing profile validation
+
+`list_process_profiles` combines the unified catalog with direct local
+`/local-presets/` process summaries, so newly created local IDs remain
+addressable. Standard process IDs are exact profile names; for A1 the 0.2 mm
+0.12 mm base is `0.12mm Draft @BBL A1 0.2 nozzle`, because no
+`0.12mm Fine` A1 0.2 profile exists in the current Bambu catalog.
+
+`slice_model` accepts an optional `bed_type` as the explicitly desired type.
+It never infers the physically installed plate. A difference from embedded
+project settings is reported as a warning. In embedded historical mode the
+original bed type remains authoritative. Slice results validate the G-code
+bed type, selected-profile bed temperatures and actual M140/M190 setpoints
+where evidence is available. Quoted semicolon-separated filament names from
+G-code are compared semantically with the ordered JSON profile array.
 
 Changed: `preview_3mf_changes` and `patch_3mf_settings` accept
 `filament_changes` per filament position and make `changes` optional; the

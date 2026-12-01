@@ -316,10 +316,8 @@ func saveLocalFilament(ctx context.Context, c inventoryClient, in LocalFilamentI
 	if e != nil {
 		return nil, fmt.Errorf("%s write sent; verification failed; read local presets before retrying: %w", preset, e)
 	}
-	for key, val := range in.Setting {
-		if !reflect.DeepEqual(setting[key], val) {
-			return nil, fmt.Errorf("%s write sent; verification failed: preset readback differs at %s; read local presets before retrying", preset, key)
-		}
+	if !reflect.DeepEqual(setting, in.Setting) {
+		return nil, fmt.Errorf("%s write sent; verification failed: stored preset settings differ; read local presets before retrying", preset)
 	}
 	return r, nil
 }

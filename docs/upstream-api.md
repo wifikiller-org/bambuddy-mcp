@@ -37,3 +37,20 @@ product default tools independently.
 
 References are the [local preset routes](https://github.com/maziggy/bambuddy/blob/v1.3.2/backend/app/api/routes/local_presets.py)
 and [API-key allowlist](https://github.com/maziggy/bambuddy/blob/v1.3.2/backend/app/core/auth.py).
+
+## Local process profile writes
+
+BamBuddy 1.3.2 uses the same `Permission.SETTINGS_UPDATE` dependency for
+create, update and delete of all local preset types, including `process`.
+`SETTINGS_UPDATE` is deliberately absent from the API-key permission map, and
+the key authorization layer returns HTTP 403 even when the key owner is an
+administrator. Process reads remain available through `GET /local-presets/`,
+`GET /local-presets/{id}` and the unified Slicer catalog.
+
+A narrow upstream fix is required: add an opt-in API-key scope dedicated to
+local preset management, migrate and expose that scope, and replace the three
+local-preset write gates with a scoped permission check that still accepts
+authorized users. Leave the broad administrative `settings:update` routes
+unchanged. The scope should be type-aware on creation and on the stored row
+for update/delete. Keep import and bulk reclassification outside this grant,
+and add tests for unscoped, deactivated, wrong-owner and authorized keys.

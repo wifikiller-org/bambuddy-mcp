@@ -81,6 +81,57 @@ func processCatalog(ctx context.Context, c inventoryClient) (map[string][]map[st
 			out[tier] = rows
 		}
 	}
+	local, err := c.JSON(ctx, "GET", "/local-presets/", nil)
+	if err != nil {
+		return nil, fmt.Errorf("local process catalog unavailable: %w", err)
+	}
+	localObject, err := profileObject(local)
+	if err != nil {
+		return nil, err
+	}
+	localRows, err := profileRows(localObject["process"])
+	if err != nil {
+		return nil, fmt.Errorf("local process catalog unavailable: %w", err)
+	}
+	byID := make(map[string]int, len(out["local"]))
+	normalized := make([]map[string]any, 0, len(out["local"])+len(localRows))
+	for _, row := range out["local"] {
+		id, ok := row["id"].(string)
+		if !ok || id == "" {
+			return nil, fmt.Errorf("invalid local process catalog ID")
+		}
+		normalized = append(normalized, row)
+		byID[id] = len(normalized) - 1
+	}
+	for _, row := range localRows {
+		copy := maps.Clone(row)
+		if err := decodeLocalCompatiblePrinters(copy); err != nil {
+			return nil, fmt.Errorf("local process %v: %w", row["id"], err)
+		}
+		switch id := row["id"].(type) {
+		case float64:
+			if id < 1 || id != float64(int(id)) {
+				return nil, fmt.Errorf("invalid local process ID")
+			}
+			copy["id"] = strconv.Itoa(int(id))
+		case string:
+			if id == "" {
+				return nil, fmt.Errorf("invalid local process ID")
+			}
+		default:
+			return nil, fmt.Errorf("invalid local process ID")
+		}
+		id := copy["id"].(string)
+		if index, found := byID[id]; found {
+			if _, ok := copy["compatible_printers"]; ok {
+				normalized[index]["compatible_printers"] = copy["compatible_printers"]
+			}
+			continue
+		}
+		normalized = append(normalized, copy)
+		byID[id] = len(normalized) - 1
+	}
+	out["local"] = normalized
 	return out, nil
 }
 
@@ -93,6 +144,31 @@ func stringList(v any) []string {
 		}
 	}
 	return out
+}
+
+func decodeLocalCompatiblePrinters(row map[string]any) error {
+	raw, ok := row["compatible_printers"]
+	if !ok || raw == nil {
+		return nil
+	}
+	if _, ok := raw.([]any); ok {
+		return nil
+	}
+	encoded, ok := raw.(string)
+	if !ok {
+		return fmt.Errorf("invalid compatible_printers representation")
+	}
+	var values []any
+	if err := json.Unmarshal([]byte(encoded), &values); err != nil {
+		return fmt.Errorf("invalid compatible_printers JSON: %w", err)
+	}
+	for _, value := range values {
+		if _, ok := value.(string); !ok {
+			return fmt.Errorf("invalid compatible_printers entry")
+		}
+	}
+	row["compatible_printers"] = values
+	return nil
 }
 
 func nozzleOf(printer string) string {

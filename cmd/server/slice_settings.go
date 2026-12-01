@@ -14,14 +14,18 @@ func projectSliceBedType(settings []byte) (string, error) {
 	if err := json.Unmarshal(settings, &cfg); err != nil {
 		return "", fmt.Errorf("invalid embedded project bed type: %w", err)
 	}
-	switch cfg.BedType {
+	return normalizeSliceBedType(cfg.BedType)
+}
+
+func normalizeSliceBedType(value string) (string, error) {
+	switch value {
 	case "", "Cool Plate", "Engineering Plate", "High Temp Plate", "Textured PEI Plate", "Supertack Plate", "Textured Cool Plate":
-		return cfg.BedType, nil
+		return value, nil
 	case "Smooth PEI Plate":
 		return "High Temp Plate", nil
 	case "Cool Plate (SuperTack)":
 		return "Supertack Plate", nil
 	default:
-		return "", fmt.Errorf("project bed type %q is not supported by the BamBuddy slicing API", cfg.BedType)
+		return "", fmt.Errorf("bed type %q is not supported by the BamBuddy slicing API", value)
 	}
 }

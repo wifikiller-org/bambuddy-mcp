@@ -38,30 +38,32 @@ type filamentRule struct {
 // temperatures use 500 °C instead of the internal 1500 °C limit; flow ratio
 // and speeds without an upstream minimum or maximum use the bounds listed here.
 var filamentRules = map[string]filamentRule{
-	"nozzle_temperature":                 {unit: "°C", min: 0, max: 500, integer: true},
-	"nozzle_temperature_initial_layer":   {unit: "°C", min: 0, max: 500, integer: true},
-	"cool_plate_temp":                    {unit: "°C", min: 0, max: 120, integer: true},
-	"cool_plate_temp_initial_layer":      {unit: "°C", min: 0, max: 120, integer: true},
-	"eng_plate_temp":                     {unit: "°C", min: 0, max: 120, integer: true},
-	"eng_plate_temp_initial_layer":       {unit: "°C", min: 0, max: 120, integer: true},
-	"hot_plate_temp":                     {unit: "°C", min: 0, max: 120, integer: true},
-	"hot_plate_temp_initial_layer":       {unit: "°C", min: 0, max: 120, integer: true},
-	"textured_plate_temp":                {unit: "°C", min: 0, max: 120, integer: true},
-	"textured_plate_temp_initial_layer":  {unit: "°C", min: 0, max: 120, integer: true},
-	"supertack_plate_temp":               {unit: "°C", min: 0, max: 120, integer: true},
-	"supertack_plate_temp_initial_layer": {unit: "°C", min: 0, max: 120, integer: true},
-	"filament_max_volumetric_speed":      {unit: "mm³/s", min: 0, max: 200},
-	"filament_flow_ratio":                {min: 0.01, max: 2},
-	"fan_min_speed":                      {unit: "%", min: 0, max: 100, integer: true},
-	"fan_max_speed":                      {unit: "%", min: 0, max: 100, integer: true},
-	"overhang_fan_speed":                 {unit: "%", min: 0, max: 100, integer: true},
-	"overhang_fan_threshold":             {choices: "0% 10% 25% 50% 75% 95%"},
-	"enable_overhang_bridge_fan":         {boolean: true},
-	"close_fan_the_first_x_layers":       {unit: "layers", min: 0, max: 100000, integer: true},
-	"full_fan_speed_layer":               {unit: "layer", min: 0, max: 100000, integer: true},
-	"slow_down_for_layer_cooling":        {boolean: true},
-	"slow_down_layer_time":               {unit: "s", min: 0, max: 1000, integer: true},
-	"slow_down_min_speed":                {unit: "mm/s", min: 0, max: 1000},
+	"nozzle_temperature":                     {unit: "°C", min: 0, max: 500, integer: true},
+	"nozzle_temperature_initial_layer":       {unit: "°C", min: 0, max: 500, integer: true},
+	"cool_plate_temp":                        {unit: "°C", min: 0, max: 120, integer: true},
+	"cool_plate_temp_initial_layer":          {unit: "°C", min: 0, max: 120, integer: true},
+	"eng_plate_temp":                         {unit: "°C", min: 0, max: 120, integer: true},
+	"eng_plate_temp_initial_layer":           {unit: "°C", min: 0, max: 120, integer: true},
+	"hot_plate_temp":                         {unit: "°C", min: 0, max: 120, integer: true},
+	"hot_plate_temp_initial_layer":           {unit: "°C", min: 0, max: 120, integer: true},
+	"textured_plate_temp":                    {unit: "°C", min: 0, max: 120, integer: true},
+	"textured_plate_temp_initial_layer":      {unit: "°C", min: 0, max: 120, integer: true},
+	"textured_cool_plate_temp":               {unit: "°C", min: 0, max: 120, integer: true},
+	"textured_cool_plate_temp_initial_layer": {unit: "°C", min: 0, max: 120, integer: true},
+	"supertack_plate_temp":                   {unit: "°C", min: 0, max: 120, integer: true},
+	"supertack_plate_temp_initial_layer":     {unit: "°C", min: 0, max: 120, integer: true},
+	"filament_max_volumetric_speed":          {unit: "mm³/s", min: 0, max: 200},
+	"filament_flow_ratio":                    {min: 0.01, max: 2},
+	"fan_min_speed":                          {unit: "%", min: 0, max: 100, integer: true},
+	"fan_max_speed":                          {unit: "%", min: 0, max: 100, integer: true},
+	"overhang_fan_speed":                     {unit: "%", min: 0, max: 100, integer: true},
+	"overhang_fan_threshold":                 {choices: "0% 10% 25% 50% 75% 95%"},
+	"enable_overhang_bridge_fan":             {boolean: true},
+	"close_fan_the_first_x_layers":           {unit: "layers", min: 0, max: 100000, integer: true},
+	"full_fan_speed_layer":                   {unit: "layer", min: 0, max: 100000, integer: true},
+	"slow_down_for_layer_cooling":            {boolean: true},
+	"slow_down_layer_time":                   {unit: "s", min: 0, max: 1000, integer: true},
+	"slow_down_min_speed":                    {unit: "mm/s", min: 0, max: 1000},
 }
 
 // Bambu indexes these per filament and extruder variant through
@@ -84,7 +86,9 @@ func FilamentSettingKeys() []string {
 	return keys
 }
 
-func encodeFilamentValue(key string, raw json.RawMessage) (string, error) {
+// EncodeFilamentSetting validates and converts one typed filament value to the
+// string representation used in Bambu profile JSON.
+func EncodeFilamentSetting(key string, raw json.RawMessage) (string, error) {
 	r, ok := filamentRules[key]
 	if !ok {
 		if IsProcessSetting(key) {
@@ -183,7 +187,7 @@ func ApplyFilamentChanges(cfg map[string]json.RawMessage, changes []FilamentChan
 		if err != nil {
 			return nil, nil, err
 		}
-		value, err := encodeFilamentValue(change.Key, raw)
+		value, err := EncodeFilamentSetting(change.Key, raw)
 		if err != nil {
 			return nil, nil, err
 		}

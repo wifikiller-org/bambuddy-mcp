@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -95,7 +97,9 @@ func TestFilamentCloneAndPatch(t *testing.T) {
 					if saved != nil {
 						return saved, nil
 					}
-					return map[string]any{"id": float64(7), "name": "Source", "preset_type": "filament", "setting": map[string]any{"inherits": "Parent", "version": "2", "setting_id": "P7"}}, nil
+					stored := maps.Clone(base)
+					stored["inherits"], stored["version"], stored["setting_id"] = "", "2", "P7"
+					return map[string]any{"id": float64(7), "name": "Source", "preset_type": "filament", "setting": stored}, nil
 				case path == "/slicer/presets":
 					return map[string]any{tc.source: map[string]any{"filament": []any{map[string]any{"id": "4", "name": "Source"}}}}, nil
 				case strings.HasPrefix(path, "/slicer/preset-values?"):
@@ -134,7 +138,7 @@ func TestFilamentCloneAndPatch(t *testing.T) {
 					t.Errorf("saved clone from = %v, want system", setting["from"])
 				}
 				if tc.patch && (setting["inherits"] != "" || setting["version"] != "2" || setting["setting_id"] != "P7") {
-					t.Errorf("patch must flatten inheritance and preserve identity: %v", setting)
+					t.Errorf("patch must preserve stored inheritance and identity: %v", setting)
 				}
 				for key, want := range map[string]string{"filament_flow_ratio": "0.96", "hot_plate_temp": "60", "textured_plate_temp": "70", "textured_plate_temp_initial_layer": "75"} {
 					if setting[key].([]any)[0] != want {
@@ -148,7 +152,7 @@ func TestFilamentCloneAndPatch(t *testing.T) {
 
 func TestFilamentPatchRejectsInvalidValues(t *testing.T) {
 	base := map[string]any{"textured_plate_temp": []any{"60"}}
-	for _, encoded := range []string{`{"textured_plate_temp":75}`, `{"textured_plate_temp":[75]}`, `{"textured_plate_temp":["75","75"]}`, `{"textured_plate_temp":["NaN"]}`, `{"textured_plate_temp":["151"]}`, `{"textured_plate_temp":["75.5"]}`, `{"name":"replacement"}`} {
+	for _, encoded := range []string{`{"textured_plate_temp":["75","75"]}`, `{"textured_plate_temp":["NaN"]}`, `{"textured_plate_temp":["151"]}`, `{"textured_plate_temp":["75.5"]}`, `{"textured_plate_temp":true}`, `{"name":"replacement"}`} {
 		var changes map[string]any
 		if err := json.Unmarshal([]byte(encoded), &changes); err != nil {
 			t.Fatal(err)
@@ -156,6 +160,84 @@ func TestFilamentPatchRejectsInvalidValues(t *testing.T) {
 		if _, _, err := changedFilament(base, changes); err == nil {
 			t.Errorf("accepted %s", encoded)
 		}
+	}
+}
+
+func TestPatchLocalFilamentUsesStoredSettingsWithoutSlicerResolution(t *testing.T) {
+	stored := map[string]any{
+		"id": float64(3), "name": "SUNLU PETG", "preset_type": "filament",
+		"setting": map[string]any{
+			"overhang_fan_speed": []any{"90"}, "filament_flow_ratio": []any{"0.96"},
+			"textured_plate_temp": []any{"70"}, "textured_plate_temp_initial_layer": []any{"75"},
+			"setting_id": "PETG3", "inherits": "",
+		},
+	}
+	writes := 0
+	client := profileClientFunc(func(_ context.Context, method, path string, input any) (any, error) {
+		if strings.HasPrefix(path, "/slicer/preset-values") {
+			t.Fatal("local patch attempted unsupported filament resolution")
+		}
+		if method == "GET" && path == "/local-presets/3" {
+			return stored, nil
+		}
+		if method == "PUT" && path == "/local-presets/3" {
+			writes++
+			payload := input.(map[string]any)
+			setting := payload["setting"].(map[string]any)
+			stored["setting"] = setting
+			return stored, nil
+		}
+		t.Fatalf("unexpected %s %s", method, path)
+		return nil, nil
+	})
+	preview, err := patchFilament(context.Background(), client, PatchFilamentInput{ID: 3, Changes: map[string]any{"overhang_fan_speed": 60}, DryRun: true})
+	if err != nil || writes != 0 || preview.(map[string]any)["settings_source"] != "stored_local_preset" {
+		t.Fatalf("preview=%v err=%v writes=%d", preview, err, writes)
+	}
+	got, err := patchFilament(context.Background(), client, PatchFilamentInput{ID: 3, Changes: map[string]any{"overhang_fan_speed": 60}})
+	if err != nil || writes != 1 {
+		t.Fatalf("patch=%v err=%v writes=%d", got, err, writes)
+	}
+	setting := stored["setting"].(map[string]any)
+	if !reflect.DeepEqual(setting["overhang_fan_speed"], []any{"60"}) ||
+		!reflect.DeepEqual(setting["filament_flow_ratio"], []any{"0.96"}) ||
+		!reflect.DeepEqual(setting["textured_plate_temp"], []any{"70"}) ||
+		setting["setting_id"] != "PETG3" || setting["inherits"] != "" {
+		t.Fatalf("stored settings not preserved: %v", setting)
+	}
+}
+
+func TestPatchLocalFilamentRejectsInheritedSnapshot(t *testing.T) {
+	writes := 0
+	client := profileClientFunc(func(_ context.Context, method, _ string, _ any) (any, error) {
+		if method != "GET" {
+			writes++
+		}
+		return map[string]any{
+			"id": float64(3), "name": "Inherited PETG", "preset_type": "filament",
+			"setting": map[string]any{"inherits": "Bambu PETG", "overhang_fan_speed": []any{"90"}},
+		}, nil
+	})
+	for _, dry := range []bool{true, false} {
+		_, err := patchFilament(context.Background(), client, PatchFilamentInput{ID: 3, Changes: map[string]any{"overhang_fan_speed": 60}, DryRun: dry})
+		if err == nil || !strings.Contains(err.Error(), "exact-replacement") || writes != 0 {
+			t.Fatalf("dry=%v err=%v writes=%d", dry, err, writes)
+		}
+	}
+}
+
+func TestChangedFilamentRetainsLegacyProfileKeys(t *testing.T) {
+	base := map[string]any{
+		"pressure_advance": []any{"0.03"}, "nozzle_temperature_range_low": []any{"230"},
+		"additional_cooling_fan_speed": []any{"20"}, "filament_retraction_length": []any{"0.8"},
+	}
+	next, diff, err := changedFilament(base, map[string]any{
+		"pressure_advance": 0.04, "nozzle_temperature_range_low": 235,
+		"additional_cooling_fan_speed": 25, "filament_retraction_length": 0.9,
+	})
+	if err != nil || len(diff) != 4 || !reflect.DeepEqual(next["pressure_advance"], []any{"0.04"}) ||
+		!reflect.DeepEqual(next["filament_retraction_length"], []any{"0.9"}) {
+		t.Fatalf("next=%v diff=%v err=%v", next, diff, err)
 	}
 }
 

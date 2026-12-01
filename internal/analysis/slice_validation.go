@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -21,19 +22,22 @@ type SliceExpectation struct {
 }
 
 type SliceValidation struct {
-	State                 string                              `json:"state"`
-	ExpectedPlates        []int                               `json:"expected_plates"`
-	ExpectedSliced        []int                               `json:"expected_sliced_plates"`
-	ReportedSliced        []int                               `json:"reported_sliced_plates"`
-	Failures              []string                            `json:"failures"`
-	Unknown               []string                            `json:"unknown"`
-	GCodeTemperatures     map[int]map[string][]float64        `json:"gcode_temperature_commands,omitempty"`
-	SourceObjectOverrides map[string]map[string]string        `json:"source_object_overrides,omitempty"`
-	ResultObjectOverrides map[string]map[string]string        `json:"result_object_overrides,omitempty"`
-	Parameters            map[string]ParameterDelta           `json:"parameters,omitempty"`
-	SlicedObjects         map[int][]SlicedObject              `json:"sliced_objects,omitempty"`
-	GCodeConfig           map[int]map[string]GCodeConfigCheck `json:"gcode_config,omitempty"`
-	Evidence              map[string]string                   `json:"additional_evidence,omitempty"`
+	State                   string                              `json:"state"`
+	ExpectedPlates          []int                               `json:"expected_plates"`
+	ExpectedSliced          []int                               `json:"expected_sliced_plates"`
+	ReportedSliced          []int                               `json:"reported_sliced_plates"`
+	Failures                []string                            `json:"failures"`
+	Unknown                 []string                            `json:"unknown"`
+	DesiredBedType          string                              `json:"desired_bed_type,omitempty"`
+	ActualBedTypes          map[int]string                      `json:"actual_bed_types,omitempty"`
+	ExpectedBedTemperatures map[string][]float64                `json:"expected_bed_temperatures,omitempty"`
+	GCodeTemperatures       map[int]map[string][]float64        `json:"gcode_temperature_commands,omitempty"`
+	SourceObjectOverrides   map[string]map[string]string        `json:"source_object_overrides,omitempty"`
+	ResultObjectOverrides   map[string]map[string]string        `json:"result_object_overrides,omitempty"`
+	Parameters              map[string]ParameterDelta           `json:"parameters,omitempty"`
+	SlicedObjects           map[int][]SlicedObject              `json:"sliced_objects,omitempty"`
+	GCodeConfig             map[int]map[string]GCodeConfigCheck `json:"gcode_config,omitempty"`
+	Evidence                map[string]string                   `json:"additional_evidence,omitempty"`
 }
 
 type SlicedObject struct {
@@ -309,6 +313,7 @@ var gcodeConfigKeys = []string{
 	"close_fan_the_first_x_layers", "full_fan_speed_layer", "slow_down_for_layer_cooling", "slow_down_layer_time", "slow_down_min_speed",
 	"nozzle_temperature", "nozzle_temperature_initial_layer", "cool_plate_temp", "cool_plate_temp_initial_layer", "eng_plate_temp",
 	"eng_plate_temp_initial_layer", "hot_plate_temp", "hot_plate_temp_initial_layer", "textured_plate_temp", "textured_plate_temp_initial_layer",
+	"textured_cool_plate_temp", "textured_cool_plate_temp_initial_layer",
 	"supertack_plate_temp", "supertack_plate_temp_initial_layer", "filament_max_volumetric_speed", "filament_flow_ratio",
 	"curr_bed_type", "filament_settings_id", "print_settings_id", "printer_settings_id",
 }
@@ -416,28 +421,73 @@ func configText(raw json.RawMessage) string {
 	}
 	var list []string
 	if json.Unmarshal(raw, &list) == nil {
-		return strings.Join(list, ",")
+		return string(raw)
 	}
 	return string(raw)
 }
 
 func sameConfigValue(a, b string) bool {
-	x, y := strings.Split(a, ","), strings.Split(b, ",")
-	if len(x) != len(y) {
-		return a == b
-	}
-	for i := range x {
-		p, q := strings.Trim(strings.TrimSpace(x[i]), `"`), strings.Trim(strings.TrimSpace(y[i]), `"`)
-		if p == q {
-			continue
+	x, xList := configValueList(a)
+	y, yList := configValueList(b)
+	if xList || yList {
+		if xList && len(x) == 1 && !yList {
+			return sameConfigScalar(x[0], b)
 		}
-		m, e1 := strconv.ParseFloat(strings.TrimSuffix(p, "%"), 64)
-		n, e2 := strconv.ParseFloat(strings.TrimSuffix(q, "%"), 64)
-		if e1 != nil || e2 != nil || strings.HasSuffix(p, "%") != strings.HasSuffix(q, "%") || math.Abs(m-n) > 1e-9 {
+		if yList && len(y) == 1 && !xList {
+			return sameConfigScalar(a, y[0])
+		}
+		if !xList || !yList || len(x) != len(y) {
 			return false
 		}
+		return slices.EqualFunc(x, y, sameConfigScalar)
 	}
-	return true
+	return sameConfigScalar(a, b)
+}
+
+func configValueList(value string) ([]string, bool) {
+	value = strings.TrimSpace(value)
+	var list []string
+	if strings.HasPrefix(value, "[") && json.Unmarshal([]byte(value), &list) == nil {
+		return list, true
+	}
+	var out []string
+	start, quoted, escaped := 0, false, false
+	for i, r := range value {
+		switch {
+		case escaped:
+			escaped = false
+		case quoted && r == '\\':
+			escaped = true
+		case r == '"':
+			quoted = !quoted
+		case !quoted && (r == ',' || r == ';'):
+			out = append(out, strings.TrimSpace(value[start:i]))
+			start = i + 1
+		}
+	}
+	if len(out) == 0 {
+		return nil, false
+	}
+	out = append(out, strings.TrimSpace(value[start:]))
+	return out, true
+}
+
+func sameConfigScalar(a, b string) bool {
+	decode := func(value string) string {
+		value = strings.TrimSpace(value)
+		var s string
+		if json.Unmarshal([]byte(value), &s) == nil {
+			return s
+		}
+		return strings.Trim(value, `"`)
+	}
+	p, q := decode(a), decode(b)
+	if p == q {
+		return true
+	}
+	m, e1 := strconv.ParseFloat(strings.TrimSuffix(p, "%"), 64)
+	n, e2 := strconv.ParseFloat(strings.TrimSuffix(q, "%"), 64)
+	return e1 == nil && e2 == nil && strings.HasSuffix(p, "%") == strings.HasSuffix(q, "%") && math.Abs(m-n) <= 1e-9
 }
 
 func compareSliceOccupancy(source, result *SliceExpectation, out *SliceValidation) {
@@ -601,6 +651,7 @@ func CompareSliceParameters(source, result map[string]json.RawMessage) map[strin
 	for _, key := range []string{
 		"curr_bed_type", "cool_plate_temp", "cool_plate_temp_initial_layer", "eng_plate_temp", "eng_plate_temp_initial_layer",
 		"hot_plate_temp", "hot_plate_temp_initial_layer", "textured_plate_temp", "textured_plate_temp_initial_layer",
+		"textured_cool_plate_temp", "textured_cool_plate_temp_initial_layer",
 		"nozzle_temperature", "nozzle_temperature_initial_layer", "filament_flow_ratio", "filament_max_volumetric_speed",
 		"fan_min_speed", "fan_max_speed", "overhang_fan_speed", "close_fan_the_first_x_layers", "slow_down_for_layer_cooling",
 		"filament_retraction_length", "filament_retraction_speed", "retraction_length", "retraction_speed",

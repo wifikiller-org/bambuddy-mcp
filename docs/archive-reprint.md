@@ -20,6 +20,9 @@ All routes are read-only except the existing verified library upload. Sources:
 | `create_editable_project` | POST `/library/files?folder_id=` plus readback | Library upload | Existing verified upload path. |
 | Process profile tools | GET `/slicer/presets`, `/slicer/preset-values?slot=process`, `/local-presets/{id}`; POST/PUT/DELETE `/local-presets/` | Library upload (values); `settings:update` (writes) | API keys cannot hold `settings:update` in 1.3.2. |
 
+From 0.14.1, listing also reads `/local-presets/` summaries to keep numeric
+local process IDs available if the unified catalog omits or lags them.
+
 ID namespaces are never mixed: `archive_id` is a print archive, `library`
 `source_id` is a library file, `slice_model` returns a slice job ID, and
 `object_id`/`instance_id` are only valid for the exact file (and SHA-256) they

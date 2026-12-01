@@ -58,12 +58,29 @@ supporting BamBuddy release and the actual sidecar still needs verification.
 
 Clone selects an exact ID and snapshots Slicer-effective values. Omit
 compatibility inputs to retain the source's compatibility, or pass an exact
-`compatible_printer` and optionally confirm its `nozzle_diameter`. Patch saves a flattened snapshot of effective values, retains stored profile
-identity metadata and changes supported keys only. Parameter
-validation uses conservative bounds and preserves the source JSON shape.
-Unknown parameter keys or unsupported encodings fail validation. Both
-operations accept `dry_run` and compare effective values after a write.
-The older full-JSON save remains available for existing clients with its
+`compatible_printer` and optionally confirm its `nozzle_diameter`.
+
+`patch_local_filament_profile` deliberately does not call
+`/slicer/preset-values`: BamBuddy 1.3.2 accepts only `slot=process` there.
+It reads the complete stored `setting` from `/local-presets/{id}` and changes
+only requested supported keys. Scalar typed values are encoded into the
+stored Bambu representation; a multi-entry Bambu array must be supplied in
+full. Unknown keys, values and ambiguous multi-entry edits fail before a
+write. Dry run reads but does not write. A real patch keeps the numeric ID,
+name, identity fields, all unchanged settings and external spool
+associations. It sends one PUT and then performs an independent stored
+readback. It never retries an uncertain write.
+
+Stored presets with a non-empty `inherits` value are rejected before dry run
+or write: BamBuddy 1.3.2 resolves the parent during PUT and would persist a
+materialized snapshot beyond the parameters shown by the patch preview.
+Such presets require an upstream exact-replacement endpoint; no write is
+sent by MCP.
+
+Stored local settings and Slicer-resolved settings are separate evidence.
+The patch result identifies `stored_local_preset` as its source. Clone still
+requires upstream filament resolution and depends on a future
+`slot=filament` capability. The older full-JSON save remains available with
 stored-settings readback.
 
 For a new product default, MCP sends an empty calibration list. When

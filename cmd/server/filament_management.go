@@ -2,18 +2,19 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"net/url"
 	"reflect"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/wifikiller-org/bambuddy-mcp/internal/analysis"
 	"github.com/wifikiller-org/bambuddy-mcp/internal/bambuddy"
 )
 
@@ -175,26 +176,36 @@ func getFilament(ctx context.Context, c inventoryClient, source, selector string
 	return result, nil
 }
 
-type filamentBounds struct {
+func changedFilament(base, changes map[string]any) (map[string]any, map[string][2]any, error) {
+	next := maps.Clone(base)
+	diff := make(map[string][2]any, len(changes))
+	for key, value := range changes {
+		prev, exists := base[key]
+		if !exists {
+			return nil, nil, fmt.Errorf("no supported validation rule or source value for filament parameter %q", key)
+		}
+		updated, err := filamentSettingValue(key, prev, value)
+		if err != nil {
+			return nil, nil, err
+		}
+		next[key] = updated
+		if !reflect.DeepEqual(prev, updated) {
+			diff[key] = [2]any{prev, updated}
+		}
+	}
+	return next, diff, nil
+}
+
+type profileFilamentBounds struct {
 	min, max float64
 	integer  bool
 }
 
-var plateTemperature = regexp.MustCompile(`^(textured|hot|cool|eng|supertack)_plate_temp(_initial_layer)?$`)
-var filamentNumerics = map[string]filamentBounds{
-	"nozzle_temperature":                 {0, 500, true},
-	"nozzle_temperature_initial_layer":   {0, 500, true},
+var profileFilamentNumerics = map[string]profileFilamentBounds{
 	"nozzle_temperature_range_low":       {0, 500, true},
 	"nozzle_temperature_range_high":      {0, 500, true},
-	"filament_flow_ratio":                {0.01, 2, false},
 	"pressure_advance":                   {0, 2, false},
-	"filament_max_volumetric_speed":      {0, 100, false},
-	"fan_min_speed":                      {0, 100, true},
-	"fan_max_speed":                      {0, 100, true},
-	"overhang_fan_speed":                 {0, 100, true},
 	"additional_cooling_fan_speed":       {0, 100, true},
-	"close_fan_the_first_x_layers":       {0, 100, true},
-	"full_fan_speed_layer":               {0, 1000, true},
 	"filament_retraction_length":         {0, 30, false},
 	"filament_retraction_speed":          {0, 200, false},
 	"filament_deretraction_speed":        {0, 200, false},
@@ -205,38 +216,86 @@ var filamentNumerics = map[string]filamentBounds{
 	"filament_z_hop":                     {0, 20, false},
 }
 
-func changedFilament(base, changes map[string]any) (map[string]any, map[string][2]any, error) {
-	next := maps.Clone(base)
-	diff := make(map[string][2]any, len(changes))
-	for key, value := range changes {
-		bounds, ok := filamentNumerics[key]
-		if plateTemperature.MatchString(key) {
-			bounds, ok = filamentBounds{0, 150, true}, true
+func filamentSettingValue(key string, previous, input any) (any, error) {
+	encode := func(value any) (string, error) {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return "", err
 		}
-		prev, exists := base[key]
-		if !ok || !exists {
-			return nil, nil, fmt.Errorf("no supported validation rule or source value for filament parameter %q", key)
+		encoded, err := analysis.EncodeFilamentSetting(key, raw)
+		if err == nil {
+			return encoded, nil
 		}
-		values, isArray := value.([]any)
-		if previous, wasArray := prev.([]any); wasArray != isArray || (isArray && (len(previous) != len(values) || len(values) == 0)) {
-			return nil, nil, fmt.Errorf("filament parameter %q must match the source value shape", key)
-		}
-		if !isArray {
-			values = []any{value}
-		}
-		for _, item := range values {
-			s, ok := item.(string)
-			number, err := strconv.ParseFloat(s, 64)
-			if !ok || err != nil || strings.TrimSpace(s) != s || !finite(number) || number < bounds.min || number > bounds.max || (bounds.integer && number != float64(int(number))) {
-				return nil, nil, fmt.Errorf("invalid value for %q: expected numeric string in [%g, %g]", key, bounds.min, bounds.max)
+		sharedErr := err
+		if bounds, ok := profileFilamentNumerics[key]; ok {
+			numberValue := func() (*float64, error) {
+				var number *float64
+				if json.Unmarshal(raw, &number) == nil && number != nil {
+					return number, nil
+				}
+				var text string
+				if json.Unmarshal(raw, &text) != nil {
+					return nil, sharedErr
+				}
+				parsed, parseErr := strconv.ParseFloat(text, 64)
+				if parseErr != nil {
+					return nil, sharedErr
+				}
+				return &parsed, nil
 			}
+			number, numberErr := numberValue()
+			if numberErr != nil {
+				return "", numberErr
+			}
+			if !finite(*number) || *number < bounds.min || *number > bounds.max || bounds.integer && *number != float64(int(*number)) {
+				return "", fmt.Errorf("invalid value for %q: expected a numeric value in [%g, %g]", key, bounds.min, bounds.max)
+			}
+			return strconv.FormatFloat(*number, 'f', -1, 64), nil
 		}
-		next[key] = value
-		if !reflect.DeepEqual(prev, value) {
-			diff[key] = [2]any{prev, value}
+		text, ok := value.(string)
+		if !ok {
+			return "", sharedErr
 		}
+		number, numberErr := strconv.ParseFloat(text, 64)
+		if numberErr != nil {
+			return "", sharedErr
+		}
+		raw, marshalErr := json.Marshal(number)
+		if marshalErr != nil {
+			return "", marshalErr
+		}
+		return analysis.EncodeFilamentSetting(key, raw)
 	}
-	return next, diff, nil
+	switch current := previous.(type) {
+	case []any:
+		if len(current) == 0 {
+			return nil, fmt.Errorf("filament parameter %q has an empty source array", key)
+		}
+		if values, ok := input.([]any); ok {
+			if len(values) != len(current) {
+				return nil, fmt.Errorf("filament parameter %q must contain %d array entries", key, len(current))
+			}
+			out := make([]any, len(values))
+			for i, value := range values {
+				encoded, err := encode(value)
+				if err != nil {
+					return nil, err
+				}
+				out[i] = encoded
+			}
+			return out, nil
+		}
+		if len(current) != 1 {
+			return nil, fmt.Errorf("filament parameter %q has multiple stored entries; provide the complete typed array", key)
+		}
+		encoded, err := encode(input)
+		return []any{encoded}, err
+	case string:
+		encoded, err := encode(input)
+		return encoded, err
+	default:
+		return nil, fmt.Errorf("filament parameter %q has unsupported stored representation %T", key, previous)
+	}
 }
 
 func filamentMaterialValues(values map[string]any) map[string]any {
@@ -359,34 +418,24 @@ func patchFilament(ctx context.Context, c inventoryClient, in PatchFilamentInput
 	if err != nil {
 		return nil, err
 	}
-	id := strconv.Itoa(in.ID)
-	resolved, err := effectiveFilament(ctx, c, "local", id)
+	setting, err := profileObject(row["setting"])
+	if err != nil || len(setting) == 0 {
+		return nil, fmt.Errorf("stored local filament settings unavailable")
+	}
+	if inherits, ok := setting["inherits"].(string); ok && strings.TrimSpace(inherits) != "" {
+		return nil, fmt.Errorf("local filament %d inherits %q; BamBuddy 1.3.2 PUT resolves inherited settings and cannot preserve the stored snapshot exactly; upstream exact-replacement support is required", in.ID, inherits)
+	}
+	next, diff, err := changedFilament(setting, in.Changes)
 	if err != nil {
 		return nil, err
 	}
-	base, _ := profileObject(resolved["values"])
-	next, diff, err := changedFilament(base, in.Changes)
-	if err != nil {
-		return nil, err
-	}
-	result := map[string]any{"id": in.ID, "changes": diff, "dry_run": in.DryRun}
+	result := map[string]any{"id": in.ID, "changes": diff, "dry_run": in.DryRun, "settings_source": "stored_local_preset"}
 	if in.DryRun || len(diff) == 0 {
 		return result, nil
 	}
-	setting, err := profileObject(row["setting"])
-	if err != nil || len(setting) == 0 {
-		return nil, fmt.Errorf("local filament settings unavailable")
-	}
 	name, _ := row["name"].(string)
-	snapshot := filamentMaterialValues(next)
-	maps.Copy(snapshot, pickProfile(setting, []string{"from", "instantiation", "version", "setting_id", "filament_settings_id"}))
-	snapshot["name"] = name
-	snapshot["inherits"] = ""
-	saved, err := saveLocalFilament(ctx, c, LocalFilamentInput{ID: in.ID, Name: name, Setting: snapshot})
+	saved, err := saveLocalFilament(ctx, c, LocalFilamentInput{ID: in.ID, Name: name, Setting: next})
 	if err != nil {
-		return nil, err
-	}
-	if err := verifyEffectiveFilament(ctx, c, id, next); err != nil {
 		return nil, err
 	}
 	result["saved"] = saved
@@ -486,7 +535,7 @@ func registerFilamentChanges(s *mcp.Server, c *bambuddy.Client, mu *sync.Mutex) 
 		v, err := cloneFilament(ctx, c, in)
 		return nil, Output{v}, err
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "patch_local_filament_profile", Description: "Preview or apply supported parameter changes to a local filament by ID, then verify effective readback."}, func(ctx context.Context, _ *mcp.CallToolRequest, in PatchFilamentInput) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "patch_local_filament_profile", Description: "Preview or apply supported parameter changes to stored local filament JSON by numeric ID, then independently verify stored readback; BamBuddy 1.3.2 does not resolve filament values."}, func(ctx context.Context, _ *mcp.CallToolRequest, in PatchFilamentInput) (*mcp.CallToolResult, Output, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		v, err := patchFilament(ctx, c, in)

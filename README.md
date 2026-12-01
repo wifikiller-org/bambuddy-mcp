@@ -262,3 +262,15 @@ result's object labels and G-code configuration. Process profiles can be
 listed, read, compared and checked for compatibility. The release registers
 111 tools. See [archive and reprint workflow](docs/archive-reprint.md) and
 the [acceptance procedure](docs/release-0.14.0.md).
+
+## MCP 0.14.1
+
+Local filament patches use BamBuddy's directly readable stored profile JSON
+instead of the process-only value resolver, preserve unchanged settings and
+verify stored readback. Local process discovery includes direct numeric local
+records. Slicing can record an explicitly desired build-plate type and
+compare selected-profile temperatures with G-code evidence without
+inferring the physically installed plate. See the
+[0.14.1 production acceptance](docs/release-0.14.1.md). BamBuddy 1.3.2 still
+denies local-preset writes to API keys because `settings:update` is not
+grantable to them.
