@@ -9,8 +9,11 @@ anything remotely. TLS and a supported authentication gateway are required
 for remote access. No printer control or Docker socket.
 
 Binary transfer: authenticated POST /files?name=example.3mf with raw 3MF
-body, GET /files/{id}. Maximum 64 MiB each. Example:
+body, GET /files/{id}. Maximum 64 MiB each. Since 0.17.0 the name is required
+and validated, and an optional `expected_sha256` is checked before writing.
+Example:
 curl --fail -H "Authorization: Bearer $MCP_TOKEN" --data-binary @example.3mf 'http://localhost:8080/files?name=example.3mf'
+For local clients see [Local LAN access](local-lan-access.md#local-3mf-transfer).
 The ChatGPT attachment-to-server bridge is not implemented; these endpoints
 are a manual/client-side transport, not proof of automatic ChatGPT upload.
 
@@ -158,6 +161,21 @@ Use the same image workflow, Portainer stack, API key and MCP bearer.
 
 No new environment variable, key or volume is required. Follow the
 [0.14.0 acceptance procedure](releases/release-0.14.0.md).
+
+## MCP 0.17.0
+
+Use the same image workflow, Portainer stack, API key and MCP bearer. The
+tool catalog (122 tools) and permissions are unchanged.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `MCP_MAX_CONCURRENT_REQUESTS` | `2` | Simultaneous HTTP requests (1–16); excess requests get `429`. Use `4` when the tunnel (2 requests) and LAN clients share the instance, and raise `mem_limit` accordingly. |
+| `MCP_SLICE_STATE_FILE` | unset | Existing journal option. The directory must now be writable at startup. |
+
+The image provides `/state` owned by UID/GID 65532. Direct LAN access, the
+local HTTPS route, client setup and rollback are described in
+[Local LAN access](local-lan-access.md). Follow the
+[0.17.0 acceptance procedure](releases/release-0.17.0.md).
 
 ## Server and hardware diagnostics
 

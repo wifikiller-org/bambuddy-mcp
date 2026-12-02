@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.17.0
+
+[Release notes and acceptance](docs/releases/release-0.17.0.md).
+
+- Add `MCP_MAX_CONCURRENT_REQUESTS` (default 2, 1–16) for sharing the single
+  instance between the ChatGPT tunnel and local LAN clients.
+- Validate the `POST /files` name, folder, optional `expected_sha256` and 3MF
+  model before writing; return `413` for oversized uploads.
+- Stop at startup when the slice journal directory is not writable; the image
+  provides `/state` owned by the runtime user.
+- Document direct LAN and local HTTPS access, Codex, VS Code and Claude Code
+  configuration, and local 3MF transfer.
+- The server registers 122 tools.
+
 ## 0.16.0
 
 [Release notes and acceptance](docs/releases/release-0.16.0.md).

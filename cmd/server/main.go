@@ -4,12 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"net/url"
 	"os"
-	"strconv"
 	"sync"
 	"time"
 
@@ -68,37 +66,14 @@ func main() {
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", handler)
 	// Explicit authenticated binary transfer, independent of MCP tool result size.
-	mux.HandleFunc("POST /files", func(w http.ResponseWriter, r *http.Request) {
-		b, e := readLimited(w, r)
-		if e != nil {
-			http.Error(w, "invalid upload", 400)
-			return
-		}
-		name := r.URL.Query().Get("name")
-		if _, e = analysis.Member(b, "[Content_Types].xml", 1<<20); e != nil {
-			http.Error(w, "invalid 3MF", 400)
-			return
-		}
-		var folder *int
-		if r.URL.Query().Has("folder_id") {
-			id, err := strconv.Atoi(r.URL.Query().Get("folder_id"))
-			if err != nil || id < 1 {
-				http.Error(w, "invalid folder ID", http.StatusBadRequest)
-				return
-			}
-			folder = &id
-		}
-		v, e := uploadVerified(r.Context(), c, 0, name, b, folder)
-		if e != nil {
-			http.Error(w, e.Error(), http.StatusBadGateway)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(v)
-	})
+	mux.HandleFunc("POST /files", func(w http.ResponseWriter, r *http.Request) { serveUpload(c, w, r) })
 	mux.HandleFunc("GET /files/{id}", func(w http.ResponseWriter, r *http.Request) { serveExport(c, w, r) })
 	registerNativeProjectDownloads(mux, c)
-	outer := protect(mux, token)
+	limit, e := concurrencyLimit(os.Getenv("MCP_MAX_CONCURRENT_REQUESTS"))
+	if e != nil {
+		log.Fatal(e)
+	}
+	outer := protectWithLimit(mux, token, limit)
 	addr := os.Getenv("LISTEN_ADDR")
 	if addr == "" {
 		addr = ":8080"
@@ -279,9 +254,4 @@ func projectSettings(b []byte) (map[string]json.RawMessage, error) {
 	var v map[string]json.RawMessage
 	e = json.Unmarshal(p, &v)
 	return v, e
-}
-func readLimited(w http.ResponseWriter, r *http.Request) ([]byte, error) {
-	r.Body = http.MaxBytesReader(w, r.Body, bambuddy.MaxFile)
-	defer r.Body.Close()
-	return io.ReadAll(r.Body)
 }

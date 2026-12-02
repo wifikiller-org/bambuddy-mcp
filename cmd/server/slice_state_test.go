@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -160,5 +161,26 @@ func TestUncertainSliceSubmissionStaysBlockedAfterRestart(t *testing.T) {
 	}
 	if posts.Load() != 1 {
 		t.Fatalf("uncertain write retried, posts=%d", posts.Load())
+	}
+}
+
+func TestSliceStateDirectoryMustBeWritableAtStartup(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permissions")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o700)
+	if _, err := loadSliceGate(filepath.Join(dir, "slice-jobs.json")); err == nil || !strings.Contains(err.Error(), "not writable") {
+		t.Fatalf("read-only state directory accepted: %v", err)
+	}
+	os.Chmod(dir, 0o700)
+	if _, err := loadSliceGate(filepath.Join(dir, "slice-jobs.json")); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Fatalf("probe left %d entries", len(entries))
 	}
 }

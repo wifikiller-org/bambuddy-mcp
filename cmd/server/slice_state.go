@@ -48,6 +48,13 @@ func loadSliceGate(path string) (*sliceGate, error) {
 	if err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("slice state directory is unavailable")
 	}
+	// Fail at startup instead of at the first slice submission.
+	probe, err := os.CreateTemp(filepath.Dir(path), ".slice-state-probe-")
+	if err != nil {
+		return nil, fmt.Errorf("slice state directory is not writable: %w", err)
+	}
+	probe.Close()
+	os.Remove(probe.Name())
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return g, nil

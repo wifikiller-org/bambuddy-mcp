@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"fmt"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -110,8 +111,30 @@ func (g *sliceGate) submit(ctx context.Context, c *bambuddy.Client, source int, 
 	return v, nil
 }
 
+const (
+	defaultConcurrentRequests = 2
+	maxConcurrentRequests     = 16
+)
+
+// concurrencyLimit parses MCP_MAX_CONCURRENT_REQUESTS. Every slot may hold a
+// 64 MiB transfer in memory, so the range is bounded.
+func concurrencyLimit(raw string) (int, error) {
+	if raw == "" {
+		return defaultConcurrentRequests, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > maxConcurrentRequests {
+		return 0, fmt.Errorf("MCP_MAX_CONCURRENT_REQUESTS must be an integer between 1 and %d", maxConcurrentRequests)
+	}
+	return n, nil
+}
+
 func protect(next http.Handler, token string) http.Handler {
-	slots := make(chan struct{}, 2)
+	return protectWithLimit(next, token, defaultConcurrentRequests)
+}
+
+func protectWithLimit(next http.Handler, token string, limit int) http.Handler {
+	slots := make(chan struct{}, limit)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
 			w.Header().Set("WWW-Authenticate", "Bearer")
@@ -129,11 +152,11 @@ func protect(next http.Handler, token string) http.Handler {
 			http.Error(w, "busy", http.StatusTooManyRequests)
 			return
 		}
-		limit := int64(1 << 20)
+		bodyLimit := int64(1 << 20)
 		if r.URL.Path == "/files" && r.Method == "POST" {
-			limit = bambuddy.MaxFile
+			bodyLimit = bambuddy.MaxFile
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, limit)
+		r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
 		next.ServeHTTP(w, r)
 	})
 }

@@ -39,6 +39,7 @@ version, tool inventory and upstream read probes.
 | --- | --- |
 | Development and checks | [Development](docs/development.md) |
 | Deployment, authentication and diagnostics | [Deployment](docs/deployment.md) |
+| LAN clients (Codex, VS Code, Claude Code), local HTTPS and 3MF transfer | [Local LAN access](docs/local-lan-access.md) |
 | MCP tool reference | [Tools](docs/mcp-tools.md) |
 | Library, 3MF editing and slicing | [3MF workflows](docs/3mf-workflows.md) |
 | Managed project/version folders | [Folder layout](docs/library-folders.md) |
