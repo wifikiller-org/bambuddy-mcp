@@ -1,5 +1,27 @@
 # BamBuddy upstream API changes
 
+## Native suppliers and purchase cost (BamBuddy 1.3.2)
+
+| Route | Native behavior and MCP use |
+|---|---|
+| `GET /api/v1/inventory/suppliers` | Master list with reference counts spanning both inventories, without an archive filter. No separate master detail GET; MCP matches an exact ID in this list. |
+| `POST /api/v1/inventory/suppliers` | Create master. Native case-normalized name uniqueness also protects against concurrent duplicates. |
+| `PATCH /api/v1/inventory/suppliers/{supplier_id}` | Update explicitly supplied master fields. |
+| `DELETE /api/v1/inventory/suppliers/{supplier_id}` | Upstream checks references; MCP sends DELETE only when list readback shows zero references, including archived spools. |
+| `GET /api/v1/inventory/spools/{spool_id}` | Read nested `suppliers` and protected spool fields. No separate supplier-link GET. |
+| `PUT /api/v1/inventory/spools/{spool_id}/suppliers` | Replaces the entire link set and may regenerate link IDs. MCP rechecks the previous set and verifies all retained fields by supplier ID. |
+| `PATCH /api/v1/inventory/spools/{spool_id}` | Update only `cost_per_kg`; never send weight or note fields. |
+| `GET /api/v1/inventory/spools/{spool_id}/filament-presets` | Independently verify stored per-printer overrides remain unchanged. |
+
+Reads require Read Status and writes require Manage Inventory on the same
+key. See the FastAPI [route declarations](https://github.com/maziggy/bambuddy/blob/v1.3.2/backend/app/api/routes/inventory.py#L837),
+[supplier OpenAPI models](https://github.com/maziggy/bambuddy/blob/v1.3.2/backend/app/schemas/supplier.py),
+and [spool OpenAPI models](https://github.com/maziggy/bambuddy/blob/v1.3.2/backend/app/schemas/spool.py#L181).
+`quoted_price_per_kg` is independent of `cost_per_kg`, the spool's cost
+basis. These writes do not edit usage events or their recorded costs.
+BamBuddy groups usage by the current purchase-source link, so changing a
+source can change which supplier historical events are grouped under.
+
 ## Manual native-inventory weighing (BamBuddy 1.3.2)
 
 | Route | Permission and use |

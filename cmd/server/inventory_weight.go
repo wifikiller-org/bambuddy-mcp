@@ -90,7 +90,7 @@ func readSpoolWeight(ctx context.Context, c inventoryClient, id int) (spoolWeigh
 	return spoolWeightState{path: path, row: row, label: label, core: core, used: used, locked: locked}, nil
 }
 
-func spoolWeightPresets(ctx context.Context, c inventoryClient, path string) (map[float64]map[string]any, error) {
+func spoolFilamentPresetSnapshot(ctx context.Context, c inventoryClient, path string) (map[float64]map[string]any, error) {
 	rows, err := readProfileRows(ctx, c, path+"/filament-presets")
 	if err != nil {
 		return nil, err
@@ -148,7 +148,7 @@ func planSpoolWeight(ctx context.Context, c inventoryClient, in SpoolWeightMeasu
 		PreviousRemainingWeight: previous, GrossWeight: in.GrossWeight, CoreWeight: core, AccessoryWeight: accessory,
 		NewRemainingWeight: net, Difference: net - previous, WeightLockedBefore: state.locked,
 	}
-	presets, err := spoolWeightPresets(ctx, c, state.path)
+	presets, err := spoolFilamentPresetSnapshot(ctx, c, state.path)
 	if err != nil {
 		return spoolWeightPlan{}, fmt.Errorf("read spool filament presets before write: %w", err)
 	}
@@ -195,7 +195,7 @@ func applySpoolWeight(ctx context.Context, c inventoryClient, plan spoolWeightPl
 	if !reflect.DeepEqual(beforeMetadata, afterMetadata) {
 		return fmt.Errorf("spool metadata changed during weight update")
 	}
-	presets, err := spoolWeightPresets(ctx, c, plan.path)
+	presets, err := spoolFilamentPresetSnapshot(ctx, c, plan.path)
 	if err != nil {
 		return fmt.Errorf("spool filament preset readback failed: %w", err)
 	}

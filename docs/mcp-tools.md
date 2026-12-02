@@ -1,6 +1,6 @@
 # MCP tools
 
-The 0.15.0 server registers 112 tools. `get_server_info` reports the exact runtime list and count.
+The 0.16.0 server registers 122 tools. `get_server_info` reports the exact runtime list and count.
 
 - `assign_spool_k_profile`
 - `compare_job_report`
@@ -99,6 +99,58 @@ It preflights the entire input before writing. Results retain input order:
 or `not_processed`. A batch is not transactional: verified items are not
 rolled back, and a failed item with an attempted write may already have
 changed. No write is retried automatically.
+
+## Suppliers and purchase prices
+
+These tools use the existing key with Read Status and Manage Inventory
+permissions. They work with native BamBuddy inventory, not Spoolman spool IDs.
+
+| Tool | Inputs and behavior |
+|---|---|
+| `list_suppliers` | List master records with native `spool_count` (includes archived references and Spoolman references). |
+| `get_supplier` | Find one master by exact `id` in the native catalog. |
+| `create_supplier` | Required `name`; optional `website`, `customer_number`, `note`. A duplicate name is rejected with the existing ID. |
+| `update_supplier` | Exact master `id`, plus only fields to change. An empty string clears an optional field. Existing spool links remain attached. |
+| `delete_supplier` | Exact master `id`, optional `dry_run`. Only an unreferenced supplier may be deleted. No links or spools are removed by MCP. |
+| `list_spool_suppliers` | Exact spool `id`; returns full native link records, including for archived spools. |
+| `assign_spool_supplier` | Exact `spool_id` and `supplier_id`, plus optional link or price data. Adds or updates the link; identical requests do not rewrite it. |
+| `update_spool_supplier` | Same input as assign, but the link must already exist. |
+| `remove_spool_supplier` | Exact `spool_id` and `supplier_id`. Removes only that link; leaves both master and spool, including the spool's existing cost. |
+| `assign_spool_suppliers_batch` | `spools` contains 1–32 assign inputs with distinct spool IDs. Optional top-level `dry_run`. |
+
+Link fields are `supplier_article_number`, `quoted_price_per_kg` (a
+comparison quote in EUR/kg, **not** an actual purchase price),
+`clear_quoted_price`, and `is_purchase_source`. Only one link can mark a
+purchase source. To change it, explicitly demote or remove the old link
+first; the tool never implicitly demotes another supplier. An empty
+article number clears it. Archived spools cannot be changed.
+
+For the actual cost, set `is_purchase_source: true` on the confirmed
+supplier (or reuse the existing purchase source) and send
+`gross_purchase_price_eur` as a decimal string, for example `"14.99"`.
+Use only a documented per-spool EUR gross amount including charged VAT and
+item discounts. Do not send net prices, guess a price, add shipping, or
+allocate order discounts without a documented allocation. Omit the field
+if unknown; this preserves the existing `cost_per_kg`. No VAT is inferred
+or added by the server. A purchase price requires positive nominal fill;
+zero nominal fill does not block link-only changes.
+
+The tool divides the amount by original `label_weight` in kg and rounds
+half up to two decimals using integer cents: `"14.99"` for 800 g yields
+`18.74` EUR/kg. BamBuddy only stores the numeric `cost_per_kg` without a
+currency tag; configure the inventory display for EUR. It does not store
+the total purchase price, purchase date, invoice number, product link,
+supplier email or country. The MCP does not put those in notes.
+
+Batch dry-run shows planned changes without writing. Mutating batches
+preflight all entries, recheck each spool before writing and stop at the
+first error. Results are ordered: `verified`, `unchanged`, `dry_run`,
+`error` or `not_processed`. A link replacement and a cost patch are distinct
+writes. If only one succeeds, inspect `verified_steps` and `attempted_step`,
+then read current state before retrying. No rollback or automatic retries.
+Do not edit the same records concurrently; BamBuddy has no conditional
+write for these endpoints. A native link replacement can regenerate link
+IDs; identify links by `spool_id` plus `supplier_id`.
 
 ## Slicing and file transfer
 

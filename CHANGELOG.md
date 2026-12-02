@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.16.0
+
+- Add native BamBuddy supplier lookup by ID, listing, creation, updates and
+  reference-guarded deletion with dry-run.
+- Add verified spool supplier assignment, edits and removal, plus a dry-run
+  batch that validates every entry before writing and reports partial results.
+- Accept confirmed gross EUR purchase prices and calculate the spool's
+  `cost_per_kg` from nominal fill weight using integer cents.
+- The server registers 122 tools.
+
 ## 0.15.0
 
 - Allow repeat manual inventory weighing on locked spools. Use BamBuddy's

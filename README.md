@@ -48,6 +48,14 @@ to catch a stale value before writing. A failed batch stops without undoing
 earlier verified updates. Read inventory before retrying any uncertain write.
 See the [weighing tool reference](docs/mcp-tools.md#manual-spool-weighing).
 
+Use `list_suppliers` to find and reuse supplier IDs, and
+`assign_spool_supplier` to record a purchase source, supplier article number
+and optionally the confirmed gross EUR price for one existing spool. Price
+calculations use the original nominal fill, not current stock. Preview
+multiple assignments with `assign_spool_suppliers_batch` and `dry_run: true`.
+No receipts are uploaded and undocumented fields are not written. See the
+[supplier tool reference](docs/mcp-tools.md#suppliers-and-purchase-prices).
+
 For creation, supply the original `label_weight` and `core_weight`, or select
 an approximate `tare_reference` (`bambu-petg` 251 g, `sunlu-gen3` 220 g, or
 `elegoo-petg-pro` 148 g). Matching brand/material/color blocks creation unless
@@ -302,3 +310,9 @@ grantable to them.
 The server registers 112 tools. Refresh the connector's tool catalog and
 check `get_server_info` after deployment. Manual weighing supports locked
 spools and an optional dry-run batch before making inventory changes.
+
+## MCP 0.16.0
+
+The server registers 122 tools, including verified supplier and procurement
+updates for native inventory. Refresh the connector's tool catalog and
+confirm the version and count via `get_server_info` after deployment.
