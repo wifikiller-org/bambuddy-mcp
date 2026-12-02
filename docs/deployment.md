@@ -66,7 +66,7 @@ Use the existing Portainer stack and permissions. The 53 tools retain the
 same permission matrix. Spool-aware slicing uses the existing Library slice
 permission and the supported BamBuddy `bed_type` request field. Import
 integrity checks run before the existing Library upload. Follow the
-[0.10.1 acceptance procedure](release-0.10.1.md).
+[0.10.1 acceptance procedure](releases/release-0.10.1.md).
 
 
 ### Persistent slice journal
@@ -99,7 +99,7 @@ the process-local behavior.
 | Slice and place a result | Existing Library read, upload/slice and applicable move permissions | Persistent slice journal in the single-replica deployment |
 
 Keep the existing BamBuddy key and bearer configuration. Follow the
-[0.11.0 acceptance procedure](release-0.11.0.md).
+[0.11.0 acceptance procedure](releases/release-0.11.0.md).
 
 ## MCP 0.11.1
 
@@ -110,7 +110,7 @@ Keep the existing BamBuddy key and bearer configuration. Follow the
 | Optional resolved preset evidence | Existing Library and local preset read access | Unavailable values are reported explicitly |
 
 Use the same API key and persistent journal mount. See the
-[0.11.1 acceptance procedure](release-0.11.1.md).
+[0.11.1 acceptance procedure](releases/release-0.11.1.md).
 
 ## MCP 0.12.0
 
@@ -126,7 +126,7 @@ Confirm the MCP and BamBuddy versions and the project list/detail probe
 states before considering write checks. The probes report no evidence
 about write permissions.
 
-The [0.12.0 acceptance procedure](release-0.12.0.md) requires separate
+The [0.12.0 acceptance procedure](releases/release-0.12.0.md) requires separate
 authorization before productive writes.
 
 ## MCP 0.12.1
@@ -157,4 +157,19 @@ Use the same image workflow, Portainer stack, API key and MCP bearer.
 | Local process profile writes | `settings:update` | Unavailable to API keys in BamBuddy 1.3.2 |
 
 No new environment variable, key or volume is required. Follow the
-[0.14.0 acceptance procedure](release-0.14.0.md).
+[0.14.0 acceptance procedure](releases/release-0.14.0.md).
+
+## Server and hardware diagnostics
+
+- `get_server_info` describes the built version, exact tool inventory and
+  selected upstream read probes. When the process catalog supplies a preset,
+  a read-only profile-resolution probe checks sidecar reachability. Sidecar
+  version is unknown in BamBuddy 1.3.2.
+- `get_printer_status` reports BamBuddy's connected snapshot by `printer_id`.
+  Offline printers return no live hardware or job values.
+- `get_printer_configuration` reports allowlisted stored hardware properties
+  by `printer_id`. Compare with the live snapshot to confirm installed parts.
+
+For current release deployment checks, use the [release notes](releases/README.md).
+The versioned deployment sections above retain their historical tool counts
+and permission requirements.

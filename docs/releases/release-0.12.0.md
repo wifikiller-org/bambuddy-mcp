@@ -1,5 +1,17 @@
 # BamBuddy MCP 0.12.0 acceptance procedure
 
+## Release summary
+
+Manage native BamBuddy projects, metadata, covers, library links, existing
+print archives, BOM and templates. Create a project with `create_project`,
+edit fields with `update_project`, then attach a cover with `set_project_cover`.
+Link a managed folder containing the version's 3MF files, associate existing
+archives with `add_project_print`, and use `export_project` for JSON or ZIP.
+Check for `state:verified` after every mutation.
+
+The release registers 94 tools. `get_server_info` lists the live catalog and
+reports project read probes. See the [API coverage and examples](../native-project-api.md).
+
 ## Before authorizing writes
 
 1. Review and merge the feature PR. Wait for the main-branch GHCR image and
@@ -12,7 +24,7 @@
    catalog. Resolve any missing or stale entries before proceeding.
 3. Capture the installed BamBuddy OpenAPI from `/openapi.json` using the
    operator's existing approved network access. Compare the relevant
-   routes to the [coverage matrix](native-project-api.md). The MCP server's
+   routes to the [coverage matrix](../native-project-api.md). The MCP server's
    read probes do not verify write permissions.
 4. List existing projects with all pages and record their exact IDs and
    names. Use local notes to store the ID/name snapshot and select a

@@ -1,5 +1,12 @@
 # BamBuddy MCP 0.11.1
 
+MCP checks the project before submitting a slice and validates the result
+archive when the job completes. A technically completed job includes
+`result_validation.state` and records upstream and archive-derived filament
+usage separately. Generator-less Bambu-layout projects can be normalized with
+a previewed, hash-checked version copy before multi-plate slicing.
+The tool inventory stays at 59.
+
 ## Findings
 
 The read-only production comparison reproduced the one-plate export in file

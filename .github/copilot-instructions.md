@@ -3,7 +3,7 @@
 ## Mandatory release notes
 
 Whenever a new minor or major version is created, including `0.x` minor
-releases, create or update `docs/release-<version>.md` and the matching
+releases, create or update `docs/releases/release-<version>.md` and the matching
 `CHANGELOG.md` entry in the same change set as the `VERSION` update.
 Keep both current as the release changes; a version bump alone is not complete.
 

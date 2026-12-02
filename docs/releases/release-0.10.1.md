@@ -1,5 +1,8 @@
 # MCP 0.10.1 slicing and transfer acceptance
 
+Spool-aware slicing forwards the project's global plate type to BamBuddy.
+Export/reimport can check the original byte count and SHA-256 before upload.
+
 Job 3 for library file 35 returned HTTP 400 with “Filaments are not
 compatible with the plate type.” The spool-aware request omitted `bed_type`.
 In BamBuddy 1.3.2 the selected presets drive the profile-mode call and its
@@ -30,7 +33,7 @@ and [Bambu Studio PrintConfig](https://github.com/bambulab/BambuStudio/blob/v02.
 1. After merge, wait for the main workflow to publish the GHCR commit tag.
    Deploy that exact tag in the existing Portainer stack. Keep the current
    BamBuddy API key and MCP bearer credentials. Configure the [persistent
-   slice journal](deployment.md#persistent-slice-journal). Refresh client tools and
+   slice journal](../deployment.md#persistent-slice-journal). Refresh client tools and
    check that `get_server_info` reports 0.10.1 and 53 tools.
 2. Under test project folder 5 export file 7, compare its 21,252 bytes and
    SHA-256 `96c56f777894442ca076c5926ad52060325eaa6edab91d009033b3a1e95dbaa0`,
@@ -55,6 +58,6 @@ and [Bambu Studio PrintConfig](https://github.com/bambulab/BambuStudio/blob/v02.
    BamBuddy before any further write.
 6. For the earlier filament ZIP discrepancy, compare the original archive's
    bytes and digest with the evidence returned by the read-only attachment
-   preview. Follow the [ZIP diagnosis](filament-zip-transport.md) for a mismatch.
+   preview. Follow the [ZIP diagnosis](../filament-zip-transport.md) for a mismatch.
 
 The workflow uses test folders and slicing only.

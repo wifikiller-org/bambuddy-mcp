@@ -1,5 +1,20 @@
 # BamBuddy MCP 0.14.1 production acceptance
 
+## Release summary
+
+Local filament patches use directly readable stored profile JSON instead of
+the process-only value resolver, preserve unchanged settings and verify stored
+readback. Local process discovery includes direct numeric local records.
+Slicing can record an explicitly desired build-plate type and compare selected
+profile temperatures with G-code evidence without inferring the physically
+installed plate.
+
+BamBuddy 1.3.2 still denies local-preset writes to API keys because
+`settings:update` is not grantable to them. See
+[filament management](../filament-management.md) for the permission boundary.
+
+## Acceptance procedure
+
 Run after deployment and a connector tool refresh. This procedure changes no
 profile in the development environment. Productive profile writes must be
 performed only in a separate, explicit MCP function test, one by one.

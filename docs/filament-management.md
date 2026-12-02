@@ -3,6 +3,124 @@ title: Filament profile management
 description: BamBuddy API requirements, guarded MCP behavior, and acceptance steps for filament profile management
 ---
 
+## Profile and default workflow
+
+Reuse the existing API key with inventory and local preset access, plus printer
+read access. No new credential is needed. Use `list_printers`,
+`get_local_filament_profile`, `save_local_filament_profile`,
+`list_spool_filament_presets`, `set_spool_filament_preset`,
+`list_printer_k_profiles`, `list_spool_k_profiles`, `assign_spool_k_profile`,
+`list_profile_defaults` and `save_spool_as_profile_default`.
+
+The full-JSON save accepts a complete setting object and name; updates require
+an explicit local ID. Use the actual inventory-compatible filament identifier,
+not an assumed local database ID. Verify nozzle compatibility before assigning.
+K selection uses an exact existing printer profile name and extruder; it does
+not trigger printer calibration.
+
+Default copying trims brand, material, subtype and color before checking scope,
+and matches product keys case-insensitively, as BamBuddy does. It is
+color-specific unless `all_colors` is explicitly requested, including when
+the source color is whitespace-only. Replacing a default requires
+`replace=true`; defaults do not apply retroactively.
+
+Writes read back saved data. Failed local-preset or default writes report an
+uncertain outcome; failed readbacks report a sent write with verification
+failure. Read current presets or defaults before retrying either failure.
+Read-modify-write protects other entries within one MCP instance; concurrent
+UI edits or other instances can still race. Slicing requires explicit preset
+references. AMS configuration and actual print-time K selection are separate
+from stored associations. Print-control actions remain excluded.
+
+## Original filament preset exports
+
+See [ZIP attachment diagnosis](filament-zip-transport.md) for read-only size and
+checksum comparisons.
+
+- `validate_filament_profile_import` checks original base64 `.json` or `.zip`
+  exports (maximum 512 KiB) and existing local preset names. Filament type may
+  be explicit or identified by `filament_settings_id` or a `filament/` ZIP
+  directory; conflicting evidence is rejected. ZIP `bundle_structure.json`
+  metadata is not treated as a preset and still undergoes archive safety
+  and size checks.
+- `verify_filament_profile_import` takes the numeric local preset ID and
+  original export as `archive`. It compares all original parameters by name,
+  preserving JSON number precision while ignoring equivalent decimal and
+  exponent spellings, and lists added fields separately.
+- `preview_filament_profile_attachment` accepts an authorized ChatGPT file
+  when the connector supplies file parameters. It reports declared compatible
+  printers, parent candidates and existing name conflicts. After signed-in UI
+  import, supply `verify_local_preset_id` and the same attachment for readback.
+  Existing base64 tools remain available.
+
+Direct ZIP and multipart file import are not exposed by MCP. BamBuddy 1.3.2
+exposes JSON create/update and multipart import, but its API-key gate excludes
+the required `settings:update` permission. Use the signed-in Profiles page for
+manual import, then verify readback. The importer can resolve inheritance:
+check changed and added fields before associating a spool or setting defaults.
+Existing MCP save calls surface the permission rejection immediately.
+
+Direct import with one key requires a narrowly scoped upstream local-preset
+permission, atomic create-if-absent per name, and raw original-setting readback
+independent of inheritance. See the [upstream requirements](upstream-api.md).
+
+## Spool-aware slicing
+
+- `resolve_spool_filament_profile` previews Slicer references for 1–32 ordered
+  positions using a printer Slicer reference, BamBuddy model and nozzle
+  diameter. For each spool it checks explicit selection, nozzle override,
+  whole-model override, general association, product default, then opt-in
+  Generic. Product defaults prefer exact-nozzle overrides over whole-model
+  overrides. Blank overrides fail rather than falling back. Ambiguous,
+  incompatible and incomplete selections stop resolution.
+- `slice_model` accepts the same `resolution` object alongside `printer` and
+  `process`. Use either `resolution` or legacy `filaments`. In spool mode,
+  selected presets take precedence over embedded settings. Output includes
+  the ordered plan alongside the job ID.
+- `validate_slice_filament_profiles` reads the resulting library 3MF and
+  compares embedded names and nozzle data with the plan. It reports available
+  embedded material, temperature, flow, cooling, retraction and static pressure
+  advance. Use `inspect_model_settings` for recorded object/part overrides.
+  Exact inheritance provenance, effective values beyond file evidence and
+  printer K calibration remain unverified.
+
+Keep Slicer references (`{source, id}`), numeric local preset IDs and stored
+BamBuddy spool filament references distinct. Catalog entries require scoped
+compatibility metadata or a matching model-and-nozzle suffix. Use BamBuddy's
+model code `X1C` for X1 Carbon; printer preset names may use `X1 Carbon`, while
+spool overrides and filament suffixes retain `X1C`.
+
+## AMS, AMS Lite and external holders
+
+`list_ams_slots` joins live status and inventory by printer, unit and tray IDs.
+External holders use unit 255 and the BamBuddy inventory tray index. An
+assignment can exist while associated hardware is absent or offline.
+
+`validate_ams_mapping` takes a completed sliced library file, a spool resolution
+input and one exact AMS address per filament position. Positions may share an
+address only for the same spool. It requires sliced-plate metadata and nonempty
+G-code for those plates in the same 3MF. For a connected single-nozzle printer,
+it compares exact embedded Slicer names separately from tray material, color
+and device labels, which may omit a bundled `@BBL` suffix.
+
+Stored K, printer table evidence and slot status are distinct. BamBuddy can
+fill status K from that table, so even matching status K leaves `checks_match`
+false when a stored K assignment needs verification. The operator confirms
+physical loading and identity.
+
+Use `preview_ams_assignment` with exact `printer_id`, `slot`, `spool_id` and
+`operation` (`assign` or `unassign`) to inspect inventory and telemetry
+conflicts. An optional single-spool Slicer plan is checked against the printer.
+The tool reads only and reports reasons such as stale telemetry, busy/unknown
+printer state or conflicting assignments.
+
+Direct slot configuration requires BamBuddy's Control Printer scope. Inventory
+assignment writes also publish configuration automatically (including deferred
+configuration on insertion) and replace the target association without a
+conditional update. Both remain manual with the existing key. A narrower
+upstream conditional assignment endpoint without automatic device effects
+would be needed for explicit MCP assignment.
+
 ## BamBuddy 1.3.2 API behavior
 
 The installed BamBuddy release was confirmed as 1.3.2 through

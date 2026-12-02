@@ -1,5 +1,19 @@
 # BamBuddy MCP 0.14.0 production acceptance test
 
+## Release summary
+
+Read print archives and their runs, inspect archived 3MFs without a library
+file, and rebuild a re-sliceable project from a sliced file or archive on the
+server. Optionally select exact objects or plates, move them to one plate or
+centre them, and change process or per-position filament values in the same
+verified copy. Embedded-settings slicing checks object labels and G-code
+configuration. Process profiles can be listed, read, compared and checked for
+compatibility. The release registers 111 tools.
+
+See the [archive workflow](../archive-reprint.md) for usage.
+
+## Acceptance procedure
+
 Run after merge, deployment of the main-branch image and a tool refresh in
 the ChatGPT connector. No step starts, pauses, stops or queues a print, loads
 filament or calibrates. Stop on any failed, ambiguous or unverified result and

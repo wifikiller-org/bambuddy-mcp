@@ -1,5 +1,7 @@
 # 0.9.0 post-deployment test
 
+Historical acceptance procedure for MCP 0.9.0.
+
 Use disposable copies and keep printing, queue actions and device writes out
 of this test.
 

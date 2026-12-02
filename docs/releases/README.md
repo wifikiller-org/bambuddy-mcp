@@ -1,0 +1,23 @@
+# Release notes
+
+[Back to the project](../../README.md) · [Changelog](../../CHANGELOG.md)
+
+Release notes and historical acceptance procedures live here. Version-specific
+tool counts and upstream limitations describe that release, not necessarily
+the current deployment. Use `get_server_info` for the runtime catalog.
+Acceptance instructions are not evidence that checks ran; recorded results
+remain in their original release documents.
+
+| Version | Notes and acceptance |
+| --- | --- |
+| 0.16.0 | [Suppliers and purchase prices](release-0.16.0.md) |
+| 0.15.0 | [Manual inventory weighing](release-0.15.0.md) |
+| 0.14.1 | [Stored profile patching and slice validation](release-0.14.1.md) |
+| 0.14.0 | [Archives and editable reconstruction](release-0.14.0.md) |
+| 0.13.0 | [Filament profile management](release-0.13.0.md) |
+| 0.12.1 | [Project import and folder safeguards](release-0.12.1.md) |
+| 0.12.0 | [Native project management](release-0.12.0.md) |
+| 0.11.1 | [Multi-plate normalization and result validation](release-0.11.1.md) |
+| 0.11.0 | [Instance transforms and plate layout](release-0.11.0.md) |
+| 0.10.1 | [Plate type and transfer integrity](release-0.10.1.md) |
+| 0.9.0 | [Post-deployment smoke test](release-0.9.0-smoke-test.md) |

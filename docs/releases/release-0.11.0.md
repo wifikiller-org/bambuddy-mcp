@@ -3,7 +3,7 @@
 0.11.0 adds six tools for instance inspection, transformation preview and
 editing, plate layout preview and editing, and geometric validation. Four
 existing process-preview and patch tools accept more typed values. The total
-is 59 tools. Archive writes follow the preview, source SHA-256, distinct
+is 59 tools. 3MF archive writes follow the preview, source SHA-256, distinct
 versioned copy and verified readback workflow.
 
 ## Release order
