@@ -1,5 +1,31 @@
 # BamBuddy upstream API changes
 
+## Manual native-inventory weighing (BamBuddy 1.3.2)
+
+| Route | Permission and use |
+|---|---|
+| `GET /api/v1/inventory/spools/{id}` | Inventory read; exact ID, archive state, label, tare, weight, lock, baseline and spool metadata including stored K associations. |
+| `GET /api/v1/inventory/spools/{id}/filament-presets` | Inventory read; independent per-printer filament overrides, checked before and after the write. |
+| `PATCH /api/v1/inventory/spools/{id}` | Manage Inventory; native manual edit with `weight_used` and optional `core_weight`. |
+
+The [inventory route](https://github.com/maziggy/bambuddy/blob/v1.3.2/backend/app/api/routes/inventory.py#L1740)
+and [OpenAPI request/response models](https://github.com/maziggy/bambuddy/blob/v1.3.2/backend/app/schemas/spool.py#L181)
+define the contract. The PATCH does not reject a previously locked spool;
+providing `weight_used` sets `weight_locked` to `true` in the same update.
+The lock protects manual values from automatic AMS weight synchronization.
+`weight_used` is nominal fill minus remaining; the UI floors historic
+remaining values at zero. Legacy negative `weight_used` values can be read
+and corrected, but are never sent in a new measurement. The manual
+correction can change the displayed
+consumed amount (`weight_used - weight_used_baseline`, floored at zero),
+but does not reset `weight_used_baseline` or write per-print usage events.
+
+The separate [SpoolBuddy scale route](https://github.com/maziggy/bambuddy/blob/v1.3.2/backend/app/api/routes/spoolbuddy.py#L1219)
+records gross `last_scale_weight` and its `last_weighed_at` timestamp. It
+uses the saved tare, clamps calculated weights and can target Spoolman
+instead of the native spool with the same ID. It is not used for manual
+MCP inventory corrections; any prior scale metadata is preserved.
+
 ## Conditional AMS inventory assignment
 
 BamBuddy 1.3.2's assignment POST replaces a slot and publishes or defers

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.15.0
+
+- Allow repeat manual inventory weighing on locked spools. Use BamBuddy's
+  native weight PATCH without unlocking, resetting the usage baseline or
+  changing scale metadata. Verify weight, tare, lock and spool metadata by
+  independent readback.
+- Add accessory deduction, dry-run and an expected remaining-weight check to
+  `update_spool_weight`. Add `update_spool_weights_batch` with whole-batch
+  preflight, per-spool readback and stop-on-error reporting.
+- The server registers 112 tools.
+
 ## 0.14.1
 
 - Fix local filament patching on BamBuddy 1.3.2 by reading the stored

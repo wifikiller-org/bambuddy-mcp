@@ -3,13 +3,12 @@ package main
 import (
  "context"
  "testing"
- "reflect"
 )
 type inventoryCall struct {method,path string; body any}
-type fakeInventory struct { calls []inventoryCall; rows []any; spool map[string]any }
+type fakeInventory struct { calls []inventoryCall; rows []any }
 func(f *fakeInventory) JSON(_ context.Context,method,path string,body any)(any,error){
  f.calls=append(f.calls,inventoryCall{method,path,body})
- if method=="GET" {if path==spoolPath+"/7"{return f.spool,nil};return f.rows,nil}
+ if method=="GET" {return f.rows,nil}
  return body,nil
 }
 func grams(v float64)*float64{return &v}
@@ -27,11 +26,4 @@ func TestInventoryDuplicate(t *testing.T){
  in.AllowDuplicate=true
  _,e=createInventory(context.Background(),f,in);if e!=nil||len(f.calls)!=3||f.calls[2].method!="POST"{t.Fatalf("create failed: %v",e)}
  p:=f.calls[2].body.(map[string]any);if p["core_weight"]!=220||p["weight_used"]!=float64(554){t.Fatalf("wrong payload: %v",p)}
-}
-func TestInventoryWeightPatch(t *testing.T){
- f:=&fakeInventory{spool:map[string]any{"label_weight":float64(1000),"core_weight":float64(251)}}
- _,e:=updateInventoryWeight(context.Background(),f,SpoolWeightInput{ID:7,GrossWeight:grams(566)})
- if e!=nil||len(f.calls)!=2||f.calls[1].method!="PATCH"||f.calls[1].path!=spoolPath+"/7"||!reflect.DeepEqual(f.calls[1].body,map[string]any{"weight_used":float64(685)}){t.Fatalf("wrong patch: %v %v",f.calls,e)}
- f.spool["weight_locked"]=true
- _,e=updateInventoryWeight(context.Background(),f,SpoolWeightInput{ID:7,RemainingWeight:grams(10)});if e==nil||len(f.calls)!=3{t.Fatal("locked spool changed")}
 }

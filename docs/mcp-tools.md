@@ -1,6 +1,6 @@
 # MCP tools
 
-The 0.14.1 server registers 111 tools. `get_server_info` reports the exact runtime list and count.
+The 0.15.0 server registers 112 tools. `get_server_info` reports the exact runtime list and count.
 
 - `assign_spool_k_profile`
 - `compare_job_report`
@@ -55,12 +55,50 @@ The 0.14.1 server registers 111 tools. `get_server_info` reports the exact runti
 - `slice_model`
 - `update_spool`
 - `update_spool_weight`
+- `update_spool_weights_batch`
 - `validate_3mf`
 - `validate_ams_mapping`
 - `validate_filament_profile_import`
 - `validate_slice_filament_profiles`
 - `validate_project_geometry`
 - `verify_filament_profile_import`
+
+## Manual spool weighing
+
+`update_spool_weight` requires the exact `id` of an active native BamBuddy
+spool and exactly one of `gross_weight` and `remaining_weight`, in grams.
+With gross input, remaining filament is gross minus empty-spool weight minus
+optional `accessory_weight`. Accessories are not stored. Omit `core_weight`
+to reuse the stored tare; pass it in whole grams to correct it explicitly.
+Negative values or net values above the spool's nominal fill are errors.
+
+Example (fixture values, no write):
+
+```json
+{"id":42,"gross_weight":650.5,"core_weight":190,"accessory_weight":12.5,"expected_remaining_weight":600,"dry_run":true}
+```
+
+`expected_remaining_weight` compares against the stored remaining amount
+before applying changes (within 0.000001 g). Each write rechecks the spool
+after preflight. BamBuddy 1.3.2 has no conditional weight PATCH: a separate
+client can still write between the final GET and PATCH. Avoid parallel
+inventory edits during weighing.
+
+A successful write reports `status: "verified"` with observed lock and
+remaining weight, tare, before/after comparison, and `readback_verified: true`.
+A dry-run reports `status: "dry_run"` without claiming a post-write lock
+or readback. An error includes a message and `write_attempted`; if a PATCH
+was attempted, read current state before retrying, even if the request
+failed. The manual PATCH never unlocks a spool, resets the consumption
+baseline or submits a SpoolBuddy scale reading.
+
+`update_spool_weights_batch` takes `spools` (1–32 distinct IDs, each with
+the measurement fields above) and optional top-level `dry_run`.
+It preflights the entire input before writing. Results retain input order:
+`verified` (written and read back), `dry_run`, `error` (the stopping entry)
+or `not_processed`. A batch is not transactional: verified items are not
+rolled back, and a failed item with an attempted write may already have
+changed. No write is retried automatically.
 
 ## Slicing and file transfer
 

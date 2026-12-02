@@ -53,12 +53,6 @@ type SpoolUpdateInput struct {
  SpoolFields
  CoreWeight *int `json:"core_weight,omitempty"`
 }
-type SpoolWeightInput struct {
- ID int `json:"id"`
- GrossWeight *float64 `json:"gross_weight,omitempty"`
- RemainingWeight *float64 `json:"remaining_weight,omitempty"`
- CoreWeight *int `json:"core_weight,omitempty" jsonschema:"optional corrected total tare in grams"`
-}
 var rgbaPattern = regexp.MustCompile("^[0-9a-fA-F]{8}$")
 func fieldsPayload(f SpoolFields)(map[string]any,error) {
  p:=map[string]any{}
@@ -107,25 +101,12 @@ func createInventory(ctx context.Context,c inventoryClient,in SpoolCreateInput)(
  p["label_weight"]=in.LabelWeight;p["core_weight"]=tare;p["weight_used"]=used
  return c.JSON(ctx,"POST",spoolPath,p)
 }
-func updateInventoryWeight(ctx context.Context,c inventoryClient,in SpoolWeightInput)(any,error){
- path,e:=spoolURL(in.ID);if e!=nil{return nil,e}
- v,e:=c.JSON(ctx,"GET",path,nil);if e!=nil{return nil,e}
- r,ok:=v.(map[string]any);if !ok{return nil,fmt.Errorf("invalid spool response")}
- if r["archived_at"]!=nil{return nil,fmt.Errorf("archived spool")}
- if locked,_:=r["weight_locked"].(bool);locked{return nil,fmt.Errorf("spool weight is locked")}
- label,lok:=r["label_weight"].(float64);tare,tok:=r["core_weight"].(float64)
- if in.CoreWeight!=nil {tare=float64(*in.CoreWeight);tok=true}
- if !lok||!tok{return nil,fmt.Errorf("missing spool weights")}
- used,e:=usage(label,tare,in.GrossWeight,in.RemainingWeight);if e!=nil{return nil,e}
- p:=map[string]any{"weight_used":used};if in.CoreWeight!=nil{p["core_weight"]=*in.CoreWeight}
- return c.JSON(ctx,"PATCH",path,p)
-}
 func registerInventory(s *mcp.Server,c *bambuddy.Client,writes *sync.Mutex){
  mcp.AddTool(s,&mcp.Tool{Name:"list_spools",Description:"List native BamBuddy inventory spools; archived excluded by default"},func(ctx context.Context,_ *mcp.CallToolRequest,in SpoolList)(*mcp.CallToolResult,Output,error){v,e:=listInventory(ctx,c,in.IncludeArchived);return nil,Output{v},e})
  mcp.AddTool(s,&mcp.Tool{Name:"get_spool",Description:"Read one native inventory spool by ID"},func(ctx context.Context,_ *mcp.CallToolRequest,in SpoolID)(*mcp.CallToolResult,Output,error){p,e:=spoolURL(in.ID);if e!=nil{return nil,Output{},e};v,e:=c.JSON(ctx,"GET",p,nil);return nil,Output{v},e})
  mcp.AddTool(s,&mcp.Tool{Name:"search_spools",Description:"Find native inventory spools by exact case-insensitive brand, material, color and subtype; empty filters ignored"},func(ctx context.Context,_ *mcp.CallToolRequest,in SpoolSearch)(*mcp.CallToolResult,Output,error){v,e:=searchInventory(ctx,c,in);return nil,Output{v},e})
  mcp.AddTool(s,&mcp.Tool{Name:"create_spool",Description:"Create a physical spool only on user request. Existing matching spools prevent creation unless allow_duplicate explicitly authorized. All weights in grams."},func(ctx context.Context,_ *mcp.CallToolRequest,in SpoolCreateInput)(*mcp.CallToolResult,Output,error){writes.Lock();defer writes.Unlock();v,e:=createInventory(ctx,c,in);return nil,Output{v},e})
  mcp.AddTool(s,&mcp.Tool{Name:"update_spool",Description:"Patch specified nonempty metadata for an explicitly identified spool; use update_spool_weight for net weight corrections"},func(ctx context.Context,_ *mcp.CallToolRequest,in SpoolUpdateInput)(*mcp.CallToolResult,Output,error){writes.Lock();defer writes.Unlock();path,e:=spoolURL(in.ID);if e!=nil{return nil,Output{},e};p,e:=fieldsPayload(in.SpoolFields);if e!=nil{return nil,Output{},e};if in.CoreWeight!=nil{if *in.CoreWeight<0{return nil,Output{},fmt.Errorf("negative tare")};p["core_weight"]=*in.CoreWeight};if len(p)==0{return nil,Output{},fmt.Errorf("no changes provided")};v,e:=c.JSON(ctx,"PATCH",path,p);return nil,Output{v},e})
- mcp.AddTool(s,&mcp.Tool{Name:"update_spool_weight",Description:"Set absolute remaining filament from gross or net measured grams on an explicit spool ID. Does not reset usage baseline."},func(ctx context.Context,_ *mcp.CallToolRequest,in SpoolWeightInput)(*mcp.CallToolResult,Output,error){writes.Lock();defer writes.Unlock();v,e:=updateInventoryWeight(ctx,c,in);return nil,Output{v},e})
+ registerInventoryWeights(s,c,writes)
  mcp.AddTool(s,&mcp.Tool{Name:"list_filament_profiles",Description:"List filament slicer presets by source tier, not printer or process presets"},func(ctx context.Context,_ *mcp.CallToolRequest,_ Empty)(*mcp.CallToolResult,Output,error){v,e:=c.JSON(ctx,"GET","/slicer/presets",nil);if e!=nil{return nil,Output{},e};r,ok:=v.(map[string]any);if !ok{return nil,Output{},fmt.Errorf("invalid presets response")};out:=map[string]any{};for _,k:=range []string{"local","standard","cloud","orca_cloud"}{if tier,ok:=r[k].(map[string]any);ok{out[k]=tier["filament"]}};for _,k:=range []string{"cloud_status","orca_cloud_status","stock_aliases"}{if x,ok:=r[k];ok{out[k]=x}};return nil,Output{out},nil})
 }

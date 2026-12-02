@@ -29,10 +29,32 @@ the MCP server's scope.
 
 
 ## Native inventory (BamBuddy 1.3.2)
-The existing BAMBUDDY_API_KEY must also have Manage Inventory permission. No second key or container is required. Keep the existing slicing permissions and MCP_TOKEN. Replace the key in Portainer, redeploy, verify both inventory and slicing, then revoke the old key.
+Reuse the existing `BAMBUDDY_API_KEY` with Read Status and Manage Inventory
+permissions. No second key or container is required. Keep the existing
+slicing permissions and `MCP_TOKEN`.
 
-Tools: list_spools, get_spool, search_spools, create_spool, update_spool, update_spool_weight, list_filament_profiles.
-Inventory is native BamBuddy, not Spoolman. Weight inputs are grams; specify exactly one of gross_weight or remaining_weight. Gross minus total tare gives remaining filament; label_weight minus remaining gives weight_used. For creation, supply original label_weight and core_weight, or explicitly select tare_reference (bambu-petg 251g, sunlu-gen3 220g, elegoo-petg-pro 148g; approximate references, override with measured tare). Updates use the stored tare unless overridden. Locked or archived spool weights are not changed. Matching brand/material/color blocks creation unless allow_duplicate is explicitly requested for another physical spool. This is a best-effort check within one MCP process, not a database uniqueness constraint. After uncertain POST results, read inventory before retrying. No deletion, archive, or counter reset tools. Weight PATCH does not submit a scale reading or alter the consumption baseline explicitly. Actual backend behavior must be verified after deployment.
+Tools: `list_spools`, `get_spool`, `search_spools`, `create_spool`,
+`update_spool`, `update_spool_weight`, `update_spool_weights_batch`,
+`list_filament_profiles`.
+
+Inventory is native BamBuddy, not Spoolman. To reweigh an active spool,
+call `update_spool_weight` with its exact ID and either `gross_weight` or
+`remaining_weight` in grams. Gross weighing deducts the empty spool and any
+separately specified `accessory_weight`. Specify `core_weight` only to
+correct the stored empty-spool weight. Already locked spools can be weighed
+again without unlocking them; archived spools are rejected. Use `dry_run`
+to check calculations or preview a batch, and `expected_remaining_weight`
+to catch a stale value before writing. A failed batch stops without undoing
+earlier verified updates. Read inventory before retrying any uncertain write.
+See the [weighing tool reference](docs/mcp-tools.md#manual-spool-weighing).
+
+For creation, supply the original `label_weight` and `core_weight`, or select
+an approximate `tare_reference` (`bambu-petg` 251 g, `sunlu-gen3` 220 g, or
+`elegoo-petg-pro` 148 g). Matching brand/material/color blocks creation unless
+`allow_duplicate` is explicitly requested for another physical spool. This
+is a best-effort check within one MCP process, not a database uniqueness
+constraint. After an uncertain POST, read inventory before retrying. No
+deletion, archive, or counter-reset tools are exposed.
 
 Tests: go test ./... (mock inventory client; no live inventory writes).
 
@@ -274,3 +296,9 @@ inferring the physically installed plate. See the
 [0.14.1 production acceptance](docs/release-0.14.1.md). BamBuddy 1.3.2 still
 denies local-preset writes to API keys because `settings:update` is not
 grantable to them.
+
+## MCP 0.15.0
+
+The server registers 112 tools. Refresh the connector's tool catalog and
+check `get_server_info` after deployment. Manual weighing supports locked
+spools and an optional dry-run batch before making inventory changes.
