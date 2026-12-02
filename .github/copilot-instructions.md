@@ -1,5 +1,17 @@
 # Repository instructions
 
+## Mandatory release notes
+
+Whenever a new minor or major version is created, including `0.x` minor
+releases, create or update `docs/release-<version>.md` and the matching
+`CHANGELOG.md` entry in the same change set as the `VERSION` update.
+Keep both current as the release changes; a version bump alone is not complete.
+
+Summarize user-visible features, fixes, breaking changes and any required
+migration or configuration steps. Follow the existing release-document format
+and include relevant acceptance checks, clearly distinguishing checks that
+were run from those still required. Preserve notes for previous releases.
+
 ## Mandatory MCP scope boundary
 
 **Start, Stop und Pause bleiben ausdrücklich außerhalb des MCP-Funktionsumfangs.**
