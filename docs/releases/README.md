@@ -10,6 +10,7 @@ remain in their original release documents.
 
 | Version | Notes and acceptance |
 | --- | --- |
+| 0.18.0 | [Instance duplication and contour-based plate arrangement](release-0.18.0.md) |
 | 0.17.0 | [Local LAN access and transfer validation](release-0.17.0.md) |
 | 0.16.0 | [Suppliers and purchase prices](release-0.16.0.md) |
 | 0.15.0 | [Manual inventory weighing](release-0.15.0.md) |

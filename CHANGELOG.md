@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.18.0
+
+[Release notes and acceptance](docs/releases/release-0.18.0.md).
+
+- Add `preview_instance_duplication` and `patch_instance_duplication`:
+  verified copies of one exact instance. Copies share the mesh resources,
+  paint, parts, modifiers and object settings, and get new Bambu instance
+  IDs, `identify_id` values, UUIDs and assemble entries.
+- Add `preview_auto_arrange` and `patch_auto_arrange` with the modes
+  `arrange_existing`, `maximize_copies` and `fixed_count`. Collisions are
+  tested on the XY contours of the transformed meshes, so concave shapes
+  can nest. Strategies are grid, staggered, alternating (interlocking 180°
+  pairs) and bottom-left nesting, with optional 15° rotation steps.
+- Account for edge margin, bed exclusion areas, brim/support/raft allowances
+  and a prime-tower reserve. Refuse sequential printing and printer profile
+  mismatches.
+- Previews return a plan hash, utilization figures, alternatives, timing, an
+  explicit heuristic/optimality status, an optional linear filament estimate
+  and a scale PNG top view. Patches refuse stale or modified plans,
+  collisions and area violations, and verify the stored file and the
+  unchanged source by readback.
+- The server registers 126 tools.
+
 ## 0.17.0
 
 [Release notes and acceptance](docs/releases/release-0.17.0.md).

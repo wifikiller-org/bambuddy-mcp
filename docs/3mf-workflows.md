@@ -60,6 +60,15 @@ Resolve object and zero-based instance identities before editing. Geometric
 evidence is bounding-box based; unsupported geometry and toolpath-dependent
 conditions remain unknown.
 
+## Duplication and plate arrangement
+
+To add copies of an instance or to arrange a plate, use the preview and patch
+pairs described in [Instance duplication and plate arrangement](plate-arrangement.md).
+They follow the same rules as other 3MF edits. They work on an unsliced
+source, require exact IDs and the preview hashes, and save a distinct file
+in the version folder. Every write is verified by readback. Slice the saved
+project and validate the slice report before relying on the arrangement.
+
 ## Slicing and result verification
 
 Use exact source, folder and job IDs. Poll the returned job until placement in

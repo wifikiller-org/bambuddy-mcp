@@ -1,0 +1,388 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/wifikiller-org/bambuddy-mcp/internal/analysis"
+	"github.com/wifikiller-org/bambuddy-mcp/internal/bambuddy"
+)
+
+type ArrangeShared struct {
+	PrinterProfile string `json:"printer_profile,omitempty" jsonschema:"Optional exact printer preset name; must equal the project's embedded printer_settings_id, for example Bambu Lab A1 0.4 nozzle"`
+	analysis.ArrangeOptions
+}
+
+type DuplicationInput struct {
+	ID         int                          `json:"id" jsonschema:"Unsliced library 3MF file ID"`
+	ObjectID   int                          `json:"object_id" jsonschema:"Bambu object ID from inspect_project_instances"`
+	InstanceID int                          `json:"instance_id" jsonschema:"Zero-based instance index of the template"`
+	Copies     int                          `json:"copies" jsonschema:"Number of additional copies, 1–200"`
+	PlateID    int                          `json:"plate_id,omitempty" jsonschema:"Destination plate ID; default the template's plate"`
+	Positions  []analysis.DuplicatePosition `json:"positions,omitempty" jsonschema:"Optional plate-local origin position and rotation per copy. Without positions, copies keep the template rotation and are fitted lowest-then-leftmost by contour."`
+	ArrangeShared
+}
+
+type DuplicationWrite struct {
+	DuplicationInput
+	SourceSHA string `json:"expected_source_sha256" jsonschema:"source_sha256 from the preview"`
+	PlanSHA   string `json:"expected_plan_sha256" jsonschema:"plan_sha256 from the preview"`
+	Name      string `json:"filename" jsonschema:"Distinct unsliced 3MF filename"`
+	Folder    int    `json:"folder_id" jsonschema:"Exact destination version folder ID"`
+}
+
+type AutoArrangeInput struct {
+	ID                 int       `json:"id" jsonschema:"Unsliced library 3MF file ID"`
+	PlateID            int       `json:"plate_id,omitempty" jsonschema:"Exact Bambu plate ID to arrange (required unless plan is supplied to patch_auto_arrange)"`
+	Mode               string    `json:"mode,omitempty" jsonschema:"arrange_existing, maximize_copies or fixed_count (required unless plan is supplied to patch_auto_arrange)"`
+	ObjectID           *int      `json:"object_id,omitempty" jsonschema:"Template object ID for maximize_copies and fixed_count"`
+	InstanceID         *int      `json:"instance_id,omitempty" jsonschema:"Zero-based template instance index for maximize_copies and fixed_count"`
+	Count              int       `json:"count,omitempty" jsonschema:"fixed_count: total instances of the model on the plate including the template, 1–500"`
+	MaxCount           int       `json:"max_count,omitempty" jsonschema:"maximize_copies: optional upper limit for the total instances, 1–500"`
+	Rotations          []float64 `json:"rotations_degrees,omitempty" jsonschema:"Allowed Z rotations relative to the current orientation, degrees in [0, 360). Default 0, 90, 180, 270."`
+	RotationStep       float64   `json:"rotation_step_degrees,omitempty" jsonschema:"Instead of rotations_degrees: every multiple of this step, 5–180, for example 15"`
+	Strategy           string    `json:"strategy,omitempty" jsonschema:"auto (default), grid, staggered, alternating or greedy_nesting"`
+	MaxDurationSeconds float64   `json:"max_duration_seconds,omitempty" jsonschema:"Search time limit in seconds, default 20, range 1–90"`
+	ReferenceFileID    int       `json:"reference_sliced_file_id,omitempty" jsonschema:"Optional sliced 3MF with exactly one instance of the model; its recorded filament weight gives a linear filament estimate"`
+	IncludeTopView     *bool     `json:"include_top_view,omitempty" jsonschema:"Return a scale PNG top view of the footprints, default true"`
+	ArrangeShared
+}
+
+type AutoArrangeWrite struct {
+	AutoArrangeInput
+	Plan      *analysis.ArrangePlan `json:"plan,omitempty" jsonschema:"Optional unmodified plan object from preview_auto_arrange. Without it, the preview arguments are recomputed and must yield the same plan hash."`
+	SourceSHA string                `json:"expected_source_sha256" jsonschema:"source_sha256 from the preview"`
+	PlanSHA   string                `json:"expected_plan_sha256" jsonschema:"plan_sha256 from the preview"`
+	Name      string                `json:"filename" jsonschema:"Distinct unsliced 3MF filename"`
+	Folder    int                   `json:"folder_id" jsonschema:"Exact destination version folder ID"`
+}
+
+const duplicationTimeout = 60 * time.Second
+
+func duplicationRequest(in DuplicationInput, sha string) analysis.DuplicationRequest {
+	return analysis.DuplicationRequest{SourceID: in.ID, SourceSHA: sha, Target: analysis.InstanceIdentity{ObjectID: in.ObjectID, InstanceID: in.InstanceID},
+		Copies: in.Copies, PlateID: in.PlateID, Positions: in.Positions, Options: in.ArrangeOptions, PrinterProfile: in.PrinterProfile}
+}
+
+func planDuplication(ctx context.Context, data []byte, p *analysis.ProjectArchive, in DuplicationInput) (analysis.ArrangePlan, analysis.DuplicationOutcome, error) {
+	ctx, cancel := context.WithTimeout(ctx, duplicationTimeout)
+	defer cancel()
+	return analysis.PlanDuplication(ctx, data, p, duplicationRequest(in, digest(data)))
+}
+
+func autoArrangeRequest(in AutoArrangeInput, sha string) (analysis.AutoArrangeRequest, time.Duration, error) {
+	req := analysis.AutoArrangeRequest{SourceID: in.ID, SourceSHA: sha, Mode: in.Mode, PlateID: in.PlateID, Count: in.Count, MaxCount: in.MaxCount,
+		Rotations: in.Rotations, Strategy: in.Strategy, Options: in.ArrangeOptions, PrinterProfile: in.PrinterProfile}
+	if (in.ObjectID == nil) != (in.InstanceID == nil) {
+		return req, 0, fmt.Errorf("supply object_id and instance_id together")
+	}
+	if in.ObjectID != nil {
+		req.Target = &analysis.InstanceIdentity{ObjectID: *in.ObjectID, InstanceID: *in.InstanceID}
+	}
+	if in.RotationStep != 0 {
+		if len(in.Rotations) > 0 {
+			return req, 0, fmt.Errorf("use rotations_degrees or rotation_step_degrees, not both")
+		}
+		steps, err := analysis.RotationSteps(in.RotationStep)
+		if err != nil {
+			return req, 0, err
+		}
+		req.Rotations = steps
+	}
+	if req.PlateID < 1 {
+		return req, 0, fmt.Errorf("positive plate_id required")
+	}
+	limit := in.MaxDurationSeconds
+	if limit == 0 {
+		limit = 20
+	}
+	if math.IsNaN(limit) || limit < 1 || limit > 90 {
+		return req, 0, fmt.Errorf("max_duration_seconds must be between 1 and 90")
+	}
+	return req, time.Duration(limit * float64(time.Second)), nil
+}
+
+func planAutoArrange(ctx context.Context, data []byte, p *analysis.ProjectArchive, in AutoArrangeInput) (analysis.ArrangeOutcome, error) {
+	req, limit, err := autoArrangeRequest(in, digest(data))
+	if err != nil {
+		return analysis.ArrangeOutcome{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	return analysis.PlanAutoArrange(ctx, data, p, req)
+}
+
+func planSummary(plan analysis.ArrangePlan, ev *analysis.PlanEvaluation) (map[string]any, error) {
+	hash, err := analysis.PlanHash(plan)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{
+		"source_id": plan.SourceID, "source_sha256": plan.SourceSHA256, "plan_sha256": hash, "plan": plan, "plate_id": plan.PlateID,
+		"printer_profile": plan.Area.PrinterSettingsID, "area_source": plan.Area.AreaSource,
+		"printable_area_mm": plan.Area.PrintableArea, "usable_area_mm": plan.Area.UsableArea,
+		"plate_dimensions_mm": map[string]float64{"x": plan.Area.PrintableArea.MaxX - plan.Area.PrintableArea.MinX, "y": plan.Area.PrintableArea.MaxY - plan.Area.PrintableArea.MinY},
+		"usable_area_mm2":     (plan.Area.UsableArea.MaxX - plan.Area.UsableArea.MinX) * (plan.Area.UsableArea.MaxY - plan.Area.UsableArea.MinY),
+		"placements":          plan.Placements, "warnings": plan.Area.Notes, "requires_slicing": true,
+		"requires_slice_validation": "geometry is validated before writing; supports, brims, the prime tower and print time are only established by slicing the saved project",
+		"writable":                  false, "collisions": []any{}, "print_area_violations": []any{},
+	}
+	if ev != nil {
+		v := ev.Validation
+		out["geometry_validation"], out["collisions"], out["print_area_violations"] = v, v.Collisions, v.OutOfArea
+		out["min_spacing_lower_bound_mm"], out["area_utilization_percent"], out["bounding_box_utilization_percent"] = v.MinSpacingMM, v.FootprintUtilPct, v.BoundingBoxUtilPct
+		out["instances"] = v.Checked
+		edited, err := analysis.OpenProjectArchive(ev.Edited)
+		if err != nil {
+			return nil, err
+		}
+		box, err := analysis.ValidateProjectLayout(ev.After, edited, *plan.Options.MinSpacingMM)
+		if err != nil {
+			return nil, err
+		}
+		out["bounding_box_check"] = box
+		out["result_sha256"] = digest(ev.Edited)
+		out["writable"] = v.Valid && len(plan.Placements) == plan.RequestedCount
+	}
+	return out, nil
+}
+
+func evaluate(ctx context.Context, data []byte, p *analysis.ProjectArchive, plan analysis.ArrangePlan) (*analysis.PlanEvaluation, error) {
+	if len(plan.Placements) == 0 {
+		return nil, nil
+	}
+	return analysis.EvaluatePlan(ctx, data, p, plan)
+}
+
+// writeVerifiedPlan stores an already validated plan result as a new file and
+// confirms the stored instances and the unchanged source by readback.
+func writeVerifiedPlan(ctx context.Context, c *bambuddy.Client, plan analysis.ArrangePlan, ev *analysis.PlanEvaluation, name string, folder int) (map[string]any, error) {
+	if ev == nil || !ev.Validation.Valid || len(plan.Placements) != plan.RequestedCount {
+		return nil, fmt.Errorf("plan is not writable: it has collisions, area violations or unplaced instances; preview again")
+	}
+	sourceName, err := exportName(ctx, c, plan.SourceID)
+	if err != nil {
+		return nil, err
+	}
+	stored, err := saveProjectCopy(ctx, c, plan.SourceID, sourceName, name, ev.Edited, &folder)
+	if err != nil {
+		return nil, err
+	}
+	saved := stored.(map[string]any)
+	if saved["sha256"] != digest(ev.Edited) {
+		return nil, fmt.Errorf("file %v readback hash differs from the validated result; inspect before retrying", saved["file_id"])
+	}
+	readback, err := analysis.OpenProjectArchive(ev.Edited)
+	if err != nil {
+		return nil, fmt.Errorf("file %v stored, but its readback could not be opened; inspect before retrying: %w", saved["file_id"], err)
+	}
+	layout, err := analysis.InspectProjectInstances(ev.Edited, readback)
+	if err != nil {
+		return nil, fmt.Errorf("file %v stored, but its instances could not be read back; inspect before retrying: %w", saved["file_id"], err)
+	}
+	checked := 0
+	for _, in := range layout.Instances {
+		for _, p := range plan.Placements {
+			if in.InstanceIdentity == p.InstanceIdentity {
+				if in.Transform != p.Transform || in.PlateID == nil || *in.PlateID != p.PlateID {
+					return nil, fmt.Errorf("file %v readback differs from the plan for instance %d/%d; inspect before retrying", saved["file_id"], p.ObjectID, p.InstanceID)
+				}
+				checked++
+			}
+		}
+	}
+	if checked != len(plan.Placements) || len(layout.Instances) != len(ev.After.Instances) {
+		return nil, fmt.Errorf("file %v readback instance count differs from the plan; inspect before retrying", saved["file_id"])
+	}
+	source, err := c.DownloadLimited(ctx, plan.SourceID, analysis.MaxEditable3MF)
+	if err != nil || digest(source) != plan.SourceSHA256 {
+		return nil, fmt.Errorf("file %v stored and verified, but the source file %d readback is unconfirmed or changed; inspect before retrying (error %v)", saved["file_id"], plan.SourceID, err)
+	}
+	plateTotal := 0
+	for _, in := range layout.Instances {
+		if in.Printable && in.PlateID != nil && *in.PlateID == plan.PlateID && (plan.Template == nil || in.ObjectID == plan.Template.ObjectID) {
+			plateTotal++
+		}
+	}
+	return map[string]any{"copy": saved, "instance_count": plateTotal, "readback": map[string]any{"instances": len(layout.Instances), "planned_instances_verified": checked,
+		"instance_count_on_plate":          plateTotal,
+		"transforms_and_plates_match_plan": true, "source_sha256_unchanged": true}, "validation": ev.Validation}, nil
+}
+
+func filamentEstimate(ctx context.Context, c *bambuddy.Client, id, count int) map[string]any {
+	out := map[string]any{"available": false}
+	data, err := c.DownloadLimited(ctx, id, 64<<20)
+	if err != nil {
+		out["reason"] = err.Error()
+		return out
+	}
+	report, err := analysis.Parse(data)
+	if err != nil || len(report.Plates) != 1 || report.Plates[0].Grams <= 0 {
+		out["reason"] = "the reference needs a parsable slice report with exactly one plate and a recorded weight"
+		return out
+	}
+	expectation, err := analysis.PrepareSlice(data, report.Plates[0].Index)
+	instances := 0
+	if err == nil {
+		for _, in := range expectation.Layout.Instances {
+			if in.PlateID != nil && *in.PlateID == report.Plates[0].Index && in.Printable {
+				instances++
+			}
+		}
+	}
+	if instances != 1 {
+		out["reason"] = "the reference plate must contain exactly one printable instance"
+		return out
+	}
+	grams := report.Plates[0].Grams
+	return map[string]any{"available": true, "reference_file_id": id, "reference_grams_per_copy": grams, "copies": count,
+		"estimated_grams": math.Round(grams*float64(count)*100) / 100,
+		"basis":           "linear scaling of the reference slice's recorded weight; brim, support, purge and prime tower differences are not included",
+		"print_time":      "not estimated: multiple copies change travel, cooling and layer times; slice the saved project for the actual time"}
+}
+
+func registerArrange(s *mcp.Server, c *bambuddy.Client) {
+	mcp.AddTool(s, &mcp.Tool{Name: "preview_instance_duplication", Description: "Preview additional copies of one exact 3MF instance on an unsliced project: proposed instance IDs, transforms, plate-local bounds, plate assignment, contour collisions, print-area violations and geometry validation. Copies share the mesh, paint, parts, modifiers and object settings. Read-only.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in DuplicationInput) (*mcp.CallToolResult, Output, error) {
+		data, p, err := readEditableLayout(ctx, c, in.ID)
+		if err != nil {
+			return nil, Output{}, err
+		}
+		plan, outcome, err := planDuplication(ctx, data, p, in)
+		if err != nil {
+			return nil, Output{}, err
+		}
+		ev, err := evaluate(ctx, data, p, plan)
+		if err != nil {
+			return nil, Output{}, err
+		}
+		out, err := planSummary(plan, ev)
+		if err != nil {
+			return nil, Output{}, err
+		}
+		out["duplication"] = outcome
+		return nil, Output{out}, nil
+	})
+	mcp.AddTool(s, &mcp.Tool{Name: "patch_instance_duplication", Description: "Save a previewed duplication as a distinct unsliced 3MF in an exact version folder. Recomputes the preview, requires the same source and plan hashes, refuses collisions, area violations and unplaced copies, and verifies stored instances and the unchanged source by readback. No automatic retries.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(bool)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in DuplicationWrite) (*mcp.CallToolResult, Output, error) {
+		if in.Folder < 1 {
+			return nil, Output{}, fmt.Errorf("positive destination folder ID required")
+		}
+		data, p, err := readEditableLayout(ctx, c, in.ID)
+		if err != nil {
+			return nil, Output{}, err
+		}
+		if in.SourceSHA != digest(data) {
+			return nil, Output{}, fmt.Errorf("source hash differs; preview again")
+		}
+		plan, outcome, err := planDuplication(ctx, data, p, in.DuplicationInput)
+		if err != nil {
+			return nil, Output{}, err
+		}
+		if hash, err := analysis.PlanHash(plan); err != nil || hash != in.PlanSHA {
+			return nil, Output{}, fmt.Errorf("plan differs from the preview (stale or modified); preview again")
+		}
+		if outcome.Unplaced > 0 {
+			return nil, Output{}, fmt.Errorf("%d copies could not be placed; supply positions or reduce copies", outcome.Unplaced)
+		}
+		ev, err := evaluate(ctx, data, p, plan)
+		if err != nil {
+			return nil, Output{}, err
+		}
+		result, err := writeVerifiedPlan(ctx, c, plan, ev, in.Name, in.Folder)
+		if err != nil {
+			return nil, Output{}, err
+		}
+		result["duplication"], result["plan_sha256"] = outcome, in.PlanSHA
+		return nil, Output{result}, nil
+	})
+	mcp.AddTool(s, &mcp.Tool{Name: "preview_auto_arrange", Description: "Read-only contour-based plate arrangement: arrange_existing, maximize_copies or fixed_count. Uses XY projections of the transformed meshes (concave shapes nest), spacing, edge margin, exclusion areas, brim/support allowances and a prime tower reserve. Returns the plan, plan hash, counts, utilization, alternatives, timing and a scale PNG top view. Results are heuristic unless the requested count is reached.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AutoArrangeInput) (*mcp.CallToolResult, Output, error) {
+		data, p, err := readEditableLayout(ctx, c, in.ID)
+		if err != nil {
+			return nil, Output{}, err
+		}
+		outcome, err := planAutoArrange(ctx, data, p, in)
+		if err != nil {
+			return nil, Output{}, err
+		}
+		ev, err := evaluate(ctx, data, p, outcome.Plan)
+		if err != nil {
+			return nil, Output{}, err
+		}
+		out, err := planSummary(outcome.Plan, ev)
+		if err != nil {
+			return nil, Output{}, err
+		}
+		out["mode"], out["search"] = outcome.Plan.Mode, outcome
+		out["strategy"], out["alternatives"] = outcome.Strategy, outcome.Alternatives
+		out["instance_count"], out["computation_ms"], out["abort_reason"] = outcome.Achieved, outcome.DurationMS, outcome.AbortReason
+		out["optimality"], out["optimality_note"] = outcome.Optimality, outcome.OptimalityNote
+		if outcome.Plan.Mode != analysis.ModeArrangeExisting {
+			out["additional_copies"] = outcome.Plan.NewCopies()
+		}
+		if !outcome.Satisfied {
+			out["writable"] = false
+		}
+		if in.ReferenceFileID > 0 {
+			out["filament_estimate"] = filamentEstimate(ctx, c, in.ReferenceFileID, outcome.Achieved)
+		}
+		var result *mcp.CallToolResult
+		if ev != nil && (in.IncludeTopView == nil || *in.IncludeTopView) {
+			png, scale, err := ev.TopViewPNG()
+			if err != nil {
+				return nil, Output{}, err
+			}
+			out["top_view"] = map[string]any{"format": "image/png", "scale_px_per_mm": scale,
+				"note": "scale drawing of geometric footprints (dark) and brim/support allowances (light); grey instances are fixed; not a sliced layer preview"}
+			summary, _ := json.Marshal(map[string]any{"plan_sha256": out["plan_sha256"], "instance_count": outcome.Achieved, "strategy": outcome.Strategy, "writable": out["writable"]})
+			result = &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(summary)}, &mcp.ImageContent{Data: png, MIMEType: "image/png"}}}
+		}
+		return result, Output{out}, nil
+	})
+	mcp.AddTool(s, &mcp.Tool{Name: "patch_auto_arrange", Description: "Save a previewed arrangement as a distinct unsliced 3MF in an exact version folder. Takes the exact plan or recomputes the preview arguments; either way the plan hash and source hash must match. Creates required copies, sets positions and rotations, refuses collisions and area violations, and verifies stored instances and the unchanged source by readback. No automatic retries.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(bool)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AutoArrangeWrite) (*mcp.CallToolResult, Output, error) {
+		if in.Folder < 1 {
+			return nil, Output{}, fmt.Errorf("positive destination folder ID required")
+		}
+		data, p, err := readEditableLayout(ctx, c, in.ID)
+		if err != nil {
+			return nil, Output{}, err
+		}
+		if in.SourceSHA != digest(data) {
+			return nil, Output{}, fmt.Errorf("source hash differs; preview again")
+		}
+		var plan analysis.ArrangePlan
+		if in.Plan != nil {
+			if in.Mode != "" {
+				return nil, Output{}, fmt.Errorf("supply either plan or the preview arguments, not both")
+			}
+			plan = *in.Plan
+			if err := analysis.VerifyArrangePlan(ctx, data, p, plan); err != nil {
+				return nil, Output{}, err
+			}
+		} else {
+			outcome, err := planAutoArrange(ctx, data, p, in.AutoArrangeInput)
+			if err != nil {
+				return nil, Output{}, err
+			}
+			plan = outcome.Plan
+		}
+		if hash, err := analysis.PlanHash(plan); err != nil || hash != in.PlanSHA {
+			return nil, Output{}, fmt.Errorf("plan differs from the preview (stale, modified or time-limited search); preview again")
+		}
+		if plan.SourceID != in.ID || plan.SourceSHA256 != in.SourceSHA {
+			return nil, Output{}, fmt.Errorf("plan belongs to another source file or version")
+		}
+		ev, err := evaluate(ctx, data, p, plan)
+		if err != nil {
+			return nil, Output{}, err
+		}
+		result, err := writeVerifiedPlan(ctx, c, plan, ev, in.Name, in.Folder)
+		if err != nil {
+			return nil, Output{}, err
+		}
+		result["plan_sha256"] = in.PlanSHA
+		return nil, Output{result}, nil
+	})
+}

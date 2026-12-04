@@ -1,6 +1,6 @@
 # MCP tools
 
-The 0.16.0 server registers 122 tools. `get_server_info` reports the exact runtime list and count.
+The 0.18.0 server registers 126 tools. `get_server_info` reports the exact runtime list and count.
 
 - `assign_spool_k_profile`
 - `compare_job_report`
@@ -39,12 +39,16 @@ The 0.16.0 server registers 122 tools. `get_server_info` reports the exact runti
 - `move_file`
 - `patch_3mf_settings`
 - `patch_model_settings`
+- `patch_auto_arrange`
+- `patch_instance_duplication`
 - `patch_instance_transform`
 - `patch_project_plate`
 - `preview_3mf_changes`
 - `preview_ams_assignment`
 - `preview_filament_profile_attachment`
 - `preview_model_settings_changes`
+- `preview_auto_arrange`
+- `preview_instance_duplication`
 - `preview_instance_transform`
 - `preview_project_plate_change`
 - `resolve_spool_filament_profile`
@@ -212,6 +216,25 @@ distinct filename and the destination version folder ID. It returns the
 stored copy identity and the recorded change. Known cached plate thumbnails
 are removed together with their metadata and package references. The
 edited project requires a fresh slice. Existing files are preserved.
+
+## Instance duplication and auto-arrange in 0.18.0
+
+`preview_instance_duplication` and `patch_instance_duplication` add copies of
+one exact instance to an unsliced project. The copies share the object's
+mesh, paint, parts, modifiers and settings, and get new Bambu instance IDs,
+`identify_id` values and assemble entries. `preview_auto_arrange` and
+`patch_auto_arrange` support three modes: arranging the printable instances
+of a plate, maximizing the copies of one model, or placing a fixed count.
+They test collisions and spacing on the XY contours of the transformed
+meshes, so concave shapes can nest. They account for edge margin, exclusion
+areas, brim/support allowances and a prime-tower reserve.
+
+Previews are read-only and return a plan hash. Patches require the source
+and plan hashes, refuse collisions and area violations, and save a distinct
+file in a version folder. They verify the stored instances and the unchanged
+source by readback. Parameters, units, defaults, the geometry model,
+examples and the full maximum-occupancy workflow are in
+[Instance duplication and plate arrangement](plate-arrangement.md).
 
 ## Plate layout and geometric validation
 

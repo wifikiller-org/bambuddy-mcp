@@ -234,6 +234,7 @@ func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
 	registerFilamentAttachment(s, c)
 	registerArchives(s, c)
 	registerEditableProjects(s, c)
+	registerArrange(s, c)
 	registerProcessProfiles(s, c, &inventoryWrites)
 	return s
 }

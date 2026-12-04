@@ -6,6 +6,8 @@ native projects, inventory and filament profiles.
 ## Scope
 
 - Prepare and validate versioned 3MF copies, slice them and verify results.
+- Duplicate instances and arrange plates by real model contours, including
+  maximum-copy nesting of concave parts.
 - Manage library files, native project records, spools and supported profiles.
 - Read printer status and print archives; reconstruct editable project copies.
 
@@ -42,6 +44,7 @@ version, tool inventory and upstream read probes.
 | LAN clients (Codex, VS Code, Claude Code), local HTTPS and 3MF transfer | [Local LAN access](docs/local-lan-access.md) |
 | MCP tool reference | [Tools](docs/mcp-tools.md) |
 | Library, 3MF editing and slicing | [3MF workflows](docs/3mf-workflows.md) |
+| Instance duplication and contour-based plate arrangement | [Plate arrangement](docs/plate-arrangement.md) |
 | Managed project/version folders | [Folder layout](docs/library-folders.md) |
 | Native projects, BOM, imports and exports | [Project API](docs/native-project-api.md) |
 | Spools, weighing and suppliers | [Inventory](docs/inventory.md) |
