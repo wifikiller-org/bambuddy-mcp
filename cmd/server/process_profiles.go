@@ -420,11 +420,15 @@ func saveLocalProcess(ctx context.Context, c inventoryClient, in ProcessSaveInpu
 		method, path = "PUT", fmt.Sprintf("/local-presets/%d", in.LocalID)
 		delete(payload, "preset_type")
 	}
-	saved, err := c.JSON(ctx, method, path, payload)
+	saved, err := writeLocalPreset(ctx, c, method, path, payload)
 	if err != nil {
+		var rejected *bambuddy.PresetWriteRejected
+		if errors.As(err, &rejected) {
+			return nil, err
+		}
 		var status *bambuddy.HTTPError
 		if errors.As(err, &status) && status.Status == 403 {
-			return nil, fmt.Errorf("BamBuddy reserves local preset writes for settings:update, which API keys cannot hold in 1.3.2; nothing was written: %w", err)
+			return nil, fmt.Errorf("local process write requires settings:update: %w", err)
 		}
 		return nil, fmt.Errorf("local process write outcome uncertain; list_process_profiles before retrying: %w", err)
 	}
@@ -434,16 +438,25 @@ func saveLocalProcess(ctx context.Context, c inventoryClient, in ProcessSaveInpu
 		return nil, fmt.Errorf("local process write returned no valid ID; list_process_profiles before retrying")
 	}
 	ref := ProcessRef{"local", strconv.Itoa(int(id))}
+	raw, err := c.JSON(ctx, "GET", "/local-presets/"+ref.ID, nil)
+	if err != nil {
+		return nil, fmt.Errorf("local process %s write sent; stored readback failed: %w", ref.ID, err)
+	}
+	stored, err := profileObject(raw)
+	if err != nil || stored["id"] != id || stored["name"] != in.Name || stored["preset_type"] != "process" ||
+		!reflect.DeepEqual(stored["setting"], setting) {
+		return nil, fmt.Errorf("local process %s write sent; stored readback differs", ref.ID)
+	}
 	_, effective, err := resolveProcess(ctx, c, ref)
 	if err != nil {
 		return nil, fmt.Errorf("local process %s saved; effective readback failed: %w", ref.ID, err)
 	}
-	for key := range diff {
+	for key := range in.Changes {
 		if !reflect.DeepEqual(effective[key], next[key]) {
 			return nil, fmt.Errorf("local process %s saved; effective %s readback differs", ref.ID, key)
 		}
 	}
-	result["saved"] = map[string]any{"source": "local", "id": ref.ID, "name": in.Name, "verified": true}
+	result["saved"] = map[string]any{"source": "local", "id": ref.ID, "name": in.Name, "verified": true, "stored_verified": true, "effective_changes_verified": true}
 	return result, nil
 }
 
@@ -465,10 +478,14 @@ func deleteLocalProcess(ctx context.Context, c inventoryClient, in ProcessDelete
 	if in.DryRun {
 		return out, nil
 	}
-	if _, err := c.JSON(ctx, "DELETE", path, nil); err != nil {
+	if _, err := writeLocalPreset(ctx, c, "DELETE", path, nil); err != nil {
+		var rejected *bambuddy.PresetWriteRejected
+		if errors.As(err, &rejected) {
+			return nil, err
+		}
 		var status *bambuddy.HTTPError
 		if errors.As(err, &status) && status.Status == 403 {
-			return nil, fmt.Errorf("BamBuddy reserves local preset deletion for settings:update, which API keys cannot hold in 1.3.2: %w", err)
+			return nil, fmt.Errorf("local process delete requires settings:update: %w", err)
 		}
 		return nil, fmt.Errorf("delete outcome uncertain; read the preset before retrying: %w", err)
 	}
@@ -506,7 +523,7 @@ func registerProcessProfiles(s *mcp.Server, c *bambuddy.Client, mu *sync.Mutex) 
 		d := diffValues(a, b)
 		return nil, Output{map[string]any{"a": rowA["name"], "b": rowB["name"], "differences": d, "difference_count": len(d)}}, nil
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "save_local_process_profile", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(bool)}, Description: "Preview (dry_run) or create a uniquely named local process profile from an existing profile with typed changes, or update an existing local one by local_id. Standard and cloud profiles are never modified. Verifies Slicer-resolved readback. BamBuddy 1.3.2 rejects this write for API keys (settings:update); the error is reported without retrying."}, func(ctx context.Context, _ *mcp.CallToolRequest, in ProcessSaveInput) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "save_local_process_profile", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(bool)}, Description: "Preview (dry_run) or create a uniquely named local process profile from an existing profile with typed changes, or update an existing local one by local_id. Standard and cloud profiles are never modified. Verifies stored settings and effective changed values. BamBuddy 1.3.2 needs optional user authentication with settings:update for writes."}, func(ctx context.Context, _ *mcp.CallToolRequest, in ProcessSaveInput) (*mcp.CallToolResult, Output, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		v, err := saveLocalProcess(ctx, c, in)

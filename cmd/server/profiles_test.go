@@ -4,9 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/wifikiller-org/bambuddy-mcp/internal/bambuddy"
 )
 
 type profileMock struct {
@@ -65,6 +71,64 @@ type profileClientFunc func(context.Context, string, string, any) (any, error)
 
 func (f profileClientFunc) JSON(ctx context.Context, method, path string, input any) (any, error) {
 	return f(ctx, method, path, input)
+}
+
+func TestSaveLocalFilamentDryRunWithWriteAuthentication(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.Header.Get("X-API-Key") != "test-key" || r.Header.Get("Authorization") != "" {
+			t.Errorf("dry run sent a non-API-key read: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/v1/local-presets/":
+			fmt.Fprint(w, `{"filament":[{"id":7,"name":"My PLA"},{"id":8,"name":"Other PLA"}]}`)
+		case "/api/v1/local-presets/7":
+			fmt.Fprint(w, `{"id":7,"name":"My PLA","preset_type":"filament"}`)
+		case "/api/v1/local-presets/9":
+			fmt.Fprint(w, `{"id":9,"name":"Draft","preset_type":"process"}`)
+		default:
+			t.Errorf("unexpected dry-run endpoint %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	client := bambuddy.New(upstream.URL, "test-key")
+	client.HTTP = upstream.Client()
+	password := filepath.Join(t.TempDir(), "password")
+	if err := os.WriteFile(password, []byte("test-password"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.ConfigurePresetWriteAuth("true", "test-user", password); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		test, name, wantErr string
+		id                  int
+	}{
+		{test: "create", name: "New PLA"},
+		{test: "create collision", name: "my PLA", wantErr: "preset exists"},
+		{test: "update", id: 7, name: "Renamed PLA"},
+		{test: "same ID excluded from collision", id: 7, name: "My pla"},
+		{test: "rename collision", id: 7, name: "other PLA", wantErr: "another local filament preset"},
+		{test: "wrong type", id: 9, name: "Draft", wantErr: "unexpected local filament record"},
+	} {
+		t.Run(tc.test, func(t *testing.T) {
+			got, err := saveLocalFilament(context.Background(), client, LocalFilamentInput{
+				ID: tc.id, Name: tc.name, Setting: map[string]any{"type": "filament"}, DryRun: true,
+			})
+			if tc.wantErr != "" {
+				if got != nil || err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("result=%v error=%v; want %q", got, err, tc.wantErr)
+				}
+				return
+			}
+			want := map[string]any{"id": tc.id, "name": tc.name, "dry_run": true, "setting_keys": 1}
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("result=%v error=%v; want %v", got, err, want)
+			}
+		})
+	}
 }
 
 func TestLocalFilamentPostWriteErrors(t *testing.T) {

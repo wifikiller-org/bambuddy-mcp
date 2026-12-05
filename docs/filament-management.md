@@ -6,14 +6,16 @@ description: BamBuddy API requirements, guarded MCP behavior, and acceptance ste
 ## Profile and default workflow
 
 Reuse the existing API key with inventory and local preset access, plus printer
-read access. No new credential is needed. Use `list_printers`,
+read access. Reads and inventory writes need no new credential. For local
+preset JSON writes on 1.3.2, see [optional preset write authentication](deployment.md#optional-local-preset-write-authentication). Use `list_printers`,
 `get_local_filament_profile`, `save_local_filament_profile`,
 `list_spool_filament_presets`, `set_spool_filament_preset`,
 `list_printer_k_profiles`, `list_spool_k_profiles`, `assign_spool_k_profile`,
 `list_profile_defaults` and `save_spool_as_profile_default`.
 
 The full-JSON save accepts a complete setting object and name; updates require
-an explicit local ID. Use the actual inventory-compatible filament identifier,
+an explicit local ID. Use `dry_run:true` to check the name and target without
+signing in or writing. Use the actual inventory-compatible filament identifier,
 not an assumed local database ID. Verify nozzle compatibility before assigning.
 K selection uses an exact existing printer profile name and extruder; it does
 not trigger printer calibration.
@@ -58,7 +60,8 @@ exposes JSON create/update and multipart import, but its API-key gate excludes
 the required `settings:update` permission. Use the signed-in Profiles page for
 manual import, then verify readback. The importer can resolve inheritance:
 check changed and added fields before associating a spool or setting defaults.
-Existing MCP save calls surface the permission rejection immediately.
+When enabled, the optional MCP user login handles JSON writes only; it does
+not change the import or effective-resolution limitations.
 
 Direct import with one key requires a narrowly scoped upstream local-preset
 permission, atomic create-if-absent per name, and raw original-setting readback
@@ -75,8 +78,11 @@ independent of inheritance. See the [upstream requirements](upstream-api.md).
   incompatible and incomplete selections stop resolution.
 - `slice_model` accepts the same `resolution` object alongside `printer` and
   `process`. Use either `resolution` or legacy `filaments`. In spool mode,
-  selected presets take precedence over embedded settings. Output includes
-  the ordered plan alongside the job ID.
+  the selected presets are the base; BamBuddy carries some source support
+  settings. Explicit allowlisted `process_overrides` apply last and are
+  checked against the G-code config. Other embedded process values are not
+  guaranteed to carry over. Output includes the ordered plan and a precedence
+  warning alongside the job ID.
 - `validate_slice_filament_profiles` reads the resulting library 3MF and
   compares embedded names and nozzle data with the plan. It reports available
   embedded material, temperature, flow, cooling, retraction and static pressure

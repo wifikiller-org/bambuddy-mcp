@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.19.0
+
+[Release notes and acceptance](docs/releases/release-0.19.0.md).
+
+- Add opt-in HTTPS BamBuddy user authentication for local process and filament
+  preset writes. Reads, readback and unrelated tools keep using the same API key.
+- Report read capability and configured write mode in `get_server_info` without
+  attempting a login or write; untested write permissions remain unverified.
+- Verify stored process settings separately from effective Slicer values, add
+  a dry-run to full-JSON filament saves, and reject local filament rename
+  collisions.
+- Explain project-vs-preset precedence in spool-based slice results. Explicit
+  `process_overrides` still take priority and are checked against G-code.
+- Still 126 tools. No configuration changes are needed unless opting in.
+
 ## 0.18.1
 
 - Preserve repeated and optional part IDs during inspection. ID-based edits still require one matching XML node.

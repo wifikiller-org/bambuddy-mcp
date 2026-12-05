@@ -17,13 +17,16 @@ import (
 const MaxFile = 64 << 20
 
 type Client struct {
-	Base, Key string
-	HTTP      *http.Client
+	Base, Key   string
+	HTTP        *http.Client
+	presetWrite *presetWriteAuth
 }
 
 func New(base, key string) *Client {
-	return &Client{strings.TrimRight(base, "/"), key, &http.Client{Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	return &Client{Base: strings.TrimRight(base, "/"), Key: key, HTTP: &http.Client{Timeout: 90 * time.Second, CheckRedirect: refuseRedirect}}
 }
+
+func refuseRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 type HTTPError struct {
 	Method, Path string
@@ -49,18 +52,24 @@ type sizedBody struct {
 }
 
 func (c *Client) request(ctx context.Context, method, path, kind string, body io.Reader, limit int64) ([]byte, error) {
-	req, e := http.NewRequestWithContext(ctx, method, c.Base+"/api/v1"+path, body)
+	return request(ctx, c.HTTP, c.Base, method, path, kind, body, limit, "X-API-Key", c.Key)
+}
+
+func request(ctx context.Context, client *http.Client, base, method, path, kind string, body io.Reader, limit int64, header, credential string) ([]byte, error) {
+	req, e := http.NewRequestWithContext(ctx, method, base+"/api/v1"+path, body)
 	if e != nil {
 		return nil, e
 	}
 	if sized, ok := body.(*sizedBody); ok {
 		req.ContentLength = sized.size
 	}
-	req.Header.Set("X-API-Key", c.Key)
+	if header != "" {
+		req.Header.Set(header, credential)
+	}
 	if kind != "" {
 		req.Header.Set("Content-Type", kind)
 	}
-	res, e := c.HTTP.Do(req)
+	res, e := client.Do(req)
 	if e != nil {
 		return nil, e
 	}

@@ -35,6 +35,10 @@ TLS/authentication requirements and persistent slice state. After deployment,
 refresh the client tool catalog and check `get_server_info` for the live
 version, tool inventory and upstream read probes.
 
+On BamBuddy 1.3.2, local process and filament preset writes require a signed-in
+user with `settings:update`. [Optional preset write authentication](docs/deployment.md#optional-local-preset-write-authentication)
+is off by default; all other workflows keep using the existing API key.
+
 ## Documentation
 
 | Topic | Guide |

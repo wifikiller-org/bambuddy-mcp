@@ -62,6 +62,9 @@ func main() {
 		log.Fatal("configure BAMBUDDY_URL, BAMBUDDY_API_KEY and MCP_TOKEN (at least 32 characters)")
 	}
 	c := bambuddy.New(base, key)
+	if err := c.ConfigurePresetWriteAuth(os.Getenv("BAMBUDDY_PRESET_WRITE_AUTH_ENABLED"), os.Getenv("BAMBUDDY_PRESET_WRITE_USERNAME"), os.Getenv("BAMBUDDY_PRESET_WRITE_PASSWORD_FILE")); err != nil {
+		log.Fatal(err)
+	}
 	gate, e := loadSliceGate(os.Getenv("MCP_SLICE_STATE_FILE"))
 	if e != nil {
 		log.Fatal(e)
@@ -193,6 +196,7 @@ func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
 			plan.ProcessProfile.State = "embedded_mode"
 		}
 		if !embedded {
+			plan.Warnings = append(plan.Warnings, "preset mode uses the selected process preset, not all embedded project values; only explicitly supplied process_overrides are verified as overrides")
 			plan.ProcessProfile = readSliceProcessProfile(ctx, c, in.Process)
 			if err := validateSliceProcessOverrides(overrides, in.Resolution.Nozzle, plan.ProcessProfile.Values); err != nil {
 				return nil, Output{}, err
@@ -205,8 +209,8 @@ func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
 			job["process_profile"] = plan.ProcessProfile
 			job["filament_profiles"] = plan.FilamentProfiles
 		}
-		if job, ok := v.(map[string]any); e == nil && ok && len(warnings) > 0 {
-			job["warnings"] = warnings
+		if job, ok := v.(map[string]any); e == nil && ok && len(plan.Warnings) > 0 {
+			job["warnings"] = plan.Warnings
 		}
 		return nil, Output{v}, e
 	})

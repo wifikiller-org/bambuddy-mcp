@@ -95,10 +95,35 @@ the key authorization layer returns HTTP 403 even when the key owner is an
 administrator. Process reads remain available through `GET /local-presets/`,
 `GET /local-presets/{id}` and the unified Slicer catalog.
 
-A narrow upstream fix is required: add an opt-in API-key scope dedicated to
+The same gates are present in the [1.3.3 beta daily from 2026-12-05](https://github.com/maziggy/bambuddy/blob/v1.3.3b1-daily.20261205/backend/app/api/routes/local_presets.py)
+and its [API-key denial list](https://github.com/maziggy/bambuddy/blob/v1.3.3b1-daily.20261205/backend/app/core/auth.py#L254).
+There is no alternate scoped preset-write route in the reviewed releases.
+The [official user login](https://github.com/maziggy/bambuddy/blob/v1.3.2/backend/app/api/routes/auth.py#L469)
+returns a time-limited user bearer JWT; authorization checks the active user,
+permission, session freshness and revocation. The credential is a request
+header rather than a browser cookie. Login's 2FA challenge cookie is a
+different flow and is not automated. `/auth/tokens` issues camera/camwall
+credentials, not general-purpose preset-write tokens. MCP uses the supported
+user login only when [explicitly configured](deployment.md#optional-local-preset-write-authentication).
+
+For API-key-only writes, a narrow upstream fix is still needed: add an opt-in API-key scope dedicated to
 local preset management, migrate and expose that scope, and replace the three
 local-preset write gates with a scoped permission check that still accepts
 authorized users. Leave the broad administrative `settings:update` routes
 unchanged. The scope should be type-aware on creation and on the stored row
 for update/delete. Keep import and bulk reclassification outside this grant,
 and add tests for unscoped, deactivated, wrong-owner and authorized keys.
+
+## Library slice precedence (1.3.2)
+
+In [the library slice route](https://github.com/maziggy/bambuddy/blob/v1.3.2/backend/app/api/routes/library.py#L4479),
+the selected printer, process and ordered filament presets provide the
+sidecar's settings inputs. For 3MFs in preset mode, BamBuddy overlays its
+source support carry-over and any accepted `design_overrides`. MCP does not
+send `design_overrides`. It sends `process_overrides`, when supplied, which
+BamBuddy applies last to the global process JSON. MCP allowlists these keys;
+machine G-code is not a process override. Object/part overrides are separate.
+Embedded mode instead asks BamBuddy to retain project settings and is not a
+printer retargeting mode. There is no equivalent explicit per-slot
+temperature override in the spool-mode request; check material temperatures
+from recorded output rather than changing a shared profile.

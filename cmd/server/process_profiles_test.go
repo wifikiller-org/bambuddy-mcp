@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -20,6 +21,8 @@ func processMock(t *testing.T, writeStatus int, writes *[]string) profileClientF
 		switch {
 		case method == "GET" && path == "/local-presets/":
 			return map[string]any{"filament": []any{}, "printer": []any{}, "process": []any{}}, nil
+		case method == "GET" && path == "/local-presets/12" && len(saved) > 0:
+			return map[string]any{"id": float64(12), "name": saved["name"], "preset_type": "process", "setting": saved["setting"]}, nil
 		case method == "GET" && path == "/slicer/presets":
 			local := []any{}
 			if len(saved) > 0 {
@@ -105,6 +108,62 @@ func TestSaveLocalProcessProfile(t *testing.T) {
 		if _, err := saveLocalProcess(ctx, processMock(t, 0, &writes), bad); err == nil || len(writes) != 0 {
 			t.Errorf("%s accepted: %v", name, writes)
 		}
+	}
+}
+
+func TestSaveLocalProcessRejectsInvalidStoredReadback(t *testing.T) {
+	failure := errors.New("preset readback unavailable")
+	for _, tc := range []struct {
+		name, field string
+		value       any
+	}{
+		{name: "GET failure"},
+		{name: "wrong ID", field: "id", value: float64(13)},
+		{name: "wrong name", field: "name", value: "Different process"},
+		{name: "wrong type", field: "preset_type", value: "filament"},
+		{name: "wrong settings", field: "setting", value: map[string]any{"sparse_infill_pattern": "grid"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var writes []string
+			storedReads, effectiveReads := 0, 0
+			mock := processMock(t, 0, &writes)
+			client := profileClientFunc(func(ctx context.Context, method, path string, in any) (any, error) {
+				if method == "GET" && path == "/local-presets/12" {
+					storedReads++
+					if tc.field == "" {
+						return nil, failure
+					}
+					v, err := mock(ctx, method, path, in)
+					if err != nil {
+						return nil, err
+					}
+					row := v.(map[string]any)
+					row[tc.field] = tc.value
+					return row, nil
+				}
+				if method == "GET" && strings.HasPrefix(path, "/slicer/preset-values?") && strings.Contains(path, "source=local") {
+					effectiveReads++
+				}
+				return mock(ctx, method, path, in)
+			})
+			got, err := saveLocalProcess(context.Background(), client, ProcessSaveInput{
+				Base: ProcessRef{"standard", "GP004"}, Name: "Local PETG",
+				Changes: map[string]any{"sparse_infill_pattern": "gyroid"},
+			})
+			want := "local process 12 write sent; stored readback differs"
+			if tc.field == "" {
+				want = "local process 12 write sent; stored readback failed"
+				if !errors.Is(err, failure) {
+					t.Errorf("lost readback error: %v", err)
+				}
+			}
+			if got != nil || err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("result=%v error=%v; want %q", got, err, want)
+			}
+			if len(writes) != 1 || writes[0] != "POST /local-presets/" || storedReads != 1 || effectiveReads != 0 {
+				t.Fatalf("writes=%v stored reads=%d effective reads=%d", writes, storedReads, effectiveReads)
+			}
+		})
 	}
 }
 

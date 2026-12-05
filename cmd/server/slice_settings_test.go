@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -104,6 +105,11 @@ func TestSliceBedTypeWithRepeatedSpoolAssignments(t *testing.T) {
 		if string(payload["process_overrides"]) != `{"brim_type":"outer_only","brim_width":"5","enable_support":"1","layer_height":"0.16"}` ||
 			string(payload["filament_colours"]) != `["#FFFFFF","#FFFFFF","#FFFFFF","#FFFFFF","#FFFFFF"]` {
 			t.Fatalf("unexpected settings or color payload: %s", payload)
+		}
+		data := result.StructuredContent.(map[string]any)["data"].(map[string]any)
+		warnings, ok := data["warnings"].([]any)
+		if !ok || len(warnings) == 0 || !strings.Contains(fmt.Sprint(warnings), "not all embedded project values") {
+			t.Fatalf("missing process precedence warning: %v", data)
 		}
 		var filaments []Preset
 		if string(payload["bed_type"]) != `"Textured PEI Plate"` ||

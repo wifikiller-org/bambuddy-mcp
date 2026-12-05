@@ -360,7 +360,7 @@ func cloneFilament(ctx context.Context, c inventoryClient, in CloneFilamentInput
 	if strings.TrimSpace(in.Name) != in.Name || in.Name == "" {
 		return nil, fmt.Errorf("enter a non-empty profile name without surrounding whitespace")
 	}
-	if err := checkLocalFilamentName(ctx, c, in.Name); err != nil {
+	if err := checkLocalFilamentName(ctx, c, in.Name, 0); err != nil {
 		return nil, err
 	}
 	source, err := getFilament(ctx, c, in.Source, in.ID, false)
@@ -512,7 +512,7 @@ func deleteFilament(ctx context.Context, c inventoryClient, in DeleteFilamentInp
 		return nil, fmt.Errorf("profile referenced by %s; explicit allow_referenced required", strings.Join(references, ", "))
 	}
 	path := fmt.Sprintf("/local-presets/%d", in.ID)
-	if _, err := c.JSON(ctx, "DELETE", path, nil); err != nil {
+	if _, err := writeLocalPreset(ctx, c, "DELETE", path, nil); err != nil {
 		return nil, fmt.Errorf("delete failed; check the local preset before retrying: %w", err)
 	}
 	_, err = c.JSON(ctx, "GET", path, nil)

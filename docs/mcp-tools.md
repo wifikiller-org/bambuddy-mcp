@@ -1,6 +1,8 @@
 # MCP tools
 
-The 0.18.0 server registers 126 tools. `get_server_info` reports the exact runtime list and count.
+The 0.19.0 server registers 126 tools. `get_server_info` reports the exact
+runtime list and count, local-preset read evidence and configured write mode.
+It does not log in or attempt writes; write permissions remain `unverified`.
 
 - `assign_spool_k_profile`
 - `compare_job_report`
@@ -382,7 +384,7 @@ See [archive access, reconstruction and reprint workflow](archive-reprint.md).
 | `list_process_profiles` | Process profiles filtered by printer, nozzle and material name. |
 | `get_process_profile` | Resolved process values and compatibility checks. |
 | `compare_process_profiles` | Differences between two resolved process profiles. |
-| `save_local_process_profile` | Preview or create/update a local process profile (requires upstream write permission). |
+| `save_local_process_profile` | Preview or create/update a local process profile; verify stored settings and requested effective values separately. Uses [optional user authentication](deployment.md#optional-local-preset-write-authentication) when enabled. |
 | `delete_local_process_profile` | Preview or delete a local process profile. |
 
 ## 0.14.1 slicing profile validation

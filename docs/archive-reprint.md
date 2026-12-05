@@ -150,8 +150,9 @@ bed type set in the project overrides the global `curr_bed_type` for that
 plate. A plate without a `CONFIG_BLOCK`, or an embedded value missing from
 it, leaves the result unverified (`unknown`). Profile names are compared for
 information only.
-In spool-resolution mode the selected profiles are authoritative and the
-comparison is informational.
+In spool-resolution mode selected presets are the base and the embedded
+comparison is informational. Supply any required global process values via
+`process_overrides`; they apply last and are checked against G-code.
 
 ## Process profiles
 
@@ -161,9 +162,11 @@ have no material field; material matching uses the profile name, and the
 compatibility check reports printer list, nozzle/layer-height and material
 naming separately. `save_local_process_profile` previews or creates a uniquely
 named local profile from an existing one, or updates a local one, and verifies
-the resolved values. `delete_local_process_profile` accepts only local process
+stored JSON separately from the requested Slicer-resolved values.
+`delete_local_process_profile` accepts only local process
 presets. BamBuddy 1.3.2 rejects these writes for API keys with HTTP 403
-(`settings:update`); the MCP server reports this and writes nothing else.
-Create the local profile in the BamBuddy UI and select it by its local ID in
-`slice_model` until upstream offers a scoped permission. Standard and cloud
-profiles are never written.
+(`settings:update`). Enable the [optional restricted user login](deployment.md#optional-local-preset-write-authentication)
+or use the signed-in BamBuddy UI. Select the result by exact local ID in
+`slice_model`. Standard and cloud profiles are never written. BamBuddy has no
+complete process-preset reference listing; check external pipelines and saved
+jobs before deletion, even if a dry run can identify the preset.

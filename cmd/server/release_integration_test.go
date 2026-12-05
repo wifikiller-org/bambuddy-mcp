@@ -35,6 +35,11 @@ func TestReleaseToolContractsAndVerifiedProjectWrite(t *testing.T) {
 			fmt.Fprint(w, `[]`)
 		case "/api/v1/slicer/presets":
 			fmt.Fprint(w, `{}`)
+		case "/api/v1/local-presets/":
+			if r.Method != "GET" || r.Header.Get("Authorization") != "" {
+				t.Error("preset capability probe must use API-key read only")
+			}
+			fmt.Fprint(w, `{"process":[],"filament":[],"printer":[]}`)
 		case "/api/v1/library/files/1":
 			fmt.Fprint(w, `{"id":1,"filename":"original.3mf"}`)
 		case "/api/v1/library/files/1/download":
@@ -110,7 +115,18 @@ func TestReleaseToolContractsAndVerifiedProjectWrite(t *testing.T) {
 		}
 		return v
 	}
-	call("get_server_info", nil, false)
+	info := call("get_server_info", nil, false)
+	presets := info.StructuredContent.(map[string]any)["data"].(map[string]any)["local_preset_management"].(map[string]any)
+	for _, group := range []string{"process_profiles", "filament_profiles"} {
+		ops := presets[group].(map[string]any)
+		if ops["read"] != "available" || ops["create"] != "unverified" || ops["update"] != "unverified" || ops["delete"] != "unverified" {
+			t.Fatalf("unexpected %s capability evidence: %v", group, ops)
+		}
+	}
+	auth := presets["write_authentication"].(map[string]any)
+	if auth["mode"] != "api_key" || auth["configured"] != false {
+		t.Fatalf("unexpected preset auth evidence: %v", auth)
+	}
 	ref, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: "bambuddy://library/1"})
 	if err != nil || len(ref.Contents) != 1 || !bytes.Equal(ref.Contents[0].Blob, original) {
 		t.Fatalf("resource: %v %v", ref, err)

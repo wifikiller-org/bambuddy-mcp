@@ -144,8 +144,32 @@ func probeSlicer(ctx context.Context, c *bambuddy.Client, catalog statusCatalog)
 	return result
 }
 
+func probeLocalPresetManagement(ctx context.Context, c *bambuddy.Client) map[string]any {
+	var catalog struct {
+		Process  []json.RawMessage `json:"process"`
+		Filament []json.RawMessage `json:"filament"`
+	}
+	read := probe(ctx, c, "/local-presets/", &catalog)
+	operations := func(listed bool) map[string]any {
+		state := read["state"]
+		if state == "http_error" || (state == "available" && !listed) {
+			state = "unverified"
+		}
+		return map[string]any{"read": state, "create": "unverified", "update": "unverified", "delete": "unverified"}
+	}
+	mode := "api_key"
+	if c.PresetWriteAuthEnabled() {
+		mode = "user_login"
+	}
+	return map[string]any{
+		"process_profiles": operations(catalog.Process != nil), "filament_profiles": operations(catalog.Filament != nil),
+		"read_probe": read, "write_authentication": map[string]any{"mode": mode, "configured": c.PresetWriteAuthEnabled(),
+			"permission_evidence": "No write or login was attempted. BamBuddy 1.3.2 requires settings:update, which API keys cannot hold."},
+	}
+}
+
 func registerStatus(s *mcp.Server, c *bambuddy.Client) {
-	mcp.AddTool(s, &mcp.Tool{Name: "get_server_info", Description: "Read MCP build version and registered tools. Probe BamBuddy version and selected read permissions with short deadlines. Checks Slicer profile resolution when a process preset is available; version remains unknown without a version endpoint.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, _ Empty) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "get_server_info", Description: "Read MCP build version and registered tools. Probe BamBuddy version and selected read permissions, including local presets. Reports configured preset write authentication without signing in or testing writes. Checks Slicer profile resolution when a process preset is available.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, _ Empty) (*mcp.CallToolResult, Output, error) {
 		names, err := serverToolNames(ctx, s)
 		if err != nil {
 			return nil, Output{}, err
@@ -185,10 +209,11 @@ func registerStatus(s *mcp.Server, c *bambuddy.Client) {
 		}
 		return nil, Output{map[string]any{"mcp_version": serverVersion(), "tool_count": len(names), "tools": names,
 			"bambuddy_version": version.Version, "version_endpoint": api,
-			"project_management":  map[string]any{"availability": projectState, "read_probes": projectProbes, "write_permissions": "unverified"},
-			"read_probes":         map[string]any{"printers": printerRead, "slicer_catalog": presets},
-			"slicer":              probeSlicer(ctx, c, catalog),
-			"permission_evidence": "Read probes only; write permissions are unverified"}}, nil
+			"project_management":      map[string]any{"availability": projectState, "read_probes": projectProbes, "write_permissions": "unverified"},
+			"read_probes":             map[string]any{"printers": printerRead, "slicer_catalog": presets},
+			"local_preset_management": probeLocalPresetManagement(ctx, c),
+			"slicer":                  probeSlicer(ctx, c, catalog),
+			"permission_evidence":     "Read probes only; write permissions are unverified"}}, nil
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "get_printer_status", Description: "Read current job, progress, temperatures, nozzle, AMS and external tray from BamBuddy for a printer ID. Offline responses omit live values. Missing hardware values are unknown.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AMSPrinter) (*mcp.CallToolResult, Output, error) {
 		v, err := readPrinterStatus(ctx, c, in.PrinterID)

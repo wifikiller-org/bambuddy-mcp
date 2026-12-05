@@ -177,12 +177,53 @@ local HTTPS route, client setup and rollback are described in
 [Local LAN access](local-lan-access.md). Follow the
 [0.17.0 acceptance procedure](releases/release-0.17.0.md).
 
+## Optional local preset write authentication
+
+Off by default. Keep one `BAMBUDDY_API_KEY` with its existing read, library
+and inventory scopes. With BamBuddy authentication enabled, the key cannot
+hold `settings:update`; use a dedicated non-admin BamBuddy user in a group
+with `settings:update` and no printer, queue or other unnecessary permissions.
+That permission is broader than presets in BamBuddy; MCP limits its use to
+JSON create, update and delete of local process/filament presets. Do not grant
+it to a general-purpose administrator account for this integration.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `BAMBUDDY_PRESET_WRITE_AUTH_ENABLED` | `false` | Optional; set `true` to enable. |
+| `BAMBUDDY_PRESET_WRITE_USERNAME` | unset | Required when enabled; dedicated BamBuddy login. |
+| `BAMBUDDY_PRESET_WRITE_PASSWORD_FILE` | unset | Required when enabled; path inside the container to a read-only password secret. |
+| `BAMBUDDY_URL` | unset; already required | Must use HTTPS with a hostname and certificate trusted by the MCP container when enabled. |
+
+The documented production `http://bambuddy:8000` upstream URL will not work
+with this option. Before enabling, provision a trusted HTTPS route from the
+MCP container to the same BamBuddy backend; HTTPS on the client-to-MCP tunnel
+is not enough. Do not disable certificate checks. In the existing Portainer
+`3dprint` stack, mount a Docker secret on Swarm or a read-only NAS file on
+standalone Docker (for example at `/run/secrets/bambuddy_preset_write_password`).
+Keep the host file outside Git and readable only by the intended service
+(container UID/GID `65532:65532`); set the three variables above on
+`bambuddy-mcp` and change `BAMBUDDY_URL` to the trusted HTTPS endpoint. No
+separate stack or image carrying secrets is needed. Keep the MCP bearer
+restricted to clients authorized to use the newly writable tools.
+
+The operator deploys the change and refreshes the MCP catalog. A fresh
+official login runs only for each actual preset write; no session is cached
+and neither a write nor a failed login is retried. To rotate a standalone
+bind-mounted secret, update the mounted file or remount it if replacing its
+inode; on Swarm, update the service to use the replacement secret. Logins
+requiring interactive MFA fail closed. Do not disable MFA on an existing
+account for this workflow; use the BamBuddy UI if policy requires MFA for
+every account. To roll back, disable the option and remove the mount and
+username; API-key reads and dry runs continue to work.
+
 ## Server and hardware diagnostics
 
 - `get_server_info` describes the built version, exact tool inventory and
   selected upstream read probes. When the process catalog supplies a preset,
   a read-only profile-resolution probe checks sidecar reachability. Sidecar
-  version is unknown in BamBuddy 1.3.2.
+  version is unknown in BamBuddy 1.3.2. `local_preset_management` reports
+  read evidence and the configured write authentication mode without
+  logging in or testing writes. Its write permissions remain `unverified`.
 - `get_printer_status` reports BamBuddy's connected snapshot by `printer_id`.
   Offline printers return no live hardware or job values.
 - `get_printer_configuration` reports allowlisted stored hardware properties

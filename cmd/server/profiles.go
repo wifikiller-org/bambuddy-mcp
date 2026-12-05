@@ -21,6 +21,7 @@ type LocalFilamentInput struct {
 	ID      int            `json:"id,omitempty" jsonschema:"existing local filament ID to update; zero creates"`
 	Name    string         `json:"name"`
 	Setting map[string]any `json:"setting"`
+	DryRun  bool           `json:"dry_run,omitempty" jsonschema:"Check local identity and name without signing in or writing"`
 }
 type SpoolPresetInput struct {
 	ID           int    `json:"id"`
@@ -224,7 +225,7 @@ func assignExistingK(ctx context.Context, c inventoryClient, in AssignKInput) (a
 	}
 	return writeProfile(ctx, c, p+"/k-profiles", target, []string{"printer_id", "extruder", "nozzle_diameter"}, kFields)
 }
-func checkLocalFilamentName(ctx context.Context, c inventoryClient, name string) error {
+func checkLocalFilamentName(ctx context.Context, c inventoryClient, name string, exceptID int) error {
 	v, err := c.JSON(ctx, "GET", "/local-presets/", nil)
 	if err != nil {
 		return err
@@ -239,11 +240,26 @@ func checkLocalFilamentName(ctx context.Context, c inventoryClient, name string)
 	}
 	for _, p := range rows {
 		existing, _ := p["name"].(string)
-		if equalLabel(existing, name) {
-			return fmt.Errorf("preset exists; use explicit ID to update")
+		if equalLabel(existing, name) && (exceptID == 0 || p["id"] != float64(exceptID)) {
+			if exceptID == 0 {
+				return fmt.Errorf("preset exists; use explicit ID to update")
+			}
+			return fmt.Errorf("another local filament preset already uses this name")
 		}
 	}
 	return nil
+}
+
+func writeLocalPreset(ctx context.Context, c inventoryClient, method, path string, input map[string]any) (any, error) {
+	if writer, ok := c.(interface {
+		WriteLocalPreset(context.Context, string, string, map[string]any) (any, error)
+	}); ok {
+		return writer.WriteLocalPreset(ctx, method, path, input)
+	}
+	if input == nil {
+		return c.JSON(ctx, method, path, nil)
+	}
+	return c.JSON(ctx, method, path, input)
 }
 
 func saveLocalFilament(ctx context.Context, c inventoryClient, in LocalFilamentInput) (any, error) {
@@ -259,32 +275,40 @@ func saveLocalFilament(ctx context.Context, c inventoryClient, in LocalFilamentI
 	if in.ID > 0 {
 		path = fmt.Sprintf("/local-presets/%d", in.ID)
 		method = "PUT"
-		v, e := c.JSON(ctx, "GET", path, nil)
+		r, e := readLocalFilament(ctx, c, in.ID)
 		if e != nil {
 			return nil, e
 		}
-		r, e := profileObject(v)
-		if e != nil || r["preset_type"] != "filament" {
-			return nil, fmt.Errorf("not a local filament preset")
+		if r["name"] != in.Name {
+			if err := checkLocalFilamentName(ctx, c, in.Name, in.ID); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if in.ID == 0 {
-		if err := checkLocalFilamentName(ctx, c, in.Name); err != nil {
+		if err := checkLocalFilamentName(ctx, c, in.Name, 0); err != nil {
 			return nil, err
 		}
 		payload["preset_type"] = "filament"
+	}
+	if in.DryRun {
+		return map[string]any{"id": in.ID, "name": in.Name, "dry_run": true, "setting_keys": len(in.Setting)}, nil
 	}
 	preset := fmt.Sprintf("local filament preset %q", in.Name)
 	if in.ID > 0 {
 		preset += fmt.Sprintf(" (ID %d)", in.ID)
 	}
-	v, e := c.JSON(ctx, method, path, payload)
+	v, e := writeLocalPreset(ctx, c, method, path, payload)
 	if e != nil {
+		var rejected *bambuddy.PresetWriteRejected
+		if errors.As(e, &rejected) {
+			return nil, e
+		}
 		var status *bambuddy.HTTPError
 		if errors.As(e, &status) {
 			switch status.Status {
 			case 403:
-				return nil, fmt.Errorf("local preset write requires settings:update, which current BamBuddy versions reserve for signed-in users: %w", e)
+				return nil, fmt.Errorf("local preset write requires settings:update: %w", e)
 			case 401, 404, 422:
 				return nil, e
 			}
@@ -495,7 +519,7 @@ func registerProfileManagement(s *mcp.Server, c *bambuddy.Client, mu *sync.Mutex
 		}
 		return nil, Output{r}, nil
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "save_local_filament_profile", Description: "Create or replace local filament profile from complete JSON settings; existing ID required to update"}, func(ctx context.Context, _ *mcp.CallToolRequest, in LocalFilamentInput) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "save_local_filament_profile", Description: "Preview, create or replace a local filament profile from complete JSON settings. Updating needs an existing local filament ID. Writes verify stored readback; BamBuddy 1.3.2 needs optional user authentication with settings:update."}, func(ctx context.Context, _ *mcp.CallToolRequest, in LocalFilamentInput) (*mcp.CallToolResult, Output, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		v, e := saveLocalFilament(ctx, c, in)
