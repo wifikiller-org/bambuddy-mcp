@@ -70,7 +70,7 @@ func buildEditableProject(data []byte, in EditableProjectInput) (map[string]any,
 		plan["selection"], current = selection, selected
 	}
 	if len(in.Changes)+len(in.FilamentChanges) > 0 {
-		settings, edited, err := prepareSettingsChanges(current, in.Changes, in.FilamentChanges)
+		settings, edited, err := prepareSettingsChanges(current, in.Changes, in.FilamentChanges, false)
 		if err != nil {
 			return nil, nil, err
 		}

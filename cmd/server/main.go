@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/wifikiller-org/bambuddy-mcp/internal/limits"
 	"log"
 	"net/http"
 	"net/url"
@@ -29,13 +30,14 @@ type Preset struct {
 }
 type Slice struct {
 	FolderTarget
-	ID         int              `json:"id"`
-	Plate      int              `json:"plate" jsonschema:"0 for all plates or 1-based plate index"`
-	Printer    Preset           `json:"printer"`
-	Process    Preset           `json:"process"`
-	Filaments  []Preset         `json:"filaments,omitempty"`
-	Resolution *SpoolResolution `json:"resolution,omitempty"`
-	BedType    string           `json:"bed_type,omitempty" jsonschema:"Explicit desired BamBuddy build-plate type; never infers the physically installed plate"`
+	ID               int              `json:"id"`
+	Plate            int              `json:"plate" jsonschema:"0 for all plates or 1-based plate index"`
+	Printer          Preset           `json:"printer"`
+	Process          Preset           `json:"process"`
+	Filaments        []Preset         `json:"filaments,omitempty"`
+	Resolution       *SpoolResolution `json:"resolution,omitempty"`
+	BedType          string           `json:"bed_type,omitempty" jsonschema:"Explicit desired BamBuddy build-plate type; never infers the physically installed plate"`
+	ProcessOverrides map[string]any   `json:"process_overrides,omitempty" jsonschema:"Explicit allowlisted process settings applied over the selected presets in spool-resolution mode"`
 }
 type Compare struct {
 	Original int `json:"original"`
@@ -51,6 +53,9 @@ type Output struct {
 
 func validPreset(p Preset) bool { return (p.Source == "standard" || p.Source == "local") && p.ID != "" }
 func main() {
+	if err := limits.Validate(); err != nil {
+		log.Fatal(err)
+	}
 	base, key, token := os.Getenv("BAMBUDDY_URL"), os.Getenv("BAMBUDDY_API_KEY"), os.Getenv("MCP_TOKEN")
 	u, e := url.Parse(base)
 	if e != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") || len(key) == 0 || len(token) < 32 {
@@ -95,7 +100,7 @@ func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
 		}
 		return nil, Output{v}, e
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "slice_model", Description: "Slice a library 3MF. Supply explicit references (filaments, no resolution) for embedded-settings mode, which slices with the project's own process and per-position filament values and verifies them against the G-code config block afterwards; or resolution with ordered spool IDs and optional explicit per-spool references to apply resolved presets. Returns a job ID. Optional folder_id selects the exact destination; get_slice_status verifies or places the result. Inspect the completed output with validate_slice_filament_profiles. Slicing only."}, func(ctx context.Context, _ *mcp.CallToolRequest, in Slice) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "slice_model", Description: "Slice a library 3MF. Supply explicit references (filaments, no resolution) for embedded-settings mode, which slices with the project's own process and per-position filament values and verifies them against the G-code config block afterwards; or resolution with ordered spool IDs and optional explicit per-spool references to apply the selected machine, process and resolved filament presets. In preset mode, process_overrides supplies explicit allowlisted values and available spool colors retain their position. Returns a job ID. Optional folder_id selects the exact destination; get_slice_status verifies or places the result. Inspect the completed output with validate_slice_filament_profiles. Slicing only."}, func(ctx context.Context, _ *mcp.CallToolRequest, in Slice) (*mcp.CallToolResult, Output, error) {
 		if in.ID < 1 || in.Plate < 0 || !validPreset(in.Printer) || !validPreset(in.Process) || len(in.Filaments) > 32 || (in.Resolution == nil && len(in.Filaments) == 0) || (in.Resolution != nil && len(in.Filaments) != 0) {
 			return nil, Output{}, fmt.Errorf("invalid slice parameters")
 		}
@@ -117,6 +122,21 @@ func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
 			return nil, Output{}, fmt.Errorf("pre-slice layout verification failed: %w", e)
 		}
 		embedded := in.Resolution == nil
+		if embedded && len(in.ProcessOverrides) != 0 {
+			return nil, Output{}, fmt.Errorf("process_overrides require spool resolution and explicit printer/process presets")
+		}
+		overrides, err := sliceProcessOverrides(in.ProcessOverrides)
+		if err != nil {
+			return nil, Output{}, err
+		}
+		if embedded && in.Printer.Source == "standard" {
+			var source struct {
+				Printer string `json:"printer_settings_id"`
+			}
+			if json.Unmarshal(settings, &source) == nil && source.Printer != "" && source.Printer != in.Printer.ID {
+				return nil, Output{}, fmt.Errorf("embedded printer profile %q differs from requested %q; use spool resolution to apply the selected printer preset", source.Printer, in.Printer.ID)
+			}
+		}
 		expectation.EmbeddedSettings = embedded
 		payload := map[string]any{"plate": in.Plate, "printer_preset": in.Printer, "process_preset": in.Process, "use_embedded_settings": embedded, "export_3mf": true, "auto_arrange": false, "auto_orient": false}
 		embeddedBedType, err := projectSliceBedType(settings)
@@ -153,13 +173,30 @@ func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
 			}
 		}
 		payload["filament_presets"] = in.Filaments
-		plan := &sliceValidationPlan{Source: in.ID, SourceSHA: digest(data), Filaments: resolved, Expectation: expectation, DesiredBedType: desiredBedType, Warnings: warnings,
+		if len(overrides) != 0 {
+			payload["process_overrides"] = overrides
+		}
+		if len(resolved) > 0 {
+			colours := make([]string, len(resolved))
+			hasColour := false
+			for i, r := range resolved {
+				colours[i] = r.Colour
+				hasColour = hasColour || r.Colour != ""
+			}
+			if hasColour {
+				payload["filament_colours"] = colours
+			}
+		}
+		plan := &sliceValidationPlan{Source: in.ID, SourceSHA: digest(data), Filaments: resolved, Expectation: expectation, DesiredBedType: desiredBedType, Warnings: warnings, ProcessOverrides: overrides,
 			ProcessProfile: sliceProfileEvidence{State: "unavailable", Reference: in.Process}}
 		if embedded {
 			plan.ProcessProfile.State = "embedded_mode"
 		}
 		if !embedded {
 			plan.ProcessProfile = readSliceProcessProfile(ctx, c, in.Process)
+			if err := validateSliceProcessOverrides(overrides, in.Resolution.Nozzle, plan.ProcessProfile.Values); err != nil {
+				return nil, Output{}, err
+			}
 			plan.FilamentProfiles = readSliceFilamentProfiles(ctx, c, resolved)
 		}
 		v, e := gate.submit(ctx, c, in.ID, payload, in.FolderID, plan)

@@ -102,7 +102,7 @@ func prepareModelPatch(data []byte, in ModelPatch) (map[string]any, []byte, erro
 
 func registerModelPatch(s *mcp.Server, c *bambuddy.Client) {
 	mcp.AddTool(s, &mcp.Tool{Name: "preview_model_settings_changes", Description: "Read-only preview of one supported Bambu object, part, modifier or plate override using exact IDs from inspect_model_settings. Reports the recorded change and global value. Slicing determines the effective setting.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in ModelPatch) (*mcp.CallToolResult, Output, error) {
-		data, err := c.DownloadLimited(ctx, in.ID, analysis.MaxEditable3MF)
+		data, err := c.DownloadLimited(ctx, in.ID, analysis.ArchiveLimit())
 		if err != nil {
 			return nil, Output{}, err
 		}
@@ -110,7 +110,7 @@ func registerModelPatch(s *mcp.Server, c *bambuddy.Client) {
 		return nil, Output{v}, err
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "patch_model_settings", Description: "Apply one previewed Bambu model or plate override to a new library 3MF, with required source hash, distinct filename and verified byte readback. Requires Library upload access.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(bool)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in ModelPatchWrite) (*mcp.CallToolResult, Output, error) {
-		data, err := c.DownloadLimited(ctx, in.ID, analysis.MaxEditable3MF)
+		data, err := c.DownloadLimited(ctx, in.ID, analysis.ArchiveLimit())
 		if err != nil {
 			return nil, Output{}, err
 		}

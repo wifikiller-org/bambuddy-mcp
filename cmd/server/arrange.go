@@ -198,7 +198,7 @@ func writeVerifiedPlan(ctx context.Context, c *bambuddy.Client, plan analysis.Ar
 	if checked != len(plan.Placements) || len(layout.Instances) != len(ev.After.Instances) {
 		return nil, fmt.Errorf("file %v readback instance count differs from the plan; inspect before retrying", saved["file_id"])
 	}
-	source, err := c.DownloadLimited(ctx, plan.SourceID, analysis.MaxEditable3MF)
+	source, err := c.DownloadLimited(ctx, plan.SourceID, analysis.ArchiveLimit())
 	if err != nil || digest(source) != plan.SourceSHA256 {
 		return nil, fmt.Errorf("file %v stored and verified, but the source file %d readback is unconfirmed or changed; inspect before retrying (error %v)", saved["file_id"], plan.SourceID, err)
 	}

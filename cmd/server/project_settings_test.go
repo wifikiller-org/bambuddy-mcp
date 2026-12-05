@@ -120,3 +120,31 @@ func TestProjectValidatesFinalSolidInfillPair(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSliceProcessOverridesValidateTargetAndEffectiveInfill(t *testing.T) {
+	base := map[string]json.RawMessage{
+		"sparse_infill_density": json.RawMessage(`"100%"`),
+		"sparse_infill_pattern": json.RawMessage(`"gyroid"`),
+	}
+	for _, tc := range []struct {
+		name   string
+		values map[string]string
+		err    bool
+	}{
+		{"layer too high", map[string]string{"layer_height": "0.24"}, true},
+		{"first layer too high", map[string]string{"initial_layer_print_height": "0.24"}, true},
+		{"nozzle limit", map[string]string{"layer_height": "0.16"}, false},
+		{"override density only", map[string]string{"sparse_infill_density": "100%"}, true},
+		{"override pattern only", map[string]string{"sparse_infill_pattern": "gyroid"}, true},
+		{"override both", map[string]string{"sparse_infill_density": "100%", "sparse_infill_pattern": "gyroid"}, true},
+		{"replace pattern with compatible choice", map[string]string{"sparse_infill_pattern": "concentric"}, false},
+		{"reduce density", map[string]string{"sparse_infill_density": "15%"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateSliceProcessOverrides(tc.values, "0.2", base)
+			if (err != nil) != tc.err {
+				t.Fatalf("got %v, want error %v", err, tc.err)
+			}
+		})
+	}
+}

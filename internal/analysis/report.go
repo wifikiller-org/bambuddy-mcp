@@ -1,8 +1,6 @@
 package analysis
 
 import (
-	"archive/zip"
-	"bytes"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -47,14 +45,14 @@ type Report struct {
 }
 
 func Member(data []byte, name string, limit int64) ([]byte, error) {
-	z, e := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	z, e := readArchive(data)
 	if e != nil {
 		return nil, e
 	}
-	for _, f := range z.File {
+	for _, f := range z.zip.File {
 		if f.Name == name {
 			if f.UncompressedSize64 > uint64(limit) {
-				return nil, fmt.Errorf("member exceeds limit")
+				return nil, fmt.Errorf("ZIP member %s exceeds operation limit of %d bytes", name, limit)
 			}
 			r, e := f.Open()
 			if e != nil {
@@ -63,7 +61,7 @@ func Member(data []byte, name string, limit int64) ([]byte, error) {
 			defer r.Close()
 			b, e := io.ReadAll(io.LimitReader(r, limit+1))
 			if int64(len(b)) > limit {
-				return nil, fmt.Errorf("member exceeds limit")
+				return nil, fmt.Errorf("ZIP member %s exceeds operation limit of %d bytes", name, limit)
 			}
 			return b, e
 		}

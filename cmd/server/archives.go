@@ -462,7 +462,7 @@ func loadSource(ctx context.Context, c *bambuddy.Client, ref SourceRef) ([]byte,
 			return nil, meta, err
 		}
 		meta.Filename = f.Filename
-		data, err = c.DownloadLimited(ctx, ref.SourceID, analysis.MaxSource3MF)
+		data, err = c.DownloadLimited(ctx, ref.SourceID, analysis.ArchiveLimit())
 	case "archive", "archive_source":
 		var a archiveRecord
 		if a, err = readArchive(ctx, c, ref.SourceID); err != nil {
@@ -477,7 +477,7 @@ func loadSource(ctx context.Context, c *bambuddy.Client, ref SourceRef) ([]byte,
 			suffix = "/source"
 			meta.Filename = pathBase(a.str("source_3mf_path"))
 		}
-		data, err = c.Bytes(ctx, archivePath(ref.SourceID)+suffix, analysis.MaxSource3MF)
+		data, err = c.Bytes(ctx, archivePath(ref.SourceID)+suffix, analysis.ArchiveLimit())
 		if err == nil && ref.SourceType == "archive" {
 			if hash := a.str("content_hash"); hash != "" {
 				meta.Archive = map[string]any{"content_hash": hash, "matches_download": strings.EqualFold(hash, digest(data))}

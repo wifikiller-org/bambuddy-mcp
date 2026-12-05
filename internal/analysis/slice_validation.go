@@ -65,7 +65,7 @@ type ParameterDelta struct {
 // PrepareSlice validates plate metadata and the application marker before
 // expanding geometry, so unsupported meshes cannot bypass the layout guard.
 func PrepareSlice(data []byte, selected int) (*SliceExpectation, error) {
-	archive, err := openProjectArchive(data, 64<<20)
+	archive, err := openProjectArchive(data)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +123,7 @@ func PrepareSlice(data []byte, selected int) (*SliceExpectation, error) {
 }
 
 func SnapshotSlice(data []byte, plate int) (*SliceExpectation, error) {
-	archive, err := openProjectArchive(data, 64<<20)
+	archive, err := openProjectArchive(data)
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +304,7 @@ func compareSlicedObjects(source *SliceExpectation, data []byte, out *SliceValid
 // use the project's values.
 var gcodeConfigKeys = []string{
 	"layer_height", "wall_loops", "top_shell_layers", "bottom_shell_layers", "sparse_infill_density", "sparse_infill_pattern",
-	"internal_solid_infill_pattern", "infill_wall_overlap", "enable_support", "support_type", "support_style", "support_threshold_angle",
+	"internal_solid_infill_pattern", "infill_wall_overlap", "enable_support", "enable_prime_tower", "support_type", "support_style", "support_threshold_angle",
 	"support_top_z_distance", "support_bottom_z_distance", "support_interface_top_layers", "support_interface_bottom_layers",
 	"support_interface_spacing", "support_interface_speed", "support_object_xy_distance", "support_base_pattern_spacing",
 	"outer_wall_speed", "inner_wall_speed", "sparse_infill_speed", "support_speed", "bridge_speed",
@@ -363,7 +363,7 @@ func compareGCodeConfig(source *SliceExpectation, gcodes map[int][]byte, out *Sl
 				}
 				continue
 			}
-			check := GCodeConfigCheck{Plate: plate, Embedded: value, GCode: recorded, Matches: sameConfigValue(value, recorded)}
+			check := GCodeConfigCheck{Plate: plate, Embedded: value, GCode: recorded, Matches: SameConfigValue(value, recorded)}
 			checks[key] = check
 			if !check.Matches && source.EmbeddedSettings && !strings.HasSuffix(key, "_settings_id") {
 				out.Failures = append(out.Failures, fmt.Sprintf("plate %d: G-code was sliced with %s = %s, project embeds %s", plate, key, recorded, value))
@@ -426,7 +426,8 @@ func configText(raw json.RawMessage) string {
 	return string(raw)
 }
 
-func sameConfigValue(a, b string) bool {
+// SameConfigValue compares Bambu config values, tolerating quoting, percentage units and single-element lists.
+func SameConfigValue(a, b string) bool {
 	x, xList := configValueList(a)
 	y, yList := configValueList(b)
 	if xList || yList {
@@ -620,10 +621,11 @@ func modelOverrides(object ModelObject) map[string]string {
 			out[key] = value
 		}
 	}
-	for _, part := range object.Parts {
+	partKeys := partOccurrenceKeys(object.Parts)
+	for i, part := range object.Parts {
 		for key, value := range part.Settings {
 			if SupportedModelOverride(ModelTarget{PartID: part.ID}, key) && (key != "extruder" || object.Settings[key] != value) {
-				out["part/"+part.ID+"/"+key] = value
+				out["part/"+partKeys[i]+"/"+key] = value
 			}
 		}
 	}
@@ -655,7 +657,7 @@ func CompareSliceParameters(source, result map[string]json.RawMessage) map[strin
 		"nozzle_temperature", "nozzle_temperature_initial_layer", "filament_flow_ratio", "filament_max_volumetric_speed",
 		"fan_min_speed", "fan_max_speed", "overhang_fan_speed", "close_fan_the_first_x_layers", "slow_down_for_layer_cooling",
 		"filament_retraction_length", "filament_retraction_speed", "retraction_length", "retraction_speed",
-		"layer_height", "initial_layer_print_height", "outer_wall_speed", "inner_wall_speed", "initial_layer_speed", "travel_speed",
+		"layer_height", "initial_layer_print_height", "brim_type", "brim_width", "enable_prime_tower", "filament_colour", "outer_wall_speed", "inner_wall_speed", "initial_layer_speed", "travel_speed",
 		"default_acceleration", "outer_wall_acceleration", "inner_wall_acceleration", "initial_layer_acceleration",
 		"enable_support", "support_type", "support_style", "support_threshold_angle", "support_filament", "support_interface_filament",
 		"support_speed", "support_interface_speed", "support_top_z_distance", "support_object_xy_distance", "filament_settings_id",

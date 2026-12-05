@@ -36,7 +36,7 @@ type Reconstruction struct {
 }
 
 func OpenSourceArchive(data []byte) (*ProjectArchive, error) {
-	return openProjectArchive(data, MaxSource3MF)
+	return openProjectArchive(data)
 }
 
 // sliceArtifactReason mirrors the members that mark a project as sliced.
@@ -90,7 +90,7 @@ func ReconstructProject(data []byte) (*Reconstruction, []byte, error) {
 		}
 	}
 	sort.Slice(out.Removed, func(i, j int) bool { return out.Removed[i].Name < out.Removed[j].Name })
-	edited := append([]byte(nil), data...)
+	edited := data
 	replacements := map[string][]byte{}
 	if len(remove) == 0 {
 		out.AlreadyEditable = true

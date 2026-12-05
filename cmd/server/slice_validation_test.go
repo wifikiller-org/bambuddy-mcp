@@ -209,7 +209,7 @@ func TestSliceReadbackWithJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	in := Slice{ID: 45, Plate: 0, Printer: Preset{"standard", "A1"}, Process: Preset{"standard", "process"}, Filaments: []Preset{{"standard", "PETG"}}}
+	in := Slice{ID: 45, Plate: 0, Printer: Preset{"standard", "Bambu Lab A1 0.4 nozzle"}, Process: Preset{"standard", "process"}, Filaments: []Preset{{"standard", "PETG"}}}
 	for id, want := range map[int]string{45: "lacks a recognized Bambu Studio Application", 44: "lacks a recognized Bambu Studio Application", 43: "pre-slice layout verification failed"} {
 		in.ID = id
 		result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "slice_model", Arguments: in})
@@ -271,7 +271,7 @@ func TestResolvedPlateTemperatureValidation(t *testing.T) {
 		ActualBedTypes:          map[int]string{},
 		ExpectedBedTemperatures: map[string][]float64{},
 	}
-	validateResolvedPlateTemperatures(data, plan, analysis.Report{Plates: []analysis.Plate{{Index: 1, Filaments: []analysis.Filament{{ID: 1, Grams: 1, UsedGrams: float64Pointer(1)}}}}}, &out)
+	validateResolvedPlateSettings(data, plan, analysis.Report{Plates: []analysis.Plate{{Index: 1, Filaments: []analysis.Filament{{ID: 1, Grams: 1, UsedGrams: float64Pointer(1)}}}}}, &out)
 	if out.State == "failed" || len(out.Failures) != 0 || out.ActualBedTypes[1] != "Textured PEI Plate" ||
 		!reflect.DeepEqual(out.ExpectedBedTemperatures["textured_plate_temp"], []float64{70}) {
 		t.Fatalf("temperature validation %+v", out)
@@ -280,7 +280,7 @@ func TestResolvedPlateTemperatureValidation(t *testing.T) {
 	members["Metadata/plate_1.gcode"] = strings.Replace(members["Metadata/plate_1.gcode"], "M190 S75", "M190 S60", 1)
 	data = projectFixture(t, members)
 	out = analysis.SliceValidation{ExpectedSliced: []int{1}, GCodeTemperatures: map[int]map[string][]float64{1: {"M140 S": {70}, "M190 S": {60}}}}
-	validateResolvedPlateTemperatures(data, plan, analysis.Report{Plates: []analysis.Plate{{Index: 1, Filaments: []analysis.Filament{{ID: 1, Grams: 1, UsedGrams: float64Pointer(1)}}}}}, &out)
+	validateResolvedPlateSettings(data, plan, analysis.Report{Plates: []analysis.Plate{{Index: 1, Filaments: []analysis.Filament{{ID: 1, Grams: 1, UsedGrams: float64Pointer(1)}}}}}, &out)
 	if out.State != "failed" || !strings.Contains(strings.Join(out.Failures, "\n"), "initial_layer") {
 		t.Fatalf("missing command mismatch %+v", out)
 	}
@@ -288,7 +288,7 @@ func TestResolvedPlateTemperatureValidation(t *testing.T) {
 	members["Metadata/plate_1.gcode"] = "; CONFIG_BLOCK_START\n; curr_bed_type = Textured PEI Plate\n; textured_plate_temp = 60\n; textured_plate_temp_initial_layer = 75\n; CONFIG_BLOCK_END\nM140 S70\nM190 S75\n"
 	data = projectFixture(t, members)
 	out = analysis.SliceValidation{ExpectedSliced: []int{1}, GCodeTemperatures: map[int]map[string][]float64{1: {"M140 S": {70}, "M190 S": {75}}}}
-	validateResolvedPlateTemperatures(data, plan, analysis.Report{Plates: []analysis.Plate{{Index: 1, Filaments: []analysis.Filament{{ID: 1, Grams: 1, UsedGrams: float64Pointer(1)}}}}}, &out)
+	validateResolvedPlateSettings(data, plan, analysis.Report{Plates: []analysis.Plate{{Index: 1, Filaments: []analysis.Filament{{ID: 1, Grams: 1, UsedGrams: float64Pointer(1)}}}}}, &out)
 	if out.State != "failed" || !strings.Contains(strings.Join(out.Failures, "\n"), "differs from selected-profile") {
 		t.Fatalf("incorrect config temperature accepted %+v", out)
 	}
@@ -300,7 +300,7 @@ func TestResolvedBedTypeCheckedWithoutProfileTemperatures(t *testing.T) {
 	data := projectFixture(t, members)
 	plan := &sliceValidationPlan{DesiredBedType: "High Temp Plate", FilamentProfiles: []sliceProfileEvidence{{}}}
 	out := analysis.SliceValidation{ExpectedSliced: []int{1}, GCodeTemperatures: map[int]map[string][]float64{1: {}}}
-	validateResolvedPlateTemperatures(data, plan, analysis.Report{}, &out)
+	validateResolvedPlateSettings(data, plan, analysis.Report{}, &out)
 	if out.State != "failed" || !strings.Contains(strings.Join(out.Failures, "\n"), "bed type") {
 		t.Fatalf("bed mismatch lost behind missing temperatures: %+v", out)
 	}
@@ -318,6 +318,7 @@ func TestTargetedSliceChecksBedTypeWhenUsageIsUnavailable(t *testing.T) {
 		}}},
 	}
 	out := analysis.SliceValidation{ExpectedSliced: []int{1}}
+	validateResolvedPlateSettings(data, plan, analysis.Report{}, &out)
 	validateResolvedSlice(data, plan, 1, analysis.Report{}, &out)
 	joined := strings.Join(out.Failures, "\n")
 	if out.State != "failed" || !strings.Contains(joined, "bed type") {
@@ -333,7 +334,7 @@ func TestResolvedTexturedCoolPlateUsesItsOwnTemperatures(t *testing.T) {
 		"textured_cool_plate_temp": json.RawMessage(`["30"]`), "textured_cool_plate_temp_initial_layer": json.RawMessage(`["35"]`),
 	}}}}
 	out := analysis.SliceValidation{ExpectedSliced: []int{1}, GCodeTemperatures: map[int]map[string][]float64{1: {"M140 S": {30}, "M190 S": {35}}}}
-	validateResolvedPlateTemperatures(data, plan, analysis.Report{Plates: []analysis.Plate{{Index: 1, Filaments: []analysis.Filament{{ID: 1, Grams: 1, UsedGrams: float64Pointer(1)}}}}}, &out)
+	validateResolvedPlateSettings(data, plan, analysis.Report{Plates: []analysis.Plate{{Index: 1, Filaments: []analysis.Filament{{ID: 1, Grams: 1, UsedGrams: float64Pointer(1)}}}}}, &out)
 	if out.State == "failed" || len(out.Failures) != 0 {
 		t.Fatalf("textured cool validation %+v", out)
 	}
@@ -359,7 +360,7 @@ func TestResolvedPlateCommandsUseOnlyUsedFilamentPositions(t *testing.T) {
 		{ID: 1, Grams: 1, UsedGrams: &used}, {ID: 2, UsedGrams: &unused},
 	}}}}
 	out := analysis.SliceValidation{ExpectedSliced: []int{1}, GCodeTemperatures: map[int]map[string][]float64{1: {"M140 S": {70}, "M190 S": {75}}}}
-	validateResolvedPlateTemperatures(data, plan, report, &out)
+	validateResolvedPlateSettings(data, plan, report, &out)
 	if out.State == "failed" || len(out.Failures) != 0 {
 		t.Fatalf("unused filament temperature rejected plate: %+v", out)
 	}
@@ -384,5 +385,28 @@ func TestMissingFilamentUsageAttributesRemainUnknown(t *testing.T) {
 	used, known := usedFilamentPositions(report, 1, 2)
 	if !known || !reflect.DeepEqual(used, []int{1}) {
 		t.Fatalf("explicit zero usage not preserved: %v, %v", used, known)
+	}
+}
+
+func TestProcessOverridesCheckedOnEveryPlateWithoutBedType(t *testing.T) {
+	members := sliceStructureMembers()
+	members["Metadata/plate_1.gcode"] = "; CONFIG_BLOCK_START\n; layer_height = 0.160\n; enable_support = 1\n; CONFIG_BLOCK_END\n"
+	members["Metadata/plate_2.gcode"] = "; CONFIG_BLOCK_START\n; layer_height = 0.20\n; CONFIG_BLOCK_END\n"
+	data := projectFixture(t, members)
+	out := analysis.SliceValidation{State: "validated", ExpectedSliced: []int{1, 2}}
+	validateResolvedPlateSettings(data, &sliceValidationPlan{ProcessOverrides: map[string]string{"layer_height": "0.16", "enable_support": "1"}}, analysis.Report{}, &out)
+	if out.State != "failed" || len(out.Failures) != 1 || !strings.Contains(out.Failures[0], "plate 2: G-code layer_height") ||
+		len(out.Unknown) != 1 || !strings.Contains(out.Unknown[0], "plate 2: explicit process value enable_support") {
+		t.Fatalf("unexpected readback: %+v", out)
+	}
+}
+
+func TestProcessOverridesCompareEquivalentConfigValues(t *testing.T) {
+	config := map[string]string{"sparse_infill_density": "15.0%", "sparse_infill_pattern": `"gyroid"`, "wall_loops": `["3"]`, "top_shell_layers": "5%"}
+	expected := map[string]string{"sparse_infill_density": "15%", "sparse_infill_pattern": "gyroid", "wall_loops": "3", "top_shell_layers": "5"}
+	out := analysis.SliceValidation{State: "validated"}
+	verifyProcessOverrides(config, expected, 1, &out)
+	if out.State != "failed" || len(out.Failures) != 1 || !strings.Contains(out.Failures[0], "top_shell_layers") {
+		t.Fatalf("unexpected comparison: %+v", out)
 	}
 }

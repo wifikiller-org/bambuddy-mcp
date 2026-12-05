@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/url"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 )
 
 type sliceValidationPlan struct {
+	ProcessOverrides map[string]string          `json:"process_overrides,omitempty"`
 	Job              int                        `json:"job"`
 	SourceSHA        string                     `json:"source_sha256,omitempty"`
 	FilamentProfiles []sliceProfileEvidence     `json:"filament_profiles,omitempty"`
@@ -163,8 +165,30 @@ func attachSliceEvidence(ctx context.Context, c *bambuddy.Client, value any, pla
 		}
 	}
 	validation = analysis.ValidateSlice(expectation, data, report)
-	if plan != nil && len(validation.ExpectedSliced) > 0 && len(plan.Filaments) > 0 {
-		validateResolvedSlice(data, plan, expectation.RequestedPlate, report, &validation)
+	if plan != nil && len(validation.ExpectedSliced) > 0 && (len(plan.Filaments) > 0 || len(plan.ProcessOverrides) > 0) {
+		validateResolvedPlateSettings(data, plan, report, &validation)
+		if expectation != nil && len(plan.Filaments) > 0 {
+			validateResolvedSlice(data, plan, expectation.RequestedPlate, report, &validation)
+		}
+	}
+}
+
+func verifyProcessOverrides(config map[string]string, expected map[string]string, plate int, out *analysis.SliceValidation) {
+	keys := make([]string, 0, len(expected))
+	for key := range expected {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		value := strings.TrimSpace(config[key])
+		if value == "" {
+			markSliceUnknown(out, fmt.Sprintf("plate %d: explicit process value %s unavailable in G-code", plate, key))
+			continue
+		}
+		if !analysis.SameConfigValue(expected[key], value) {
+			out.Failures = append(out.Failures, fmt.Sprintf("plate %d: G-code %s=%q, expected %q", plate, key, value, expected[key]))
+			out.State = "failed"
+		}
 	}
 }
 
@@ -190,7 +214,6 @@ func validateResolvedSlice(data []byte, plan *sliceValidationPlan, plate int, re
 		positions, usageKnown := usedFilamentPositions(report, plate, len(expected))
 		if !usageKnown {
 			markSliceUnknown(out, "used filament positions unavailable for the selected plate")
-			validateResolvedPlateTemperatures(data, plan, report, out)
 			return
 		}
 		for _, position := range positions {
@@ -206,12 +229,40 @@ func validateResolvedSlice(data []byte, plan *sliceValidationPlan, plate int, re
 			out.State = "failed"
 		}
 	}
-	validateResolvedPlateTemperatures(data, plan, report, out)
 }
 
-func validateResolvedPlateTemperatures(data []byte, plan *sliceValidationPlan, report analysis.Report, out *analysis.SliceValidation) {
+func validateResolvedPlateSettings(data []byte, plan *sliceValidationPlan, report analysis.Report, out *analysis.SliceValidation) {
 	bedType := plan.DesiredBedType
-	if bedType == "" || len(out.ExpectedSliced) == 0 {
+	if bedType == "" && len(plan.ProcessOverrides) == 0 {
+		return
+	}
+	configs := map[int]map[string]string{}
+	for _, plate := range out.ExpectedSliced {
+		gcode, err := analysis.Member(data, fmt.Sprintf("Metadata/plate_%d.gcode", plate), 128<<20)
+		if err != nil {
+			verifyProcessOverrides(nil, plan.ProcessOverrides, plate, out)
+			continue
+		}
+		config := analysis.GCodeConfigBlock(gcode)
+		configs[plate] = config
+		verifyProcessOverrides(config, plan.ProcessOverrides, plate, out)
+		if bedType == "" {
+			continue
+		}
+		recordedType := config["curr_bed_type"]
+		if recordedType == "" {
+			markSliceUnknown(out, fmt.Sprintf("plate %d: G-code bed type unavailable", plate))
+		} else {
+			out.ActualBedTypes = ensurePlateStrings(out.ActualBedTypes)
+			out.ActualBedTypes[plate] = recordedType
+			normalized, err := normalizeSliceBedType(recordedType)
+			if err != nil || normalized != bedType {
+				out.Failures = append(out.Failures, fmt.Sprintf("plate %d: G-code bed type %q differs from desired %q", plate, recordedType, bedType))
+				out.State = "failed"
+			}
+		}
+	}
+	if bedType == "" {
 		return
 	}
 	temperatureKeys := map[string][2]string{
@@ -228,27 +279,6 @@ func validateResolvedPlateTemperatures(data []byte, plan *sliceValidationPlan, r
 		return
 	}
 	out.DesiredBedType = bedType
-	configs := map[int]map[string]string{}
-	for _, plate := range out.ExpectedSliced {
-		gcode, err := analysis.Member(data, fmt.Sprintf("Metadata/plate_%d.gcode", plate), 128<<20)
-		if err != nil {
-			continue
-		}
-		config := analysis.GCodeConfigBlock(gcode)
-		configs[plate] = config
-		recordedType := config["curr_bed_type"]
-		if recordedType == "" {
-			markSliceUnknown(out, fmt.Sprintf("plate %d: G-code bed type unavailable", plate))
-		} else {
-			out.ActualBedTypes = ensurePlateStrings(out.ActualBedTypes)
-			out.ActualBedTypes[plate] = recordedType
-			normalized, err := normalizeSliceBedType(recordedType)
-			if err != nil || normalized != bedType {
-				out.Failures = append(out.Failures, fmt.Sprintf("plate %d: G-code bed type %q differs from desired %q", plate, recordedType, bedType))
-				out.State = "failed"
-			}
-		}
-	}
 	expected := map[string][]float64{}
 	temperatureEvidence := true
 	for _, evidence := range plan.FilamentProfiles {

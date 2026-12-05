@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/wifikiller-org/bambuddy-mcp/internal/limits"
 	"io"
 	"math"
 	"path"
@@ -12,7 +13,10 @@ import (
 	"strings"
 )
 
-const MaxEditable3MF = 32 << 20
+const MaxEditable3MF = limits.DefaultArchive
+
+func ArchiveLimit() int64 { return limits.Archive.Value() }
+
 const ProjectSettingsMember = "Metadata/project_settings.config"
 
 type ProjectArchive struct {
@@ -22,19 +26,22 @@ type ProjectArchive struct {
 }
 
 func OpenProjectArchive(data []byte) (*ProjectArchive, error) {
-	return openProjectArchive(data, MaxEditable3MF)
+	return openProjectArchive(data)
 }
 
-func openProjectArchive(data []byte, limit int) (*ProjectArchive, error) {
-	if len(data) == 0 || len(data) > limit {
-		return nil, fmt.Errorf("invalid 3MF size (maximum %d MiB)", limit>>20)
+func readArchive(data []byte) (*ProjectArchive, error) {
+	if len(data) == 0 {
+		return nil, fmt.Errorf("empty 3MF archive")
+	}
+	if int64(len(data)) > ArchiveLimit() {
+		return nil, limits.Archive.Error("compressed 3MF archive", uint64(len(data)))
 	}
 	r, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, err
 	}
 	if len(r.File) > 4096 {
-		return nil, fmt.Errorf("too many ZIP members")
+		return nil, fmt.Errorf("ZIP member count %d exceeds limit 4096", len(r.File))
 	}
 	p := &ProjectArchive{zip: r, members: map[string]*zip.File{}}
 	seen := map[string]bool{}
@@ -44,20 +51,31 @@ func openProjectArchive(data []byte, limit int) (*ProjectArchive, error) {
 		folded := strings.ToLower(name)
 		if name == "" || name == "." || name == ".." || strings.HasPrefix(name, "../") || name != path.Clean(name) ||
 			path.IsAbs(name) || strings.ContainsAny(name, "\\:\x00\r\n") || seen[folded] {
-			return nil, fmt.Errorf("invalid or duplicate ZIP member")
+			return nil, fmt.Errorf("invalid or duplicate ZIP member %q", f.Name)
 		}
 		seen[folded] = true
-		if (!f.Mode().IsRegular() && !f.FileInfo().IsDir()) || f.Flags&1 != 0 || (f.Method != zip.Store && f.Method != zip.Deflate) || f.UncompressedSize64 > 128<<20 {
-			return nil, fmt.Errorf("unsupported ZIP member")
+		if (!f.Mode().IsRegular() && !f.FileInfo().IsDir()) || f.Flags&1 != 0 || (f.Method != zip.Store && f.Method != zip.Deflate) {
+			return nil, fmt.Errorf("unsupported ZIP member %q", f.Name)
+		}
+		if f.UncompressedSize64 > uint64(limits.Entry.Value()) {
+			return nil, limits.Entry.Error(f.Name, f.UncompressedSize64)
 		}
 		total += f.UncompressedSize64
-		if total > 256<<20 {
-			return nil, fmt.Errorf("expanded 3MF exceeds 256 MiB")
+		if total > uint64(limits.Expanded.Value()) {
+			return nil, limits.Expanded.Error("expanded 3MF archive", total)
 		}
 		if strings.HasSuffix(folded, ".gcode") || strings.HasSuffix(folded, ".gcode.md5") || folded == "metadata/slice_info.config" || strings.HasSuffix(folded, ".gcode.gz") {
 			p.Sliced = true
 		}
 		p.members[f.Name] = f
+	}
+	return p, nil
+}
+
+func openProjectArchive(data []byte) (*ProjectArchive, error) {
+	p, err := readArchive(data)
+	if err != nil {
+		return nil, err
 	}
 	for _, required := range []string{"[Content_Types].xml", "3D/3dmodel.model", ProjectSettingsMember} {
 		f := p.members[required]
@@ -156,8 +174,8 @@ func (p *ProjectArchive) writeMembers(replace map[string][]byte, remove map[stri
 	if err := w.Close(); err != nil {
 		return nil, err
 	}
-	if out.Len() > MaxEditable3MF {
-		return nil, fmt.Errorf("edited 3MF exceeds size limit")
+	if int64(out.Len()) > ArchiveLimit() {
+		return nil, limits.Archive.Error("edited 3MF archive", uint64(out.Len()))
 	}
 	return out.Bytes(), nil
 }
@@ -198,6 +216,7 @@ var processRules = map[string]settingRule{
 	"brim_width":                       {unit: "mm", min: 0, max: 30},
 	"brim_type":                        {choices: "auto_brim brim_ears no_brim outer_only inner_only outer_and_inner"},
 	"enable_support":                   {unit: "bool"},
+	"enable_prime_tower":               {unit: "bool"},
 	"support_top_z_distance":           {unit: "mm", min: 0, max: 2},
 	"support_type":                     {choices: "normal(auto) tree(auto) normal(manual) tree(manual)"},
 	"support_style":                    {choices: "default grid snug tree_slim tree_strong tree_hybrid tree_organic"},

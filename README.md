@@ -57,3 +57,5 @@ version, tool inventory and upstream read probes.
 See the [changelog](CHANGELOG.md) for version summaries and the
 [release notes](docs/releases/README.md) for detailed notes and acceptance
 procedures.
+
+For bounded large-project processing and the Magic GiftBox regression workflow, see [large 3MF projects](docs/large-3mf-projects.md).

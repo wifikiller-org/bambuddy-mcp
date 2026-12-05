@@ -403,24 +403,17 @@ func orphanedResources(archive *ProjectArchive, root []byte, kept map[int]bool) 
 		if !strings.HasSuffix(strings.ToLower(name), ".model") {
 			continue
 		}
-		raw := root
-		if name != rootName {
-			total += f.UncompressedSize64
-			if f.UncompressedSize64 > 64<<20 || total > 128<<20 {
-				return nil, nil, errModelLimit
-			}
-			r, err := f.Open()
-			if err != nil {
-				return nil, nil, err
-			}
-			raw, err = io.ReadAll(io.LimitReader(r, 64<<20+1))
-			r.Close()
-			if err != nil {
-				return nil, nil, err
-			}
+		if err := checkModelSize(f, &total); err != nil {
+			return nil, nil, err
 		}
 		var model componentGraphModel
-		if err := xml.Unmarshal(raw, &model); err != nil {
+		var err error
+		if name == rootName {
+			err = xml.Unmarshal(root, &model)
+		} else {
+			err = decodeModel(f, &model)
+		}
+		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %w", name, err)
 		}
 		member := "/" + name

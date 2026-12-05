@@ -1,9 +1,8 @@
 package analysis
 
 import (
-	"archive/zip"
-	"bytes"
 	"encoding/xml"
+	"fmt"
 	"io"
 	"sort"
 	"strconv"
@@ -27,12 +26,12 @@ type PaintSummary struct {
 
 // PackageMembers lists ZIP members without decompressing them.
 func PackageMembers(data []byte) ([]PackageMember, error) {
-	r, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	r, err := readArchive(data)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]PackageMember, 0, len(r.File))
-	for _, f := range r.File {
+	out := make([]PackageMember, 0, len(r.zip.File))
+	for _, f := range r.zip.File {
 		out = append(out, PackageMember{f.Name, f.UncompressedSize64})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -40,31 +39,51 @@ func PackageMembers(data []byte) ([]PackageMember, error) {
 }
 
 func Paint(data []byte) ([]PaintSummary, error) {
-	r, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	r, err := readArchive(data)
 	if err != nil {
 		return nil, err
 	}
 	out := []PaintSummary{}
 	var total uint64
-	for _, f := range r.File {
+	for _, f := range r.zip.File {
 		if !strings.HasSuffix(strings.ToLower(f.Name), ".model") {
 			continue
 		}
-		total += f.UncompressedSize64
-		if f.UncompressedSize64 > 64<<20 || total > 128<<20 {
-			return nil, errModelLimit
+		if err := checkModelSize(f, &total); err != nil {
+			return nil, err
 		}
-		rc, err := f.Open()
+		s := PaintSummary{Member: f.Name}
+		err := scanModel(f, func(d *xml.Decoder) error {
+			for {
+				token, err := d.Token()
+				if err == io.EOF {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				if _, directive := token.(xml.Directive); directive {
+					return fmt.Errorf("XML directives are unsupported")
+				}
+				if start, ok := token.(xml.StartElement); ok && start.Name.Local == "triangle" {
+					for _, a := range start.Attr {
+						switch a.Name.Local {
+						case "paint_supports":
+							s.Supports++
+						case "paint_seam":
+							s.Seam++
+						case "paint_color":
+							s.Color++
+						case "paint_fuzzy_skin":
+							s.FuzzySkin++
+						}
+					}
+				}
+			}
+		})
 		if err != nil {
 			return nil, err
 		}
-		raw, err := io.ReadAll(io.LimitReader(rc, 64<<20+1))
-		rc.Close()
-		if err != nil {
-			return nil, err
-		}
-		s := PaintSummary{Member: f.Name, Supports: bytes.Count(raw, []byte(` paint_supports="`)), Seam: bytes.Count(raw, []byte(` paint_seam="`)),
-			Color: bytes.Count(raw, []byte(` paint_color="`)), FuzzySkin: bytes.Count(raw, []byte(` paint_fuzzy_skin="`))}
 		if s.Supports+s.Seam+s.Color+s.FuzzySkin > 0 {
 			out = append(out, s)
 		}
@@ -72,12 +91,6 @@ func Paint(data []byte) ([]PaintSummary, error) {
 	sort.Slice(out, func(i, j int) bool { return out[i].Member < out[j].Member })
 	return out, nil
 }
-
-var errModelLimit = errString("model size limit exceeded")
-
-type errString string
-
-func (e errString) Error() string { return string(e) }
 
 // SlicedObjectLabels reads per-plate object labels from slice_info.config.
 func SlicedObjectLabels(data []byte) (map[int][]SlicedObject, error) {

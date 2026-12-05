@@ -43,6 +43,7 @@ type resolvedSpool struct {
 	Assignment           string `json:"assignment_source"`
 	StoredSpoolReference string `json:"stored_spool_reference,omitempty"`
 	LocalPresetID        int    `json:"local_preset_id,omitempty"`
+	Colour               string `json:"colour,omitempty"`
 	Generic              bool   `json:"generic"`
 }
 
@@ -229,6 +230,10 @@ func resolveOneSpool(ctx context.Context, c inventoryClient, selection SpoolSele
 	if selection.Preset == nil && stored != nil && name == "" && !hasLocalID {
 		return resolvedSpool{}, fmt.Errorf("assignment lacks an exact Slicer profile name; supply explicit reference")
 	}
+	colour := ""
+	if raw := textField(spool, "rgba"); rgbaPattern.MatchString(raw) {
+		colour = "#" + strings.ToUpper(raw[:6])
+	}
 	matches := []resolvedSpool{}
 	for _, source := range []string{"local", "standard"} {
 		for _, p := range catalog[source]["filament"] {
@@ -259,7 +264,7 @@ func resolveOneSpool(ctx context.Context, c inventoryClient, selection SpoolSele
 				}
 				matches = append(matches, resolvedSpool{
 					SpoolID: selection.ID, Reference: ref, Name: p.Name, Material: material, Assignment: origin,
-					StoredSpoolReference: storedID, LocalPresetID: resolvedLocalID, Generic: generic,
+					StoredSpoolReference: storedID, LocalPresetID: resolvedLocalID, Colour: colour, Generic: generic,
 				})
 			}
 		}

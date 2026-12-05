@@ -23,7 +23,7 @@ type TransformWrite struct {
 }
 
 func readEditableLayout(ctx context.Context, c *bambuddy.Client, id int) ([]byte, *analysis.ProjectArchive, error) {
-	data, err := c.DownloadLimited(ctx, id, analysis.MaxEditable3MF)
+	data, err := c.DownloadLimited(ctx, id, analysis.ArchiveLimit())
 	if err != nil {
 		return nil, nil, err
 	}

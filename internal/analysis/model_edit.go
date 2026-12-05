@@ -104,7 +104,7 @@ func locateModelNode(raw []byte, target ModelTarget) (scopedNode, error) {
 		}
 	}
 	if roots != 1 || len(found) != 1 {
-		return scopedNode{}, fmt.Errorf("target must resolve to exactly one Bambu node")
+		return scopedNode{}, fmt.Errorf("%s: target object_id=%q part_id=%q plate_id=%q resolves to %d nodes; expected exactly one", ModelSettingsMember, target.ObjectID, target.PartID, target.PlateID, len(found))
 	}
 	return found[0], nil
 }

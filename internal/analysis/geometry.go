@@ -1,11 +1,9 @@
 package analysis
 
 import (
-	"archive/zip"
-	"bytes"
 	"encoding/xml"
 	"fmt"
-	"io"
+	"github.com/wifikiller-org/bambuddy-mcp/internal/limits"
 	"math"
 	"path"
 	"sort"
@@ -265,32 +263,22 @@ type expandedInstance struct {
 }
 
 func walkGeometry(data []byte, visit func(expandedInstance) error) error {
-	zr, e := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	zr, e := readArchive(data)
 	if e != nil {
 		return e
 	}
 	models := map[string]meshModel{}
 	var total uint64
-	for _, f := range zr.File {
+	for _, f := range zr.zip.File {
 		if !strings.HasSuffix(strings.ToLower(f.Name), ".model") {
 			continue
 		}
-		if f.UncompressedSize64 > 64<<20 || total+f.UncompressedSize64 > 128<<20 {
-			return fmt.Errorf("model size limit exceeded")
-		}
-		total += f.UncompressedSize64
-		r, e := f.Open()
-		if e != nil {
-			return e
-		}
-		raw, e := io.ReadAll(io.LimitReader(r, 64<<20+1))
-		r.Close()
-		if e != nil || len(raw) > 64<<20 {
-			return fmt.Errorf("invalid model member")
+		if err := checkModelSize(f, &total); err != nil {
+			return err
 		}
 		var m meshModel
-		if e = xml.Unmarshal(raw, &m); e != nil {
-			return e
+		if err := decodeModel(f, &m); err != nil {
+			return err
 		}
 		name := path.Clean("/" + f.Name)
 		if _, duplicate := models[name]; duplicate {
@@ -314,7 +302,7 @@ func walkGeometry(data []byte, visit func(expandedInstance) error) error {
 		return fmt.Errorf("unsupported model unit")
 	}
 	var expand func(string, instance, []matrix, int) ([]vertex, []triangle, error)
-	expanded, visited := 0, 0
+	expanded, triangles, visited := 0, 0, 0
 	expand = func(name string, in instance, parents []matrix, depth int) ([]vertex, []triangle, error) {
 		visited++
 		if visited > 100000 || depth > 32 {
@@ -345,8 +333,12 @@ func walkGeometry(data []byte, visit func(expandedInstance) error) error {
 				continue
 			}
 			expanded += len(obj.Vertices)
-			if expanded > 2000000 {
-				return nil, nil, fmt.Errorf("expanded vertex limit")
+			if int64(expanded) > limits.Vertices.Value() {
+				return nil, nil, limits.Vertices.Error(name+" expanded vertices", uint64(expanded))
+			}
+			triangles += len(obj.Triangles)
+			if int64(triangles) > limits.Triangles.Value() {
+				return nil, nil, limits.Triangles.Error(name+" expanded triangles", uint64(triangles))
 			}
 			v := append([]vertex(nil), obj.Vertices...)
 			t := append([]triangle(nil), obj.Triangles...)
@@ -380,7 +372,7 @@ func walkGeometry(data []byte, visit func(expandedInstance) error) error {
 			}
 			return v, t, nil
 		}
-		return nil, nil, fmt.Errorf("missing object %d", in.ID)
+		return nil, nil, fmt.Errorf("%s /model/resources/object[@id=%d]: missing resource", name, in.ID)
 	}
 
 	ordinals := map[int]int{}

@@ -32,7 +32,7 @@ func TestSliceBedTypeWithRepeatedSpoolAssignments(t *testing.T) {
 		case "/api/v1/slicer/presets":
 			fmt.Fprintf(w, `{"standard":{"printer":[{"name":%q,"id":%q}],"filament":[{"id":%q,"name":%q,"filament_type":"PETG","compatible_printers":[%q]}]}}`, printer, printer, filament, filament, printer)
 		case "/api/v1/inventory/spools/7":
-			fmt.Fprint(w, `{"material":"PETG"}`)
+			fmt.Fprint(w, `{"material":"PETG","rgba":"ffffffFF"}`)
 		case "/api/v1/inventory/spools/7/filament-presets":
 			fmt.Fprintf(w, `[{"printer_model":"A1","nozzle_diameter":"0.4","slicer_filament":%q,"slicer_filament_name":%q}]`, filament, filament)
 		case "/api/v1/inventory/profile-defaults":
@@ -76,6 +76,7 @@ func TestSliceBedTypeWithRepeatedSpoolAssignments(t *testing.T) {
 		if embedded {
 			in["filaments"] = []Preset{selection}
 		} else {
+			in["process_overrides"] = map[string]any{"layer_height": 0.16, "enable_support": true, "brim_type": "outer_only", "brim_width": 5}
 			in["resolution"] = SpoolResolution{PrinterModel: "A1", Nozzle: "0.4", Spools: []SpoolSelection{{ID: 7}, {ID: 7}, {ID: 7}, {ID: 7}, {ID: 7}}}
 		}
 		result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "slice_model", Arguments: in})
@@ -99,6 +100,10 @@ func TestSliceBedTypeWithRepeatedSpoolAssignments(t *testing.T) {
 				t.Fatalf("legacy request sent a plate override: %s", payload["bed_type"])
 			}
 			continue
+		}
+		if string(payload["process_overrides"]) != `{"brim_type":"outer_only","brim_width":"5","enable_support":"1","layer_height":"0.16"}` ||
+			string(payload["filament_colours"]) != `["#FFFFFF","#FFFFFF","#FFFFFF","#FFFFFF","#FFFFFF"]` {
+			t.Fatalf("unexpected settings or color payload: %s", payload)
 		}
 		var filaments []Preset
 		if string(payload["bed_type"]) != `"Textured PEI Plate"` ||

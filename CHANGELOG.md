@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.18.1
+
+- Preserve repeated and optional part IDs during inspection. ID-based edits still require one matching XML node.
+- Separate compressed archive, expanded ZIP and model XML limits, and stream model XML from ZIP entries. Settings previews avoid rebuilding the archive.
+- In spool-based slicing, forward ordered spool colors and explicit process overrides, and compare overrides with G-code readback.
+
 ## 0.18.0
 
 [Release notes and acceptance](docs/releases/release-0.18.0.md).

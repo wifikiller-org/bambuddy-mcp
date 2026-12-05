@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/wifikiller-org/bambuddy-mcp/internal/limits"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -42,10 +43,18 @@ func (e *HTTPError) Error() string {
 	return fmt.Sprintf("BamBuddy HTTP %d (%s %s)%s", e.Status, e.Method, strings.SplitN(e.Path, "?", 2)[0], hint)
 }
 
+type sizedBody struct {
+	io.Reader
+	size int64
+}
+
 func (c *Client) request(ctx context.Context, method, path, kind string, body io.Reader, limit int64) ([]byte, error) {
 	req, e := http.NewRequestWithContext(ctx, method, c.Base+"/api/v1"+path, body)
 	if e != nil {
 		return nil, e
+	}
+	if sized, ok := body.(*sizedBody); ok {
+		req.ContentLength = sized.size
 	}
 	req.Header.Set("X-API-Key", c.Key)
 	if kind != "" {
@@ -61,7 +70,7 @@ func (c *Client) request(ctx context.Context, method, path, kind string, body io
 	}
 	b, e := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if int64(len(b)) > limit {
-		return nil, fmt.Errorf("response too large")
+		return nil, fmt.Errorf("BamBuddy HTTP response: read at least %d bytes, limit %d bytes", len(b), limit)
 	}
 	return b, e
 }
@@ -97,13 +106,17 @@ func (c *Client) Bytes(ctx context.Context, path string, limit int64) ([]byte, e
 }
 
 func (c *Client) Download(ctx context.Context, id int) ([]byte, error) {
-	return c.DownloadLimited(ctx, id, MaxFile)
+	return c.DownloadLimited(ctx, id, limits.Archive.Value())
 }
 func (c *Client) DownloadLimited(ctx context.Context, id int, limit int64) ([]byte, error) {
 	if id < 1 {
 		return nil, fmt.Errorf("invalid file ID")
 	}
-	return c.request(ctx, "GET", fmt.Sprintf("/library/files/%d/download", id), "", nil, limit)
+	b, err := c.request(ctx, "GET", fmt.Sprintf("/library/files/%d/download", id), "", nil, limit)
+	if err != nil {
+		return nil, fmt.Errorf("3MF download for Library ID %d (archive ceiling: %s): %w", id, limits.Archive.Env, err)
+	}
+	return b, nil
 }
 func (c *Client) Upload(ctx context.Context, name string, data []byte) (any, error) {
 	return c.UploadToFolder(ctx, name, data, nil)
@@ -116,22 +129,21 @@ func (c *Client) UploadToFolder(ctx context.Context, name string, data []byte, f
 		}
 		path += fmt.Sprintf("?folder_id=%d", *folder)
 	}
-	if len(data) > MaxFile || len(data) == 0 || filepath.Base(name) != name || strings.ContainsAny(name, "\\\r\n") || !strings.HasSuffix(strings.ToLower(name), ".3mf") {
+	if int64(len(data)) > limits.Archive.Value() || len(data) == 0 || filepath.Base(name) != name || strings.ContainsAny(name, "\\\r\n") || !strings.HasSuffix(strings.ToLower(name), ".3mf") {
 		return nil, fmt.Errorf("invalid 3MF name or size")
 	}
 	var b bytes.Buffer
 	w := multipart.NewWriter(&b)
-	p, e := w.CreateFormFile("file", name)
-	if e != nil {
+	if _, e := w.CreateFormFile("file", name); e != nil {
 		return nil, e
 	}
-	if _, e = p.Write(data); e != nil {
+	headerLen := b.Len()
+	if e := w.Close(); e != nil {
 		return nil, e
 	}
-	if e = w.Close(); e != nil {
-		return nil, e
-	}
-	raw, e := c.request(ctx, "POST", path, w.FormDataContentType(), &b, 4<<20)
+	framing := b.Bytes()
+	body := &sizedBody{Reader: io.MultiReader(bytes.NewReader(framing[:headerLen]), bytes.NewReader(data), bytes.NewReader(framing[headerLen:])), size: int64(len(framing) + len(data))}
+	raw, e := c.request(ctx, "POST", path, w.FormDataContentType(), body, 4<<20)
 	if e != nil {
 		return nil, e
 	}
