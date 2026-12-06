@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.22.0
+
+[Release notes and operator acceptance](docs/releases/release-0.22.0.md).
+
+- Rename managed files and folders by exact ID, with expected names, dry-run
+  conflict checks and fresh readback. `move_file` optionally updates the name
+  and destination in one native metadata request.
+- Preview visible empty-folder candidates. `delete_folder` does not invoke
+  BamBuddy's recursive deletion and reports safe deletion as unsupported.
+- Opt in to an explicit `.gcode.3mf` filename or a plate-based filename.
+  The persistent slice journal ties the request to the exact result file and
+  prevents reissuing an uncertain placement write.
+- The catalog contains 130 tools. No breaking input changes or mandatory
+  migration; named slice results require a persistent journal.
+
 ## 0.21.0
 
 [Release notes and operator acceptance](docs/releases/release-0.21.0.md).

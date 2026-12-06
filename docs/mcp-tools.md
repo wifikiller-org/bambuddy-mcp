@@ -1,6 +1,6 @@
 # MCP tools
 
-The 0.19.0 server registers 126 tools. `get_server_info` reports the exact
+The 0.22.0 server registers 130 tools. `get_server_info` reports the exact
 runtime list and count, local-preset read evidence and configured write mode.
 It does not log in or attempt writes; write permissions remain `unverified`.
 
@@ -11,6 +11,7 @@ It does not log in or attempt writes; write permissions remain `unverified`.
 - `create_folder`
 - `create_spool`
 - `delete_file`
+- `delete_folder` (read-only checks; safe delete unsupported)
 - `export_3mf`
 - `get_layer_preview`
 - `get_layer_statistics`
@@ -50,9 +51,12 @@ It does not log in or attempt writes; write permissions remain `unverified`.
 - `preview_filament_profile_attachment`
 - `preview_model_settings_changes`
 - `preview_auto_arrange`
+- `preview_empty_folder_cleanup`
 - `preview_instance_duplication`
 - `preview_instance_transform`
 - `preview_project_plate_change`
+- `rename_file`
+- `rename_folder`
 - `resolve_spool_filament_profile`
 - `save_local_filament_profile`
 - `save_spool_as_profile_default`
@@ -68,6 +72,9 @@ It does not log in or attempt writes; write permissions remain `unverified`.
 - `validate_slice_filament_profiles`
 - `validate_project_geometry`
 - `verify_filament_profile_import`
+
+See [managed library operations](library-folders.md#renames-and-cleanup)
+for tool arguments, dry-run examples, named output and capability states.
 
 ## Manual spool weighing
 

@@ -168,7 +168,39 @@ func probeLocalPresetManagement(ctx context.Context, c *bambuddy.Client) map[str
 	}
 }
 
-func registerStatus(s *mcp.Server, c *bambuddy.Client) {
+func libraryCapabilities(ctx context.Context, c *bambuddy.Client, version string, versionProbe map[string]any, journalEnabled bool) map[string]any {
+	var tree []libraryFolder
+	read := probe(ctx, c, "/library/folders", &tree)
+	state := "unverified"
+	switch read["http_status"] {
+	case 401:
+		state = "not_authenticated"
+	case 403:
+		state = "permission_denied"
+	case 404:
+		state = "unavailable"
+	}
+	preview := state
+	if read["state"] == "available" && tree != nil {
+		preview = "available"
+	}
+	naming := state
+	if !journalEnabled {
+		naming = "unavailable"
+	}
+	native := "unverified"
+	if versionProbe["state"] == "available" && (version == "1.3.2" || version == "v1.3.2") {
+		native = "verified_in_upstream_source"
+	}
+	return map[string]any{
+		"file_rename": state, "file_move": state, "combined_move_rename": state, "folder_rename": state,
+		"empty_folder_delete": "unsupported", "empty_folder_cleanup_preview": preview, "custom_slice_output_filename": naming,
+		"native_api_evidence": native, "slice_journal_configured": journalEnabled,
+		"read_probe": read, "permission_evidence": "Read probes only; write permissions and visibility of other owners' rows are not verified.",
+	}
+}
+
+func registerStatus(s *mcp.Server, c *bambuddy.Client, journalEnabled bool) {
 	mcp.AddTool(s, &mcp.Tool{Name: "get_server_info", Description: "Read MCP build version and registered tools. Probe BamBuddy version and selected read permissions, including local presets. Reports configured preset write authentication without signing in or testing writes. Checks Slicer profile resolution when a process preset is available.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, _ Empty) (*mcp.CallToolResult, Output, error) {
 		names, err := serverToolNames(ctx, s)
 		if err != nil {
@@ -212,6 +244,7 @@ func registerStatus(s *mcp.Server, c *bambuddy.Client) {
 			"project_management":      map[string]any{"availability": projectState, "read_probes": projectProbes, "write_permissions": "unverified"},
 			"read_probes":             map[string]any{"printers": printerRead, "slicer_catalog": presets},
 			"local_preset_management": probeLocalPresetManagement(ctx, c),
+			"library_management":      libraryCapabilities(ctx, c, version.Version, api, journalEnabled),
 			"slicer":                  probeSlicer(ctx, c, catalog),
 			"permission_evidence":     "Read probes only; write permissions are unverified"}}, nil
 	})

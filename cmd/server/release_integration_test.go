@@ -35,6 +35,11 @@ func TestReleaseToolContractsAndVerifiedProjectWrite(t *testing.T) {
 			fmt.Fprint(w, `{"version":"1.3.2"}`)
 		case "/api/v1/printers/", "/api/v1/projects/":
 			fmt.Fprint(w, `[]`)
+		case "/api/v1/library/folders":
+			if r.Method != "GET" || r.Header.Get("Authorization") != "" {
+				t.Error("library capability probe must use API-key read only")
+			}
+			fmt.Fprint(w, `[]`)
 		case "/api/v1/slicer/presets":
 			fmt.Fprint(w, `{}`)
 		case "/api/v1/local-presets/":
@@ -127,7 +132,14 @@ func TestReleaseToolContractsAndVerifiedProjectWrite(t *testing.T) {
 		return v
 	}
 	info := call("get_server_info", nil, false)
-	presets := info.StructuredContent.(map[string]any)["data"].(map[string]any)["local_preset_management"].(map[string]any)
+	serverInfo := info.StructuredContent.(map[string]any)["data"].(map[string]any)
+	capabilities := serverInfo["library_management"].(map[string]any)
+	if serverInfo["tool_count"] != float64(130) || capabilities["empty_folder_delete"] != "unsupported" ||
+		capabilities["empty_folder_cleanup_preview"] != "available" || capabilities["file_rename"] != "unverified" ||
+		capabilities["custom_slice_output_filename"] != "unavailable" {
+		t.Fatalf("unexpected library capability evidence: %v (tools %v)", capabilities, serverInfo["tool_count"])
+	}
+	presets := serverInfo["local_preset_management"].(map[string]any)
 	for _, group := range []string{"process_profiles", "filament_profiles"} {
 		ops := presets[group].(map[string]any)
 		if ops["read"] != "available" || ops["create"] != "unverified" || ops["update"] != "unverified" || ops["delete"] != "unverified" {

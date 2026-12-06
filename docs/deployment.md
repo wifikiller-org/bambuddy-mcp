@@ -85,6 +85,21 @@ move is verified by readback if the file is already in the destination.
 An unconfirmed move is held for manual reconciliation. An unconfirmed
 submission blocks new slices for that MCP replica.
 
+Named slice output requires this journal and records the requested filename.
+If the naming/placement PUT might already have been sent and was not verified,
+reconcile the exact file ID in BamBuddy before taking another action. Polling
+does not retry that write. The journal remains compatible with older state
+files; no manual migration is required for the upgrade.
+
+For library file/folder renames and result placement with naming, use the
+same API key with the Manage Library scope (`can_manage_library`) and an owner
+holding `library:update_own` for owned records or `library:update_all` when
+required. Slicing additionally needs `library:upload`; previews require only
+library read access. A key scoped to `library:read_own` does not see other
+owners' files in collision checks. No preset write account or administrator
+rights are required for owned rows. See [library workflows](library-folders.md)
+for capability diagnostics and the unsupported empty-folder delete.
+
 Keep one writer to the journal. After reconciling an unresolved submission
 in BamBuddy, stop MCP and preserve the old journal before clearing it.
 If an exact result exists, use readback and the normal library move workflow

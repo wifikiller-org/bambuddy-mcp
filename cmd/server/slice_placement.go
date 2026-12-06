@@ -16,9 +16,47 @@ type slicePlacement struct {
 	started             bool
 	createdAt           string
 	result              map[string]any
+	filename            string
 }
 
-func planSlicePlacement(ctx context.Context, c *bambuddy.Client, source, target int) (*slicePlacement, error) {
+func (p *slicePlacement) destination() *int {
+	if p.target == 0 {
+		return nil
+	}
+	return &p.target
+}
+
+func (p *slicePlacement) targetValue() any {
+	if p.target == 0 {
+		return nil
+	}
+	return p.target
+}
+
+type sliceNaming struct {
+	filename, strategy string
+	plate              int
+}
+
+func (n sliceNaming) resolve(source string) (string, error) {
+	if n.strategy != "" && n.strategy != "plate" {
+		return "", fmt.Errorf("unknown slice output naming strategy %q", n.strategy)
+	}
+	name := n.filename
+	if name == "" && n.strategy == "plate" {
+		if n.plate < 1 {
+			return "", fmt.Errorf("plate output naming requires an explicit positive plate")
+		}
+		stem := source[:len(source)-len(librarySuffix(source))]
+		name = fmt.Sprintf("%s_P%02d.gcode.3mf", stem, n.plate)
+	}
+	if name != "" && !validLibraryName(name, ".gcode.3mf") {
+		return "", fmt.Errorf("invalid output filename; a valid .gcode.3mf basename is required")
+	}
+	return name, nil
+}
+
+func planSlicePlacement(ctx context.Context, c *bambuddy.Client, source int, target *int, naming sliceNaming) (*slicePlacement, error) {
 	f, err := readLibraryFile(ctx, c, source)
 	if err != nil {
 		return nil, err
@@ -33,10 +71,26 @@ func planSlicePlacement(ctx context.Context, c *bambuddy.Client, source, target 
 	if err := writableTarget(ctx, c, sourceFolder); err != nil {
 		return nil, err
 	}
-	if err := writableTarget(ctx, c, &target); err != nil {
+	if target == nil {
+		target = sourceFolder
+	}
+	if err := writableTarget(ctx, c, target); err != nil {
 		return nil, err
 	}
-	return &slicePlacement{source: source, sourceFolder: sourceFolder, target: target}, nil
+	name, err := naming.resolve(f.Filename)
+	if err != nil {
+		return nil, err
+	}
+	if name != "" {
+		if err := checkFilename(ctx, c, name, target, 0); err != nil {
+			return nil, fmt.Errorf("slice output preflight: %w", err)
+		}
+	}
+	p := &slicePlacement{source: source, sourceFolder: sourceFolder, filename: name}
+	if target != nil {
+		p.target = *target
+	}
+	return p, nil
 }
 
 func (g *sliceGate) status(ctx context.Context, c *bambuddy.Client, id int) (value any, resultErr error) {
@@ -66,10 +120,15 @@ func (g *sliceGate) status(ctx context.Context, c *bambuddy.Client, id int) (val
 			return nil, fmt.Errorf("slice job %d result identity changed", id)
 		}
 		file, err := readLibraryFile(ctx, c, fileID)
-		if err != nil || file.Metadata.SliceSource != last.source || file.Filename != last.result["filename"] || !sameFolder(file.Folder, &last.target) {
+		if err != nil || file.Metadata.SliceSource != last.source || file.Filename != last.result["filename"] || !sameFolder(file.Folder, last.destination()) {
+			if last.filename != "" {
+				job["placement"] = map[string]any{"file_id": fileID, "state": "readback_unverified", "requested_filename": last.filename,
+					"requested_folder_id": last.destination(), "reason": fmt.Sprintf("completed placement no longer verified (error %v)", err)}
+				return job, nil
+			}
 			return nil, fmt.Errorf("slice file %d placement can no longer be verified (error %v)", fileID, err)
 		}
-		job["target_folder_id"] = last.target
+		job["target_folder_id"] = last.targetValue()
 		job["placement"] = last.result
 		return job, nil
 	}
@@ -87,7 +146,10 @@ func (g *sliceGate) status(ctx context.Context, c *bambuddy.Client, id int) (val
 	if !ok || job["job_id"] != float64(id) || job["source_id"] != float64(p.source) || job["kind"] != "library_file" {
 		return nil, fmt.Errorf("slice job %d identity readback failed; inspect BamBuddy", id)
 	}
-	job["target_folder_id"] = p.target
+	job["target_folder_id"] = p.targetValue()
+	if p.filename != "" {
+		job["requested_filename"] = p.filename
+	}
 	switch job["status"] {
 	case "queued", "running":
 		return job, nil
@@ -99,10 +161,23 @@ func (g *sliceGate) status(ctx context.Context, c *bambuddy.Client, id int) (val
 	case "completed":
 		result, err := g.placeSliceResult(ctx, c, p, job["result"])
 		if err != nil {
+			if p.filename != "" {
+				if result == nil {
+					result = map[string]any{"state": "unverified", "requested_filename": p.filename, "requested_folder_id": p.destination()}
+				}
+				result["reason"] = err.Error()
+				job["placement"] = result
+				return job, nil
+			}
 			return nil, err
 		}
 		p.result = result
 		if err := g.finishPlacement(p, true); err != nil {
+			if p.filename != "" {
+				job["placement"] = result
+				job["placement_journal_error"] = err.Error()
+				return job, nil
+			}
 			return nil, err
 		}
 		job["placement"] = p.result
@@ -141,6 +216,40 @@ func (g *sliceGate) placeSliceResult(ctx context.Context, c *bambuddy.Client, p 
 	libraryWrites.Lock()
 	defer libraryWrites.Unlock()
 	f, err := readLibraryFile(ctx, c, id)
+	if p.filename != "" {
+		evidence := map[string]any{"file_id": id, "requested_filename": p.filename, "requested_folder_id": p.destination(), "state": "unverified", "verified": false}
+		if err != nil || f.Metadata.SliceSource != p.source {
+			return evidence, fmt.Errorf("cannot verify job %d result %d source identity (error %v)", p.job, id, err)
+		}
+		evidence["actual_filename"], evidence["actual_folder_id"] = f.Filename, f.Folder
+		evidence["original_filename"], evidence["original_folder_id"] = result["name"], p.sourceFolder
+		if p.result != nil && f.Filename == p.filename && sameFolder(f.Folder, p.destination()) {
+			return p.result, nil
+		}
+		if p.started {
+			evidence["state"] = "readback_unverified"
+			return evidence, fmt.Errorf("named placement write may already have been attempted; reconcile job %d in BamBuddy before taking further action", p.job)
+		}
+		if !sameFolder(f.Folder, p.sourceFolder) || result["name"] != f.Filename || librarySuffix(f.Filename) != ".gcode.3mf" {
+			return evidence, fmt.Errorf("cannot verify original name and source folder for job %d result %d", p.job, id)
+		}
+		updated, err := updateLibraryFilename(ctx, c, FileRename{ID: id, ExpectedFilename: f.Filename, NewFilename: p.filename}, p.destination(), func() error {
+			p.started = true
+			if err := g.persist(); err != nil {
+				p.started = false
+				return err
+			}
+			return nil
+		})
+		if err != nil {
+			return evidence, err
+		}
+		if updated["verified"] != true {
+			reason, _ := updated["reason"].(string)
+			return updated, fmt.Errorf("named placement not verified: %s", reason)
+		}
+		return updated, nil
+	}
 	if err != nil || f.Metadata.SliceSource != p.source || (!sameFolder(f.Folder, p.sourceFolder) && !sameFolder(f.Folder, &p.target)) ||
 		!strings.HasSuffix(strings.ToLower(f.Filename), ".gcode.3mf") || result["name"] != f.Filename {
 		return nil, fmt.Errorf("slice job %d result file %d could not be verified in its source folder; inspect before moving (error %v)", p.job, id, err)

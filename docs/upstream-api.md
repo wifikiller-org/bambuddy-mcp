@@ -116,6 +116,10 @@ and add tests for unscoped, deactivated, wrong-owner and authorized keys.
 
 ## Library slice precedence (1.3.2)
 
+The [library API matrix](library-folders.md#versioned-api-contract) documents
+the native rename/move operations, safe folder-deletion limitation and the
+fallback for naming job results.
+
 In [the library slice route](https://github.com/maziggy/bambuddy/blob/v1.3.2/backend/app/api/routes/library.py#L4479),
 the selected printer, process and ordered filament presets provide the
 sidecar's settings inputs. For 3MFs in preset mode, BamBuddy overlays its

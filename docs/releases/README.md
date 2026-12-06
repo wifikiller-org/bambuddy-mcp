@@ -10,6 +10,7 @@ remain in their original release documents.
 
 | Version | Notes and acceptance |
 | --- | --- |
+| 0.22.0 | [Library management and named slice output](release-0.22.0.md) |
 | 0.21.0 | [Affine translations and bounded plate arrangement](release-0.21.0.md) |
 | 0.20.0 | [Raft, extended support and G-code evidence](release-0.20.0.md) |
 | 0.19.0 | [Optional local preset write authentication](release-0.19.0.md) |

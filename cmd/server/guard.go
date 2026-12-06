@@ -20,6 +20,7 @@ type sliceGate struct {
 	uncertain     bool
 	pendingSource int
 	pendingFolder *int
+	pendingName   string
 	placement     *slicePlacement
 	lastPlacement *slicePlacement
 	statePath     string
@@ -28,8 +29,19 @@ type sliceGate struct {
 }
 
 func (g *sliceGate) submit(ctx context.Context, c *bambuddy.Client, source int, input any, folder *int, plans ...*sliceValidationPlan) (any, error) {
+	return g.submitWithNaming(ctx, c, source, input, folder, sliceNaming{}, plans...)
+}
+
+func (g *sliceGate) submitWithNaming(ctx context.Context, c *bambuddy.Client, source int, input any, folder *int, naming sliceNaming, plans ...*sliceValidationPlan) (any, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	named := naming.filename != "" || naming.strategy != ""
+	if named && g.statePath == "" {
+		return nil, fmt.Errorf("named slice output requires MCP_SLICE_STATE_FILE")
+	}
+	if folder != nil && *folder < 1 {
+		return nil, fmt.Errorf("positive destination folder ID required")
+	}
 	if g.uncertain {
 		return nil, fmt.Errorf("previous submission outcome unknown for source file %d; reconcile in BamBuddy before clearing the slice guard", g.pendingSource)
 	}
@@ -52,17 +64,21 @@ func (g *sliceGate) submit(ctx context.Context, c *bambuddy.Client, source int, 
 		g.active, g.jobCreatedAt = 0, ""
 	}
 	var placement *slicePlacement
-	if folder != nil {
+	if folder != nil || named {
 		// Keep the gate-before-library lock order used by result placement.
 		libraryWrites.Lock()
 		defer libraryWrites.Unlock()
 		var err error
-		placement, err = planSlicePlacement(ctx, c, source, *folder)
+		placement, err = planSlicePlacement(ctx, c, source, folder, naming)
 		if err != nil {
 			return nil, err
 		}
 	}
 	g.uncertain, g.pendingSource, g.pendingFolder = true, source, folder
+	if named {
+		g.pendingName = placement.filename
+		g.pendingFolder = placement.destination()
+	}
 	if err := g.persist(); err != nil {
 		return nil, err
 	}
@@ -98,10 +114,14 @@ func (g *sliceGate) submit(ctx context.Context, c *bambuddy.Client, source int, 
 		g.validation = nil
 	}
 	g.uncertain, g.pendingSource, g.pendingFolder = false, 0, nil
+	g.pendingName = ""
 	g.placement = placement
 	if placement != nil {
 		placement.job = g.active
-		m["target_folder_id"] = placement.target
+		m["target_folder_id"] = placement.targetValue()
+		if named {
+			m["requested_filename"] = placement.filename
+		}
 	}
 	if err := g.persist(); err != nil {
 		// The job already exists. Keep the in-memory gate and report the

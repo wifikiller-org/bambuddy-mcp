@@ -28,17 +28,25 @@ type FolderCreate struct {
 }
 
 type FileMove struct {
-	ID       int `json:"id" jsonschema:"Exact positive library file ID"`
-	FolderID int `json:"folder_id" jsonschema:"Exact positive destination folder ID"`
+	ID               int    `json:"id" jsonschema:"Exact positive library file ID"`
+	FolderID         int    `json:"folder_id" jsonschema:"Exact positive destination folder ID"`
+	ExpectedFilename string `json:"expected_filename,omitempty"`
+	NewFilename      string `json:"new_filename,omitempty"`
+	DryRun           bool   `json:"dry_run,omitempty"`
 }
 
 type libraryFolder struct {
-	ID       int             `json:"id"`
-	Name     string          `json:"name"`
-	Parent   json.RawMessage `json:"parent_id"`
-	External *bool           `json:"is_external"`
-	CanWrite *bool           `json:"can_write"`
-	Children []libraryFolder `json:"children"`
+	ID        int             `json:"id"`
+	Name      string          `json:"name"`
+	Parent    json.RawMessage `json:"parent_id"`
+	External  *bool           `json:"is_external"`
+	CanWrite  *bool           `json:"can_write"`
+	CanRename *bool           `json:"can_rename"`
+	CanDelete *bool           `json:"can_delete"`
+	FileCount *int            `json:"file_count"`
+	Project   *int            `json:"project_id"`
+	Archive   *int            `json:"archive_id"`
+	Children  []libraryFolder `json:"children"`
 }
 
 type libraryFile struct {
@@ -167,26 +175,41 @@ func readLibraryFile(ctx context.Context, c *bambuddy.Client, id int) (libraryFi
 }
 
 func checkFilename(ctx context.Context, c *bambuddy.Client, name string, folder *int, except int) error {
+	_, err := scopedLibraryFile(ctx, c, name, folder, except)
+	return err
+}
+
+func scopedLibraryFile(ctx context.Context, c *bambuddy.Client, name string, folder *int, except int) (*libraryFile, error) {
 	path := "/library/files?include_root=true&recursive=false"
 	if folder != nil {
 		path = fmt.Sprintf("/library/files?folder_id=%d&include_root=false&recursive=false", *folder)
 	}
-	var rows []libraryFile
+	var rows []struct {
+		libraryFile
+		External *bool `json:"is_external"`
+	}
 	if err := c.DecodeJSON(ctx, http.MethodGet, path, nil, &rows); err != nil {
-		return err
+		return nil, err
 	}
 	if rows == nil {
-		return fmt.Errorf("invalid library listing")
+		return nil, fmt.Errorf("invalid library listing")
 	}
+	var found *libraryFile
 	for _, f := range rows {
 		if f.ID < 1 || f.Filename == "" || !sameFolder(f.Folder, folder) {
-			return fmt.Errorf("invalid destination listing")
+			return nil, fmt.Errorf("invalid destination listing")
 		}
 		if f.ID != except && strings.EqualFold(f.Filename, name) {
-			return fmt.Errorf("destination already contains filename %q (file %d)", name, f.ID)
+			return nil, &filenameConflict{f.ID, name}
+		}
+		if f.ID == except && f.External != nil && !*f.External {
+			if found != nil {
+				return nil, fmt.Errorf("ambiguous library listing for file %d", except)
+			}
+			found = &f.libraryFile
 		}
 	}
-	return nil
+	return found, nil
 }
 
 func uploadVerified(ctx context.Context, c *bambuddy.Client, sourceID int, name string, data []byte, folder *int) (map[string]any, error) {
@@ -224,8 +247,14 @@ func uploadVerified(ctx context.Context, c *bambuddy.Client, sourceID int, name 
 }
 
 func moveLibraryFile(ctx context.Context, c *bambuddy.Client, in FileMove) (any, error) {
+	if in.FolderID < 1 {
+		return nil, fmt.Errorf("positive destination folder ID required")
+	}
 	libraryWrites.Lock()
 	defer libraryWrites.Unlock()
+	if in.NewFilename != "" || in.ExpectedFilename != "" || in.DryRun {
+		return updateLibraryFilename(ctx, c, FileRename{in.ID, in.ExpectedFilename, in.NewFilename, in.DryRun}, &in.FolderID, nil)
+	}
 	f, err := readLibraryFile(ctx, c, in.ID)
 	if err != nil {
 		return nil, err
@@ -275,11 +304,12 @@ func moveVerifiedWithPreflight(ctx context.Context, c *bambuddy.Client, f librar
 }
 
 func registerLibraryWrites(s *mcp.Server, c *bambuddy.Client) {
+	registerLibraryManagement(s, c)
 	mcp.AddTool(s, &mcp.Tool{Name: "create_folder", Description: "Create or reuse an exact-name managed project folder or version subfolder under an exact parent ID. Verify the folder and stop on ambiguity.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(bool)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in FolderCreate) (*mcp.CallToolResult, Output, error) {
 		v, e := ensureFolder(ctx, c, in)
 		return nil, Output{v}, e
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "move_file", Description: "Move one exact library file ID to an exact managed folder ID. Reject filename collisions and verify the destination by readback."}, func(ctx context.Context, _ *mcp.CallToolRequest, in FileMove) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "move_file", Description: "Move one exact library file ID to an exact managed folder ID. Optionally supply expected_filename and new_filename together for a combined native metadata update, or dry_run to preview. Reject visible collisions and verify by readback."}, func(ctx context.Context, _ *mcp.CallToolRequest, in FileMove) (*mcp.CallToolResult, Output, error) {
 		v, e := moveLibraryFile(ctx, c, in)
 		return nil, Output{v}, e
 	})

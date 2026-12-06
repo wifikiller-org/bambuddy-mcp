@@ -32,6 +32,8 @@ type Slice struct {
 	FolderTarget
 	ID               int              `json:"id"`
 	Plate            int              `json:"plate" jsonschema:"0 for all plates or 1-based plate index"`
+	OutputFilename   string           `json:"output_filename,omitempty" jsonschema:"Exact .gcode.3mf result basename; requires a persistent slice journal"`
+	OutputNaming     string           `json:"output_naming,omitempty" jsonschema:"Optional strategy plate: source stem followed by _P and the plate index; requires a positive plate and a persistent journal"`
 	Printer          Preset           `json:"printer"`
 	Process          Preset           `json:"process"`
 	Filaments        []Preset         `json:"filaments,omitempty"`
@@ -203,7 +205,7 @@ func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
 			}
 			plan.FilamentProfiles = readSliceFilamentProfiles(ctx, c, resolved)
 		}
-		v, e := gate.submit(ctx, c, in.ID, payload, in.FolderID, plan)
+		v, e := gate.submitWithNaming(ctx, c, in.ID, payload, in.FolderID, sliceNaming{in.OutputFilename, in.OutputNaming, in.Plate}, plan)
 		if job, ok := v.(map[string]any); e == nil && ok && resolved != nil {
 			job["resolved_filaments"] = resolved
 			job["process_profile"] = plan.ProcessProfile
@@ -269,7 +271,7 @@ func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
 	registerPresetImportValidation(s, c)
 	registerSpoolResolution(s, c)
 	registerAMS(s, c)
-	registerStatus(s, c)
+	registerStatus(s, c, gate.statePath != "")
 	registerExport(s, c)
 	registerProjectSettings(s, c)
 	registerNativeProjects(s, c)

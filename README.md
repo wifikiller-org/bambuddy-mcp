@@ -52,7 +52,7 @@ is off by default; all other workflows keep using the existing API key.
 | MCP tool reference | [Tools](docs/mcp-tools.md) |
 | Library, 3MF editing and slicing | [3MF workflows](docs/3mf-workflows.md) |
 | Instance duplication and contour-based plate arrangement | [Plate arrangement](docs/plate-arrangement.md) |
-| Managed project/version folders | [Folder layout](docs/library-folders.md) |
+| Managed library folders, safe renames, cleanup preview and named slices | [Library workflows](docs/library-folders.md) |
 | Native projects, BOM, imports and exports | [Project API](docs/native-project-api.md) |
 | Spools, weighing and suppliers | [Inventory](docs/inventory.md) |
 | Filament presets, spool resolution and AMS checks | [Filament management](docs/filament-management.md) |
