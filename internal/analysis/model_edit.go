@@ -124,7 +124,8 @@ func SupportedModelOverride(target ModelTarget, key string) bool {
 		"support_threshold_angle", "support_on_build_plate_only", "support_object_xy_distance", "support_top_z_distance",
 		"support_bottom_z_distance", "support_interface_top_layers", "support_interface_bottom_layers",
 		"support_interface_spacing", "support_bottom_interface_spacing", "support_speed", "support_interface_speed",
-		"support_base_pattern_spacing":
+		"support_base_pattern_spacing", "raft_layers", "support_remove_small_overhang", "support_expansion",
+		"support_critical_regions_only", "support_object_first_layer_gap":
 		return target.PartID == ""
 	default:
 		return false

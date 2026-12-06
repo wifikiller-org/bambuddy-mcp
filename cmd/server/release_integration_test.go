@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,6 +23,7 @@ func TestReleaseToolContractsAndVerifiedProjectWrite(t *testing.T) {
 	var stored []byte
 	posts := 0
 	failReadback := false
+	collision := false
 	handler := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-API-Key") != "test" {
 			t.Error("missing key")
@@ -45,7 +47,9 @@ func TestReleaseToolContractsAndVerifiedProjectWrite(t *testing.T) {
 		case "/api/v1/library/files/1/download":
 			w.Write(original)
 		case "/api/v1/library/files/2":
-			fmt.Fprint(w, `{"id":2,"filename":"edited.3mf","folder_id":null}`)
+			fmt.Fprint(w, `{"id":2,"filename":"edited.3mf","folder_id":7}`)
+		case "/api/v1/library/folders/7":
+			fmt.Fprint(w, `{"id":7,"name":"V1","parent_id":4,"can_write":true,"is_external":false}`)
 		case "/api/v1/library/files/2/download":
 			if failReadback {
 				w.WriteHeader(503)
@@ -54,6 +58,10 @@ func TestReleaseToolContractsAndVerifiedProjectWrite(t *testing.T) {
 			w.Write(stored)
 		case "/api/v1/library/files":
 			if r.Method == "GET" {
+				if collision {
+					fmt.Fprint(w, `[{"id":2,"filename":"edited.3mf","folder_id":7}]`)
+					return
+				}
 				fmt.Fprint(w, `[]`)
 				return
 			}
@@ -61,6 +69,9 @@ func TestReleaseToolContractsAndVerifiedProjectWrite(t *testing.T) {
 				t.Error("expected upload")
 				w.WriteHeader(405)
 				return
+			}
+			if r.URL.Query().Get("folder_id") != "7" {
+				t.Error("upload ignored version folder")
 			}
 			file, header, err := r.FormFile("file")
 			if err != nil {
@@ -131,15 +142,43 @@ func TestReleaseToolContractsAndVerifiedProjectWrite(t *testing.T) {
 	if err != nil || len(ref.Contents) != 1 || !bytes.Equal(ref.Contents[0].Blob, original) {
 		t.Fatalf("resource: %v %v", ref, err)
 	}
-	args := map[string]any{"id": 1, "changes": map[string]int{"wall_loops": 3}}
+	args := map[string]any{"id": 1, "changes": map[string]any{"wall_loops": 3, "raft_layers": 3, "raft_expansion": 3, "raft_contact_distance": 0.1, "raft_first_layer_density": 90, "raft_first_layer_expansion": -1, "support_remove_small_overhang": false, "support_expansion": 1}}
 	call("preview_3mf_changes", args, false)
 	call("preview_model_settings_changes", map[string]any{"id": 1, "target": map[string]string{"object_id": "1"}, "key": "wall_loops", "value": 3}, false)
 	args["filename"] = "edited.3mf"
+	args["folder_id"] = 7
 	args["expected_source_sha256"] = "stale"
 	call("patch_3mf_settings", args, true)
 	args["expected_source_sha256"] = digest(original)
 	call("patch_3mf_settings", args, false)
 	mu.Lock()
+	readback := append([]byte(nil), stored...)
+	collision = true
+	mu.Unlock()
+	cfgBytes, err := analysis.Member(readback, analysis.ProjectSettingsMember, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]json.RawMessage
+	if err := json.Unmarshal(cfgBytes, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range args["changes"].(map[string]any) {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := analysis.EncodeProcessSetting(key, raw)
+		if err != nil || !analysis.SameProcessConfigValue(key, string(cfg[key]), want) {
+			t.Errorf("stored %s=%s want %s: %v", key, cfg[key], want, err)
+		}
+	}
+	call("patch_3mf_settings", args, true)
+	mu.Lock()
+	if posts != 1 {
+		t.Errorf("collision wrote: %d", posts)
+	}
+	collision = false
 	failReadback = true
 	mu.Unlock()
 	call("patch_3mf_settings", args, true)

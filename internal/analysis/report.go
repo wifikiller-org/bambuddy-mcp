@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"context"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -37,11 +38,41 @@ type Plate struct {
 	Filaments         []Filament `json:"filaments"`
 }
 type Report struct {
-	Version string        `json:"slicer_version"`
-	Plates  []Plate       `json:"plates"`
-	Seconds int64         `json:"total_seconds"`
-	Grams   float64       `json:"total_grams"`
-	Usage   FilamentUsage `json:"filament_usage"`
+	Version      string                   `json:"slicer_version"`
+	Plates       []Plate                  `json:"plates"`
+	Seconds      int64                    `json:"total_seconds"`
+	Grams        float64                  `json:"total_grams"`
+	Usage        FilamentUsage            `json:"filament_usage"`
+	PathEvidence map[string]LayerEvidence `json:"path_evidence,omitempty"`
+}
+
+type LayerEvidence struct {
+	State   string       `json:"state"`
+	Error   string       `json:"error,omitempty"`
+	Summary *LayerReport `json:"summary,omitempty"`
+}
+
+func (r *Report) AddLayerEvidence(ctx context.Context, data []byte) {
+	r.PathEvidence = map[string]LayerEvidence{}
+	for _, plate := range r.Plates {
+		err := ctx.Err()
+		var gcode []byte
+		if err == nil {
+			gcode, err = PlateGcode(data, plate.Index)
+		}
+		var layers LayerReport
+		if err == nil {
+			layers, _, err = ParseLayers(ctx, gcode, 0)
+		}
+		evidence := LayerEvidence{State: "unavailable"}
+		if err != nil {
+			evidence.Error = err.Error()
+		} else {
+			layers.Layers = nil
+			evidence.State, evidence.Summary = "available", &layers
+		}
+		r.PathEvidence[strconv.Itoa(plate.Index)] = evidence
+	}
 }
 
 func Member(data []byte, name string, limit int64) ([]byte, error) {

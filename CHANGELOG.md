@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.20.0
+
+[Release notes and acceptance](docs/releases/release-0.20.0.md).
+
+- Add five raft and six extended support settings to the shared typed
+  process editor, reconstruction and slicing allowlist, using reviewed
+  Bambu Studio bounds and serialization.
+- Record explicit process overrides even for unchanged requested values.
+  Preserve other override groups and verify new project ZIP/CRC before upload.
+- Compare source, result and G-code for raft, extended support and brim;
+  expose verified, mismatch, result-only and unavailable evidence.
+- Report first confirmed model extrusion Z, support/interface, brim and
+  explicit raft path evidence in existing analysis tools. Bambu's shared
+  support labels cannot prove a raft; unknown features no longer count as model.
+- No new tools, migration or configuration. Still 126 tools; no print control.
+
 ## 0.19.0
 
 [Release notes and acceptance](docs/releases/release-0.19.0.md).

@@ -40,6 +40,34 @@ See the [Bambu Studio process schema](https://github.com/bambulab/BambuStudio/bl
 for the underlying setting families, and the separate
 [archive reconstruction workflow](archive-reprint.md) for sliced sources.
 
+### Raft and support
+
+Use exact source and version-folder IDs. For a sliced source use
+`preview_editable_project` / `create_editable_project` instead of patching
+its G-code. Put experimental variants under a separate test folder tree.
+
+Example read-only preview for the reference unsliced library file (confirm
+its current identity first):
+
+```json
+{"id":130,"changes":{"raft_layers":3,"raft_expansion":3,"raft_contact_distance":0.1,"raft_first_layer_density":90,"raft_first_layer_expansion":-1,"support_remove_small_overhang":false,"support_expansion":1}}
+```
+
+Then call `patch_3mf_settings` with the same `id` and `changes`, the returned
+`expected_source_sha256`, a distinct `filename`, and the exact `folder_id`.
+Require verified byte/name/folder readback before slicing the new ID.
+No original, shared process preset or filament profile is changed.
+Setting `raft_layers` to 0 disables the raft.
+
+For the embedded-settings slicing path use exact printer, process and
+filament references, without spool `resolution`. Put the slice in the same
+version folder and poll only its returned job ID. In resolution mode the
+selected profiles take precedence; use explicit `process_overrides`.
+Inspect `get_slice_status.result_validation.gcode_config`, then
+`get_layer_statistics` or `get_slice_report` for actual path evidence.
+See [supported parameters and evidence states](mcp-tools.md#expanded-process-settings).
+Matching raft parameters alone do not prove raft extrusion.
+
 ## Scoped model and plate settings
 
 Read IDs with `inspect_model_settings`. Call `preview_model_settings_changes`

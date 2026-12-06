@@ -49,10 +49,13 @@ type SlicedObject struct {
 // GCodeConfigCheck compares the slicer's CONFIG_BLOCK record with the value
 // embedded in the submitted project.
 type GCodeConfigCheck struct {
-	Plate    int    `json:"plate"`
-	Embedded string `json:"project_embedded"`
-	GCode    string `json:"gcode_config_block"`
-	Matches  bool   `json:"matches"`
+	Plate         int    `json:"plate"`
+	Embedded      string `json:"project_embedded"`
+	GCode         string `json:"gcode_config_block"`
+	Matches       bool   `json:"matches"`
+	Result        string `json:"result_embedded,omitempty"`
+	ResultMatches *bool  `json:"result_matches,omitempty"`
+	State         string `json:"state"`
 }
 
 type ParameterDelta struct {
@@ -303,6 +306,10 @@ func compareSlicedObjects(source *SliceExpectation, data []byte, out *SliceValid
 // CONFIG_BLOCK. In embedded-settings mode a mismatch means the slicer did not
 // use the project's values.
 var gcodeConfigKeys = []string{
+	"raft_layers", "raft_expansion", "raft_contact_distance", "raft_first_layer_density", "raft_first_layer_expansion",
+	"support_remove_small_overhang", "support_expansion", "support_critical_regions_only", "support_interface_not_for_body",
+	"support_object_first_layer_gap", "support_interface_loop_pattern", "support_bottom_interface_spacing",
+	"brim_type", "brim_width", "brim_object_gap",
 	"layer_height", "wall_loops", "top_shell_layers", "bottom_shell_layers", "sparse_infill_density", "sparse_infill_pattern",
 	"internal_solid_infill_pattern", "infill_wall_overlap", "enable_support", "enable_prime_tower", "support_type", "support_style", "support_threshold_angle",
 	"support_top_z_distance", "support_bottom_z_distance", "support_interface_top_layers", "support_interface_bottom_layers",
@@ -338,9 +345,9 @@ func compareGCodeConfig(source *SliceExpectation, gcodes map[int][]byte, out *Sl
 		config := GCodeConfigBlock(gcodes[plate])
 		if len(config) == 0 {
 			missing = append(missing, plate)
-			continue
+		} else {
+			compared++
 		}
-		compared++
 		if out.GCodeConfig == nil {
 			out.GCodeConfig = map[int]map[string]GCodeConfigCheck{}
 		}
@@ -356,14 +363,39 @@ func compareGCodeConfig(source *SliceExpectation, gcodes map[int][]byte, out *Sl
 				value = bed
 			}
 			recorded, inGCode := config[key]
+			check := GCodeConfigCheck{Plate: plate, Embedded: value, GCode: recorded, State: "unavailable"}
+			if delta, ok := out.Parameters[key]; ok && delta.Result != nil && !(key == "curr_bed_type" && bedTypes[plate] != "") {
+				check.Result = configText(delta.Result)
+				matches := SameProcessConfigValue(key, value, check.Result)
+				check.ResultMatches = &matches
+				check.State = "result_only"
+				if !matches {
+					check.State = "mismatch"
+					if source.EmbeddedSettings && !strings.HasSuffix(key, "_settings_id") {
+						out.Failures = append(out.Failures, fmt.Sprintf("plate %d: result embeds %s = %s, source embeds %s", plate, key, check.Result, value))
+					}
+				}
+			}
+			if _, process := processRules[key]; process && out.Parameters != nil && out.Parameters[key].Result == nil && source.EmbeddedSettings {
+				out.Unknown = append(out.Unknown, fmt.Sprintf("plate %d: embedded %s unavailable in the result project", plate, key))
+			}
 			if !inGCode {
 				// Profile names are informational and never decide the result.
 				if !strings.HasSuffix(key, "_settings_id") {
 					absent = append(absent, key)
 				}
+				checks[key] = check
 				continue
 			}
-			check := GCodeConfigCheck{Plate: plate, Embedded: value, GCode: recorded, Matches: SameConfigValue(value, recorded)}
+			check.Matches = SameProcessConfigValue(key, value, recorded)
+			switch {
+			case !check.Matches || check.ResultMatches != nil && !*check.ResultMatches:
+				check.State = "mismatch"
+			case check.ResultMatches != nil:
+				check.State = "verified"
+			default:
+				check.State = "gcode_only"
+			}
 			checks[key] = check
 			if !check.Matches && source.EmbeddedSettings && !strings.HasSuffix(key, "_settings_id") {
 				out.Failures = append(out.Failures, fmt.Sprintf("plate %d: G-code was sliced with %s = %s, project embeds %s", plate, key, recorded, value))
@@ -411,7 +443,7 @@ func GCodeConfigBlock(gcode []byte) map[string]string {
 			out[strings.TrimSpace(key)] = strings.TrimSpace(value)
 		}
 	}
-	return out
+	return nil
 }
 
 func configText(raw json.RawMessage) string {
@@ -428,28 +460,42 @@ func configText(raw json.RawMessage) string {
 
 // SameConfigValue compares Bambu config values, tolerating quoting, percentage units and single-element lists.
 func SameConfigValue(a, b string) bool {
+	return sameConfigValue(a, b, false)
+}
+
+// Percentage points without a suffix are equivalent only for percentage settings.
+func SameProcessConfigValue(key, a, b string) bool {
+	return sameConfigValue(a, b, processRules[key].unit == "%")
+}
+
+func sameConfigValue(a, b string, percentage bool) bool {
+	equal := func(a, b string) bool { return sameConfigScalar(a, b, percentage) }
 	x, xList := configValueList(a)
 	y, yList := configValueList(b)
 	if xList || yList {
 		if xList && len(x) == 1 && !yList {
-			return sameConfigScalar(x[0], b)
+			return equal(x[0], b)
 		}
 		if yList && len(y) == 1 && !xList {
-			return sameConfigScalar(a, y[0])
+			return equal(a, y[0])
 		}
 		if !xList || !yList || len(x) != len(y) {
 			return false
 		}
-		return slices.EqualFunc(x, y, sameConfigScalar)
+		return slices.EqualFunc(x, y, equal)
 	}
-	return sameConfigScalar(a, b)
+	return equal(a, b)
 }
 
 func configValueList(value string) ([]string, bool) {
 	value = strings.TrimSpace(value)
-	var list []string
+	var list []json.RawMessage
 	if strings.HasPrefix(value, "[") && json.Unmarshal([]byte(value), &list) == nil {
-		return list, true
+		out := make([]string, len(list))
+		for i, entry := range list {
+			out[i] = string(entry)
+		}
+		return out, true
 	}
 	var out []string
 	start, quoted, escaped := 0, false, false
@@ -473,7 +519,7 @@ func configValueList(value string) ([]string, bool) {
 	return out, true
 }
 
-func sameConfigScalar(a, b string) bool {
+func sameConfigScalar(a, b string, percentage bool) bool {
 	decode := func(value string) string {
 		value = strings.TrimSpace(value)
 		var s string
@@ -483,12 +529,22 @@ func sameConfigScalar(a, b string) bool {
 		return strings.Trim(value, `"`)
 	}
 	p, q := decode(a), decode(b)
+	if p == "true" {
+		p = "1"
+	} else if p == "false" {
+		p = "0"
+	}
+	if q == "true" {
+		q = "1"
+	} else if q == "false" {
+		q = "0"
+	}
 	if p == q {
 		return true
 	}
 	m, e1 := strconv.ParseFloat(strings.TrimSuffix(p, "%"), 64)
 	n, e2 := strconv.ParseFloat(strings.TrimSuffix(q, "%"), 64)
-	return e1 == nil && e2 == nil && strings.HasSuffix(p, "%") == strings.HasSuffix(q, "%") && math.Abs(m-n) <= 1e-9
+	return e1 == nil && e2 == nil && (percentage || strings.HasSuffix(p, "%") == strings.HasSuffix(q, "%")) && !math.IsInf(m, 0) && !math.IsInf(n, 0) && math.Abs(m-n) <= 1e-9
 }
 
 func compareSliceOccupancy(source, result *SliceExpectation, out *SliceValidation) {
@@ -651,6 +707,9 @@ func CompareSliceParameters(source, result map[string]json.RawMessage) map[strin
 		groups[i], _ = ProcessOverrideKeys(raw)
 	}
 	for _, key := range []string{
+		"raft_layers", "raft_expansion", "raft_contact_distance", "raft_first_layer_density", "raft_first_layer_expansion",
+		"support_remove_small_overhang", "support_expansion", "support_critical_regions_only", "support_interface_not_for_body",
+		"support_object_first_layer_gap", "support_interface_loop_pattern", "support_bottom_interface_spacing", "brim_object_gap",
 		"curr_bed_type", "cool_plate_temp", "cool_plate_temp_initial_layer", "eng_plate_temp", "eng_plate_temp_initial_layer",
 		"hot_plate_temp", "hot_plate_temp_initial_layer", "textured_plate_temp", "textured_plate_temp_initial_layer",
 		"textured_cool_plate_temp", "textured_cool_plate_temp_initial_layer",
@@ -670,10 +729,7 @@ func CompareSliceParameters(source, result map[string]json.RawMessage) map[strin
 	} {
 		a, b := source[key], result[key]
 		if a != nil || b != nil {
-			var x, y any
-			_ = json.Unmarshal(a, &x)
-			_ = json.Unmarshal(b, &y)
-			delta := ParameterDelta{Source: a, Result: b, Changed: !reflect.DeepEqual(x, y) || (a == nil) != (b == nil)}
+			delta := ParameterDelta{Source: a, Result: b, Changed: !SameProcessConfigValue(key, string(a), string(b)) || (a == nil) != (b == nil)}
 			for i, group := range groups {
 				if group[key] {
 					delta.ProjectOverrideGroups = append(delta.ProjectOverrideGroups, i)

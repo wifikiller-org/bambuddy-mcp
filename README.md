@@ -6,6 +6,8 @@ native projects, inventory and filament profiles.
 ## Scope
 
 - Prepare and validate versioned 3MF copies, slice them and verify results.
+- Edit raft and extended support settings with three-way configuration
+  evidence and G-code path analysis. See [raft workflows](docs/3mf-workflows.md#raft-and-support).
 - Duplicate instances and arrange plates by real model contours, including
   maximum-copy nesting of concave parts.
 - Manage library files, native project records, spools and supported profiles.

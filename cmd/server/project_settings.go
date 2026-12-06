@@ -17,7 +17,7 @@ import (
 
 type ProjectChanges struct {
 	ID              int                       `json:"id" jsonschema:"Library 3MF ID; writes require an unsliced project"`
-	Changes         map[string]any            `json:"changes,omitempty" jsonschema:"Allowlisted global process settings with typed values. Infill uses percentage points; heights in mm."`
+	Changes         map[string]any            `json:"changes,omitempty" jsonschema:"Allowlisted global process settings including raft and support. raft_layers: integer 0-100 (0 disables); raft_first_layer_density: percentage points 10-100; raft_first_layer_expansion: mm >= -1 (-1 auto); switches: JSON booleans; distances: mm."`
 	FilamentChanges []analysis.FilamentChange `json:"filament_changes,omitempty" jsonschema:"Project-specific filament settings per one-based filament position (temperatures, cooling, flow, volumetric speed). Profiles and spools stay unchanged."`
 }
 
@@ -68,6 +68,17 @@ func prepareSettingsChanges(data []byte, changes map[string]any, filaments []ana
 	if err != nil {
 		return plan, nil, err
 	}
+	explicit := map[string]bool{}
+	if raw := cfg["different_settings_to_system"]; raw != nil {
+		var groups []string
+		if err := json.Unmarshal(raw, &groups); err != nil || len(groups) == 0 {
+			return plan, nil, fmt.Errorf("invalid process override metadata")
+		}
+		explicit, err = analysis.ProcessOverrideKeys(groups[0])
+		if err != nil {
+			return plan, nil, err
+		}
+	}
 	keys := make([]string, 0, len(changes))
 	for key := range changes {
 		keys = append(keys, key)
@@ -90,10 +101,10 @@ func prepareSettingsChanges(data []byte, changes map[string]any, filaments []ana
 		if err != nil {
 			return plan, nil, err
 		}
-		if bytes.Equal(before, updated) {
+		if bytes.Equal(before, updated) && explicit[key] {
 			continue
 		}
-		plan.Process = append(plan.Process, analysis.SettingChange{Key: key, Before: before, After: updated})
+		plan.Process = append(plan.Process, analysis.SettingChange{Key: key, Before: before, After: updated, OverrideAdded: !explicit[key]})
 		cfg[key] = updated
 	}
 	plan.Filament, plan.Warnings, err = analysis.ApplyFilamentChanges(cfg, filaments)
@@ -149,6 +160,13 @@ func saveProjectCopy(ctx context.Context, c *bambuddy.Client, sourceID int, sour
 	if err := validCopyName(sourceName, name); err != nil {
 		return nil, err
 	}
+	p, err := analysis.OpenProjectArchive(edited)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.Verify(); err != nil {
+		return nil, err
+	}
 	result, err := uploadVerified(ctx, c, sourceID, name, edited, folder)
 	if err != nil {
 		return nil, err
@@ -185,6 +203,7 @@ func registerProjectSettings(s *mcp.Server, c *bambuddy.Client) {
 			return nil, Output{}, err
 		}
 		return nil, Output{map[string]any{"source_id": in.ID, "source_sha256": digest(b), "changes": plan.Process, "filament_changes": plan.Filament, "warnings": plan.Warnings,
+			"configuration_scope": "global_project_process; filament_changes are per filament position", "validation": "passed",
 			"requires_slicing": true, "slicing_note": "Filament changes take effect when slicing with embedded project settings (slice_model with explicit filaments, no resolution)."}}, nil
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "patch_3mf_settings", Description: "Create a new library 3MF with previewed process and per-position filament values and verify exact bytes by readback. Requires unchanged preview source hash and Library upload rights. Existing files are preserved.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(bool)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in ProjectWrite) (*mcp.CallToolResult, Output, error) {

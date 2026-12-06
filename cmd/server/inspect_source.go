@@ -158,7 +158,10 @@ func inspect3MF(ctx context.Context, data []byte, meta loadedSource, in InspectS
 				}
 			}
 			out["layer_statistics"] = map[string]any{"plate": in.LayerStatsPlate, "layers": len(report.Layers), "max_z_mm": maxZ,
-				"support_layers": report.SupportLayers, "support_path_mm": report.SupportTotalMM, "unsupported_arc_moves": report.UnsupportedArcs, "notes": report.Notes}
+				"support_layers": report.SupportLayers, "support_path_mm": report.SupportTotalMM, "unsupported_arc_moves": report.UnsupportedArcs, "notes": report.Notes,
+				"model_layers": report.ModelLayers, "model_path_mm": report.ModelTotalMM, "first_model_extrusion_z_mm": report.FirstModelZ,
+				"raft_evidence": report.RaftState, "raft_present": report.RaftPresent, "explicit_raft_marker_layers": report.RaftLayers,
+				"explicit_raft_z_mm": report.RaftZ, "explicit_raft_path_mm": report.RaftTotalMM, "brim_path_mm": report.BrimTotalMM}
 		}
 	}
 	return out, nil

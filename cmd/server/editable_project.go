@@ -54,7 +54,7 @@ func buildEditableProject(data []byte, in EditableProjectInput) (map[string]any,
 	if err != nil {
 		return nil, nil, err
 	}
-	plan := map[string]any{"source_sha256": digest(data), "reconstruction": reconstruction}
+	plan := map[string]any{"source_sha256": digest(data), "reconstruction": reconstruction, "configuration_scope": "global_project_process; filament_changes are per filament position", "validation": "passed"}
 	if in.Selection != nil {
 		if in.Selection.Empty() {
 			return nil, nil, fmt.Errorf("selection is empty; omit it to keep every object")

@@ -181,9 +181,10 @@ func (p *ProjectArchive) writeMembers(replace map[string][]byte, remove map[stri
 }
 
 type SettingChange struct {
-	Key    string          `json:"key"`
-	Before json.RawMessage `json:"before"`
-	After  json.RawMessage `json:"after"`
+	Key           string          `json:"key"`
+	Before        json.RawMessage `json:"before"`
+	After         json.RawMessage `json:"after"`
+	OverrideAdded bool            `json:"explicit_override_added,omitempty"`
 }
 
 type settingRule struct {
@@ -194,6 +195,17 @@ type settingRule struct {
 }
 
 var processRules = map[string]settingRule{
+	"raft_layers":                      {min: 0, max: 100, integer: true},
+	"raft_expansion":                   {unit: "mm", min: 0, max: math.MaxFloat64},
+	"raft_contact_distance":            {unit: "mm", min: 0, max: math.MaxFloat64},
+	"raft_first_layer_density":         {unit: "%", min: 10, max: 100},
+	"raft_first_layer_expansion":       {unit: "mm", min: -1, max: math.MaxFloat64},
+	"support_remove_small_overhang":    {unit: "bool"},
+	"support_expansion":                {unit: "mm", min: -math.MaxFloat64, max: math.MaxFloat64},
+	"support_critical_regions_only":    {unit: "bool"},
+	"support_interface_not_for_body":   {unit: "bool"},
+	"support_object_first_layer_gap":   {unit: "mm", min: 0, max: 10},
+	"support_interface_loop_pattern":   {unit: "bool"},
 	"layer_height":                     {unit: "mm", min: .05, max: .64},
 	"initial_layer_print_height":       {unit: "mm", min: .05, max: .64},
 	"wall_loops":                       {min: 0, max: 20, integer: true},

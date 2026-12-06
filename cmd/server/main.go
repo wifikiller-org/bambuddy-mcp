@@ -221,12 +221,15 @@ func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
 		v, e := gate.status(ctx, c, in.ID)
 		return nil, Output{v}, e
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "get_slice_report", Description: "Extract per-plate estimates, filament and recorded warnings from sliced library file"}, func(ctx context.Context, _ *mcp.CallToolRequest, in ID) (*mcp.CallToolResult, analysis.Report, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "get_slice_report", Description: "Extract per-plate estimates, filament, recorded warnings and G-code path evidence from a sliced library file. Reports first model extrusion height and explicit raft evidence; Support labels alone cannot distinguish raft."}, func(ctx context.Context, _ *mcp.CallToolRequest, in ID) (*mcp.CallToolResult, analysis.Report, error) {
 		b, e := c.Download(ctx, in.ID)
 		if e != nil {
 			return nil, analysis.Report{}, e
 		}
 		v, e := analysis.Parse(b)
+		if e == nil {
+			v.AddLayerEvidence(ctx, b)
+		}
 		return nil, v, e
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "inspect_3mf", Description: "Read embedded project settings"}, func(ctx context.Context, _ *mcp.CallToolRequest, in ID) (*mcp.CallToolResult, Output, error) {

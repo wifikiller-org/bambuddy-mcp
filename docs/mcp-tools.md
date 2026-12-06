@@ -174,6 +174,82 @@ bytes again using BamBuddy readback.
 
 ## Expanded process settings
 
+Raft and extended support fields use the same global editor, reconstruction
+and slice-override allowlist, not new tools:
+
+| Parameter | JSON input and slicer bounds |
+| --- | --- |
+| `raft_layers` | Integer 0-100; 0 disables raft |
+| `raft_expansion` | Finite number >= 0 mm |
+| `raft_contact_distance` | Finite number >= 0 mm |
+| `raft_first_layer_density` | Number 10-100 percentage points; stored as `"90%"` |
+| `raft_first_layer_expansion` | Finite number >= -1 mm; -1 means auto |
+| `support_expansion` | Any finite number in mm; negative shrinks normal support |
+| `support_object_first_layer_gap` | Number 0-10 mm |
+| `support_remove_small_overhang` | Boolean |
+| `support_critical_regions_only` | Boolean |
+| `support_interface_not_for_body` | Boolean |
+| `support_interface_loop_pattern` | Boolean |
+| `support_bottom_interface_spacing` | Existing number 0-10 mm |
+
+Booleans serialize as `"1"`/`"0"`. Inputs are never clamped or rounded.
+No arbitrary upper bounds are added where the slicer defines none.
+The density and expansion of the first raft layer also affect the first
+support layer. Contact distance can be ignored for soluble interfaces.
+Explicit requests record the process override group even when the value
+is unchanged; previews mark these as `explicit_override_added`.
+Other filament/printer override groups remain unchanged.
+
+`preview_3mf_changes`, `patch_3mf_settings`, `preview_editable_project` and
+`create_editable_project` share these rules. `inspect_3mf` reads all embedded
+settings; `inspect_archive_3mf` includes them in its support group.
+`slice_model` uses embedded settings with explicit filament references and
+no resolution; in spool-resolution mode pass `process_overrides` explicitly.
+`get_slice_status` compares source, result and each plate's G-code.
+
+The conservative object allowlist adds only `raft_layers`,
+`support_remove_small_overhang`, `support_expansion`,
+`support_critical_regions_only` and `support_object_first_layer_gap`.
+They are object options in the slicer's `PrintObjectConfig`, not part or plate
+overrides. Other new fields remain global in the MCP interface; object-level
+raft is not independently proven by a global G-code configuration block.
+
+### Configuration evidence and raft paths
+
+All fields above, plus `brim_type`, `brim_width` and `brim_object_gap`,
+are checked when available in a complete G-code `CONFIG_BLOCK`.
+`gcode_config` includes `project_embedded`, `result_embedded`, `matches`
+(source versus G-code), `result_matches` (source versus result), and `state`:
+
+- `verified`: source, result and G-code agree.
+- `mismatch`: available evidence differs.
+- `result_only`: result confirms the value but G-code evidence is missing.
+- `gcode_only`: G-code agrees but result-setting evidence is unavailable.
+- `unavailable`: neither result-setting nor G-code evidence is available.
+
+Missing evidence never counts as G-code verification. In embedded mode
+mismatches fail validation and missing required evidence keeps it unknown.
+Preset-mode comparisons remain informational; explicit `process_overrides`
+are separately enforced against G-code. Numbers, strings, scalar arrays and
+booleans normalize semantically. Only known percentage fields equate a
+number in percentage points with a percent-suffixed value.
+
+`get_layer_statistics`, `get_layer_preview`, `get_slice_report.path_evidence`
+and `inspect_archive_3mf` with `layer_statistics_plate` expose feature paths.
+Marker layers include support-only layers; `model_layers` counts layers with
+confirmed model extrusion. `first_model_extrusion_z_mm` uses commanded Z,
+not the layer-comment height. Unknown features now count as other paths,
+not confirmed model paths.
+
+Bambu Studio 02.08.02.61 uses `Support` and `Support interface` for raft too.
+`raft_evidence: "not_distinguishable_from_support"` leaves `raft_present`
+unknown and does not invent raft heights or raft-only length. Only explicit
+`Raft base`/`Raft interface` comments produce positive path evidence, purple
+preview paths, `explicit_raft_marker_layers`, `explicit_raft_z_mm` and
+`explicit_raft_path_mm`. These explicit-label tests are synthetic, not a claim
+that the reviewed Bambu version emits those labels. Unsupported arcs make
+lengths and first-extrusion evidence incomplete; see the returned notes.
+
 The global preview and patch tools accept typed support options including
 `enable_support`, `support_type`, `support_style`, `support_threshold_angle`,
 `support_object_xy_distance`, the top and bottom Z gap, interface layers,

@@ -185,7 +185,7 @@ func verifyProcessOverrides(config map[string]string, expected map[string]string
 			markSliceUnknown(out, fmt.Sprintf("plate %d: explicit process value %s unavailable in G-code", plate, key))
 			continue
 		}
-		if !analysis.SameConfigValue(expected[key], value) {
+		if !analysis.SameProcessConfigValue(key, expected[key], value) {
 			out.Failures = append(out.Failures, fmt.Sprintf("plate %d: G-code %s=%q, expected %q", plate, key, value, expected[key]))
 			out.State = "failed"
 		}
