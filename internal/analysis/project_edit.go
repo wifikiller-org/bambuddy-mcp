@@ -3,6 +3,7 @@ package analysis
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/wifikiller-org/bambuddy-mcp/internal/limits"
@@ -104,15 +105,57 @@ func (p *ProjectArchive) Read(name string) ([]byte, error) {
 }
 
 func (p *ProjectArchive) Verify() error {
+	return p.VerifyContext(context.Background())
+}
+
+func (p *ProjectArchive) VerifyContext(ctx context.Context) error {
 	for _, f := range p.zip.File {
 		r, err := f.Open()
 		if err != nil {
 			return err
 		}
-		n, err := io.Copy(io.Discard, io.LimitReader(r, int64(f.UncompressedSize64)+1))
+		n, err := io.Copy(io.Discard, io.LimitReader(contextReader{ctx, r}, int64(f.UncompressedSize64)+1))
 		r.Close()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil || n != int64(f.UncompressedSize64) {
 			return fmt.Errorf("invalid or corrupt 3MF member")
+		}
+	}
+	return nil
+}
+
+func (p *ProjectArchive) verifyUnchangedMeshMembers(ctx context.Context, other *ProjectArchive) error {
+	var left, right [32 << 10]byte
+	for name, original := range p.members {
+		if !strings.HasSuffix(strings.ToLower(name), ".model") || name == strings.TrimPrefix(rootModel, "/") {
+			continue
+		}
+		copy := other.members[name]
+		if copy == nil || original.CompressedSize64 != copy.CompressedSize64 ||
+			original.UncompressedSize64 != copy.UncompressedSize64 || original.Method != copy.Method || original.CRC32 != copy.CRC32 {
+			return fmt.Errorf("mesh resource %s changed", name)
+		}
+		a, err := original.OpenRaw()
+		if err != nil {
+			return fmt.Errorf("source mesh resource %s: %w", name, err)
+		}
+		b, err := copy.OpenRaw()
+		if err != nil {
+			return fmt.Errorf("edited mesh resource %s: %w", name, err)
+		}
+		for remaining := original.CompressedSize64; remaining > 0; {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			n := min(remaining, uint64(len(left)))
+			_, errA := io.ReadFull(a, left[:n])
+			_, errB := io.ReadFull(b, right[:n])
+			if errA != nil || errB != nil || !bytes.Equal(left[:n], right[:n]) {
+				return fmt.Errorf("mesh resource %s changed or could not be compared", name)
+			}
+			remaining -= n
 		}
 	}
 	return nil

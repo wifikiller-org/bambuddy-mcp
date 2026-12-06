@@ -289,9 +289,33 @@ describe XYZ rotation for orthogonal, non-mirrored transforms.
 Use `preview_instance_transform` with the exact `object_id` and `instance_id`
 and a translation in workspace millimetres, a rotation about the instance
 origin in workspace axes, or both. Rotation applies X, then Y, then Z.
+Omit rotation (or pass three exact zeros) to preserve orientation and all
+nine linear coefficients, including reflection, scaling and shear. For
+example, translate an existing instance 12 mm in X and -5 mm in Y:
+
+```json
+{"id": 140, "target": {"object_id": 26, "instance_id": 0},
+ "motion": {"translate_mm": {"x": 12, "y": -5, "z": 0}}}
+```
+
+3MF stores three rows of linear coefficients followed by `tx ty tz`; the
+reader applies row vectors (`x' = x*m00 + y*m10 + z*m20 + tx`). The delta
+is divided by the root unit's millimetre factor and added to `tx ty tz`.
+On the same plate, a plate-local delta equals the workspace delta because
+the plate origin is fixed. Preview adds `operation`, `determinant`,
+`mirrored`, `sheared`, `linear_unchanged` and `orientation_unchanged`; the
+`before` and `after` records contain both bounds and positions. Linear
+coefficients compare bit for bit, and translated bounds and dimensions
+are checked within an absolute `1e-7` mm. Singular, nonfinite and
+numerically extreme transforms remain unsupported; nonzero rotation of
+mirrored or sheared instances remains unsupported.
+
 `patch_instance_transform` takes the same input, the preview SHA-256, a
 distinct filename and the destination version folder ID. It returns the
-stored copy identity and the recorded change. Known cached plate thumbnails
+stored copy identity and the recorded change and checks the original hash
+again after the write. If the original readback fails or its hash differs,
+the error identifies the verified copy by library ID. Inspect that copy
+before retrying; do not automatically upload again. Known cached plate thumbnails
 are removed together with their metadata and package references. The
 edited project requires a fresh slice. Existing files are preserved.
 
@@ -303,8 +327,9 @@ mesh, paint, parts, modifiers and settings, and get new Bambu instance IDs,
 `identify_id` values and assemble entries. `preview_auto_arrange` and
 `patch_auto_arrange` support three modes: arranging the printable instances
 of a plate, maximizing the copies of one model, or placing a fixed count.
-They test collisions and spacing on the XY contours of the transformed
-meshes, so concave shapes can nest. They account for edge margin, exclusion
+They test collisions and spacing on conservative bounding boxes or the XY
+contours of the transformed meshes, so concave shapes can nest when the
+contour strategy is used. They account for edge margin, exclusion
 areas, brim/support allowances and a prime-tower reserve.
 
 Previews are read-only and return a plan hash. Patches require the source

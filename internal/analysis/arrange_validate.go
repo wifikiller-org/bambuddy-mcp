@@ -40,6 +40,7 @@ type ArrangeValidation struct {
 	FootprintUtilPct    float64             `json:"area_utilization_percent"`
 	BoundingBoxUtilPct  float64             `json:"bounding_box_utilization_percent"`
 	ContourResolutionMM float64             `json:"contour_resolution_mm"`
+	BoundsOnly          bool                `json:"bounding_boxes_only,omitempty"`
 }
 
 type renderShape struct {
@@ -68,7 +69,7 @@ func EvaluatePlan(ctx context.Context, data []byte, archive *ProjectArchive, pla
 			return nil, fmt.Errorf("every placement must be on plate %d", plan.PlateID)
 		}
 	}
-	edited, after, err := ApplyInstancePlan(data, archive, plan.SourceSHA256, plan.Placements)
+	edited, after, err := applyInstancePlan(ctx, data, archive, plan.SourceSHA256, plan.Placements)
 	if err != nil {
 		return nil, err
 	}
@@ -96,28 +97,51 @@ func (ev *PlanEvaluation) validate(ctx context.Context, plan ArrangePlan) error 
 	var onPlate []ProjectInstance
 	want := map[int]bool{}
 	for _, in := range ev.After.Instances {
-		if in.PlateID != nil && *in.PlateID == plan.PlateID && in.Printable {
+		if in.PlateID != nil && *in.PlateID == plan.PlateID && (in.Printable || plan.BoundingBoxes) {
 			onPlate = append(onPlate, in)
 			want[in.BuildItem] = true
 		}
 	}
-	meshes, err := instanceMeshes(ev.Edited, want)
-	if err != nil {
-		return err
-	}
 	v := ArrangeValidation{Method: "XY projection of every transformed mesh triangle, merged per " + strconv.FormatFloat(h, 'g', -1, 64) +
 		" mm band; conservative Euclidean band offsets for spacing; bounding boxes only as pre-filter", ContourResolutionMM: h,
 		Checked: []ValidatedInstance{}, Collisions: []ArrangeViolation{}, OutOfArea: []ArrangeViolation{}, Violations: []ArrangeViolation{}}
+	var meshes map[int]meshData
+	if plan.BoundingBoxes {
+		v.BoundsOnly = true
+		v.Method = "conservative band envelopes of transformed XY bounding boxes including planning allowances; utilization is a bounding-box upper bound"
+	} else if meshes, err = instanceMeshes(ctx, ev.Edited, want); err != nil {
+		return err
+	}
 	raws := make([]bandShape, len(onPlate))
 	exps := make([]bandShape, len(onPlate))
 	for i, in := range onPlate {
-		raw, err := projectBands(ctx, rotatedTriangles(meshes[in.BuildItem].v, meshes[in.BuildItem].t, origin, 0), h)
-		if err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
+		}
+		var raw bandShape
+		if plan.BoundingBoxes {
+			if !boundedXYZ(in.Bounds.Min, 1e5) || !boundedXYZ(in.Bounds.Max, 1e5) || in.Dimensions.Y/h >= maxBands-1 {
+				return errFootprintTooLarge
+			}
+			raw = boundsShape(in.Bounds, origin, h)
+		} else {
+			mesh := meshes[in.BuildItem]
+			var tris []tri2
+			tris, err = rotatedTriangles(ctx, mesh.v, mesh.t, origin, 0)
+			if err != nil {
+				return err
+			}
+			raw, err = projectBands(ctx, tris, h)
+			if err != nil {
+				return err
+			}
 		}
 		raws[i], exps[i] = raw, raw
 		if e := plan.Area.ObjectAllowanceMM[strconv.Itoa(in.ObjectID)]; e > 0 {
-			exps[i] = raw.dilate(e)
+			exps[i], err = raw.dilate(ctx, e)
+			if err != nil {
+				return err
+			}
 		}
 		p, isChecked := checked[in.InstanceIdentity]
 		ev.shapes = append(ev.shapes, renderShape{raw: raw, expanded: exps[i], planned: isChecked, index: len(v.Checked)})
@@ -141,12 +165,34 @@ func (ev *PlanEvaluation) validate(ctx context.Context, plan ArrangePlan) error 
 			v.OutOfArea = append(v.OutOfArea, violation)
 		}
 	}
-	usable := plateGrid(ArrangeArea{UsableArea: plan.Area.UsableArea}, opts)
+	usable, err := plateGrid(ctx, ArrangeArea{UsableArea: plan.Area.UsableArea}, opts)
+	if err != nil {
+		return err
+	}
+	exclusions := make([]bandShape, len(plan.Area.Exclusions))
+	for i, e := range plan.Area.Exclusions {
+		r := rectShape(e, h)
+		exclusions[i], err = r.dilate(ctx, *opts.EdgeMarginMM)
+		if err != nil {
+			return err
+		}
+	}
+	var tower bandShape
+	if t := plan.Area.PrimeTower; t != nil {
+		r := rectShape(*t, h)
+		tower, err = r.dilate(ctx, spacing)
+		if err != nil {
+			return err
+		}
+	}
 	bed := plan.Area.PrintableArea
 	var footprint, boxes float64
 	minSpacing := math.Inf(1)
 	limit := spacing + 20
 	for i, in := range onPlate {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if _, ok := checked[in.InstanceIdentity]; !ok {
 			continue
 		}
@@ -162,20 +208,14 @@ func (ev *PlanEvaluation) validate(ctx context.Context, plan ArrangePlan) error 
 		if in.Bounds.Min.Z < -layoutEpsilon || (plan.Area.PrintableHeightMM != nil && in.Bounds.Max.Z > *plan.Area.PrintableHeightMM+layoutEpsilon) {
 			add("build_height", id, nil)
 		}
-		for _, e := range plan.Area.Exclusions {
-			r := rectShape(e, h)
-			d := r.dilate(*opts.EdgeMarginMM)
-			if overlaps(&exps[i], 0, 0, &d, 0, 0) {
+		for j := range exclusions {
+			if overlaps(&exps[i], 0, 0, &exclusions[j], 0, 0) {
 				add("exclusion_area", id, nil)
 				break
 			}
 		}
-		if t := plan.Area.PrimeTower; t != nil {
-			r := rectShape(*t, h)
-			d := r.dilate(spacing)
-			if overlaps(&exps[i], 0, 0, &d, 0, 0) {
-				add("prime_tower_reserve", id, nil)
-			}
+		if plan.Area.PrimeTower != nil && overlaps(&exps[i], 0, 0, &tower, 0, 0) {
+			add("prime_tower_reserve", id, nil)
 		}
 		for j, other := range onPlate {
 			if _, both := checked[other.InstanceIdentity]; j == i || (both && j < i) {

@@ -29,7 +29,7 @@ func readEditableLayout(ctx context.Context, c *bambuddy.Client, id int) ([]byte
 	}
 	archive, err := analysis.OpenProjectArchive(data)
 	if err == nil {
-		err = archive.Verify()
+		err = archive.VerifyContext(ctx)
 	}
 	return data, archive, err
 }
@@ -39,8 +39,21 @@ func prepareInstanceTransform(data []byte, archive *analysis.ProjectArchive, in 
 	if err != nil {
 		return nil, nil, err
 	}
+	det, mirrored, shear, err := before.LinearProperties()
+	if err != nil {
+		return nil, nil, err
+	}
+	operation := "rotation"
+	if in.Motion.TranslationOnly() {
+		operation = "translation_only"
+	} else if in.Motion.Translate != nil {
+		operation = "translation_and_rotation"
+	}
+	unchanged := before.SameLinearTransform(after)
 	return map[string]any{
 		"source_sha256": digest(data), "before": before, "after": after, "requires_slicing": true,
+		"operation": operation, "mirrored": mirrored, "sheared": shear, "determinant": det,
+		"linear_unchanged": unchanged, "orientation_unchanged": unchanged,
 	}, edited, nil
 }
 
@@ -53,7 +66,7 @@ func registerInstanceLayout(s *mcp.Server, c *bambuddy.Client) {
 		layout, err := analysis.InspectProjectInstances(data, archive)
 		return nil, Output{layout}, err
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "preview_instance_transform", Description: "Preview a translation or rotation of one identified 3MF instance, with before/after bounds and the required source SHA-256.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in TransformInput) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "preview_instance_transform", Description: "Preview a translation or rotation of one identified 3MF instance, with before/after transforms, bounds and source SHA-256. Translation alone preserves mirrored and sheared affine transforms; rotation of such instances is unsupported.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in TransformInput) (*mcp.CallToolResult, Output, error) {
 		data, archive, err := readEditableLayout(ctx, c, in.ID)
 		if err != nil {
 			return nil, Output{}, err
@@ -84,6 +97,13 @@ func registerInstanceLayout(s *mcp.Server, c *bambuddy.Client) {
 		if err != nil {
 			return nil, Output{}, err
 		}
-		return nil, Output{map[string]any{"copy": stored, "change": plan}}, nil
+		source, err := c.DownloadLimited(ctx, in.ID, analysis.ArchiveLimit())
+		if err != nil {
+			return nil, Output{}, fmt.Errorf("verified copy saved as library file %v, but original file %d readback failed; inspect the saved copy before retrying: %w", stored["file_id"], in.ID, err)
+		}
+		if digest(source) != in.SourceSHA {
+			return nil, Output{}, fmt.Errorf("verified copy saved as library file %v, but original file %d hash differs on readback; inspect the saved copy before retrying", stored["file_id"], in.ID)
+		}
+		return nil, Output{map[string]any{"copy": stored, "change": plan, "original_unchanged": true}}, nil
 	})
 }

@@ -89,7 +89,13 @@ func PlanDuplication(ctx context.Context, data []byte, archive *ProjectArchive, 
 		}
 	} else {
 		out.PositionSource = "proposed_bottom_left_contour_fit"
-		a := setup.arranger(ctx)
+		if err := setup.loadMeshes(ctx, data, src); err != nil {
+			return plan, out, err
+		}
+		a, err := setup.arranger(ctx)
+		if err != nil {
+			return plan, out, err
+		}
 		for _, in := range setup.onPlate {
 			if in.Printable {
 				if err := setup.addObstacle(ctx, a, in); err != nil {

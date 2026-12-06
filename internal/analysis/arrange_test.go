@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"math"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -61,14 +65,20 @@ func TestFootprintDiscAndDilation(t *testing.T) {
 		spacing float64
 		fits    bool
 	}{{5, true}, {7, false}} {
-		d := disc.dilate(tc.spacing)
+		d, err := disc.dilate(context.Background(), tc.spacing)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if got := fitsAt(&disc, &d, 46, 0); got != tc.fits {
 			t.Fatalf("spacing %.0f: fits=%v", tc.spacing, got)
 		}
 	}
 	// Diagonal neighbours 48.1 mm apart (8.1 mm gap) clear by contour although
 	// their bounding boxes overlap; at 42.4 mm (2.4 mm gap) they do not.
-	d := disc.dilate(3)
+	d, err := disc.dilate(context.Background(), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !fitsAt(&disc, &d, 34, int(34/0.25)) || fitsAt(&disc, &d, 30, int(30/0.25)) {
 		t.Fatal("diagonal discs with bounding-box overlap should clear by contour")
 	}
@@ -92,7 +102,7 @@ func portaTag() testfixtures.ArrangeObject {
 	return testfixtures.ArrangeObject{Name: "porta tag", Parts: parts}
 }
 
-func arrangeFixture(t *testing.T, objects []testfixtures.ArrangeObject, instances []testfixtures.ArrangeInstance, plates int, settings map[string]string) ([]byte, *ProjectArchive) {
+func arrangeFixture(t testing.TB, objects []testfixtures.ArrangeObject, instances []testfixtures.ArrangeInstance, plates int, settings map[string]string) ([]byte, *ProjectArchive) {
 	t.Helper()
 	data := testfixtures.Zip(testfixtures.ArrangeProject(objects, instances, plates, settings))
 	p, err := OpenProjectArchive(data)
@@ -102,6 +112,57 @@ func arrangeFixture(t *testing.T, objects []testfixtures.ArrangeObject, instance
 	return data, p
 }
 
+func BenchmarkArrangeExisting(b *testing.B) {
+	for _, count := range []int{4, 12} {
+		for _, segments := range []int{12, 2048} {
+			for _, image := range []bool{false, true} {
+				b.Run(fmt.Sprintf("%d/%d/image=%t", count, segments, image), func(b *testing.B) {
+					objects := []testfixtures.ArrangeObject{{
+						Name: "cylinder", Parts: []testfixtures.Prism{testfixtures.Disc(0, 0, 18, segments, 10)},
+					}}
+					instances := make([]testfixtures.ArrangeInstance, count)
+					for i := range instances {
+						instances[i] = testfixtures.ArrangeInstance{X: 24, Y: 24, Plate: 3}
+					}
+					data, project := arrangeFixture(b, objects, instances, 3, nil)
+					req := AutoArrangeRequest{Mode: ModeArrangeExisting, PlateID: 3, Rotations: []float64{0, 90, 180, 270},
+						Options: ArrangeOptions{Brim: "explicit", BrimMM: ptr(8.1), Support: "explicit", SupportMarginMM: ptr(2),
+							MinSpacingMM: ptr(3), EdgeMarginMM: ptr(5), PrimeTower: "ignore", ResolutionMM: ptr(1)}}
+					b.ReportAllocs()
+					b.ResetTimer()
+					var planNS, verifyNS, renderNS int64
+					for range b.N {
+						ctx := context.Background()
+						began := time.Now()
+						result, err := PlanAutoArrange(ctx, data, project, req)
+						if err != nil || !result.Satisfied {
+							b.Fatalf("search: %+v, %v", result, err)
+						}
+						planned := time.Now()
+						ev, err := EvaluatePlan(ctx, data, project, result.Plan)
+						if err != nil || !ev.Validation.Valid {
+							b.Fatalf("validation: %v", err)
+						}
+						validated := time.Now()
+						if image {
+							if _, _, err := ev.TopViewPNG(); err != nil {
+								b.Fatal(err)
+							}
+						}
+						planNS += planned.Sub(began).Nanoseconds()
+						verifyNS += validated.Sub(planned).Nanoseconds()
+						renderNS += time.Since(validated).Nanoseconds()
+					}
+					b.ReportMetric(float64(planNS)/float64(b.N), "plan-ns/op")
+					b.ReportMetric(float64(verifyNS)/float64(b.N), "verify-ns/op")
+					if image {
+						b.ReportMetric(float64(renderNS)/float64(b.N), "png-ns/op")
+					}
+				})
+			}
+		}
+	}
+}
 func options(t *testing.T, raw string) ArrangeOptions {
 	t.Helper()
 	var o ArrangeOptions
@@ -162,6 +223,87 @@ func TestArrangementIsDeterministic(t *testing.T) {
 	hb, _ := PlanHash(b.Plan)
 	if ha != hb || a.Achieved != 6 || !a.Satisfied || a.Optimality != "requested_count_reached" {
 		t.Fatalf("non-deterministic or unsatisfied: %s %s %+v", ha, hb, a)
+	}
+}
+
+func TestMagicGiftBoxArrangement(t *testing.T) {
+	const geometryOptions = `{"brim":"explicit","brim_mm":8.1,"support":"explicit","support_margin_mm":2,"min_spacing_mm":3,"edge_margin_mm":5,"prime_tower":"ignore","resolution_mm":2}`
+	opts := options(t, geometryOptions)
+	dimensions := [][3]float64{{104.2, 104.2, 132.5}, {64.54, 64.54, 33.54}, {13.4, 13.4, 30}, {79.99, 63.8, 11.6}, {79.99, 63.8, 11.6}, {7.6, 11.5, 1.6}, {7.6, 11.5, 1.6}, {15.45, 65.91, 120}, {18.34, 121, 8.37}, {18.34, 121, 8.37}, {18.34, 121, 8.37}, {18.34, 121, 8.37}}
+	objects := []testfixtures.ArrangeObject{disc(38)}
+	instances := []testfixtures.ArrangeInstance{{X: 64, Y: 64, Plate: 1}, {X: 64, Y: 192, Plate: 1}, {X: 192, Y: 64, Plate: 1}, {X: 192, Y: 192, Plate: 1}}
+	for i, d := range dimensions {
+		objects = append(objects, testfixtures.ArrangeObject{Name: fmt.Sprintf("object-%d", i), Paint: true, Extruder: 2,
+			Parts: []testfixtures.Prism{testfixtures.Box(-d[0]/2, -d[1]/2, d[0]/2, d[1]/2, d[2])}})
+		plate := 3
+		if i != 0 && i != 1 && i != 3 && i != 4 {
+			plate = 5
+		}
+		instances = append(instances, testfixtures.ArrangeInstance{Object: i + 1, X: 128, Y: 128, Plate: plate})
+	}
+	objects = append(objects, testfixtures.ArrangeObject{Name: "box", Parts: []testfixtures.Prism{testfixtures.Box(-49.8, -49.8, 49.8, 49.8, 111)}})
+	instances = append(instances, testfixtures.ArrangeInstance{Object: len(objects) - 1, X: 70, Y: 70, Plate: 4})
+	members := testfixtures.ArrangeProject(objects, instances, 5, nil)
+	for _, object := range []int{12, 20, 24} {
+		old := fmt.Sprintf(`(<item objectid="%d"[^>]+transform=")1 0 0 -?0 1`, object)
+		members["3D/3dmodel.model"] = regexp.MustCompile(old).ReplaceAllString(members["3D/3dmodel.model"], `${1}1 -1.2246468e-16 -0 -1.2246468e-16 -1`)
+	}
+	data := testfixtures.Zip(members)
+	project, err := OpenProjectArchive(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := InspectProjectInstances(data, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[InstanceIdentity]ProjectInstance{}
+	for _, in := range source.Instances {
+		byID[in.InstanceIdentity] = in
+	}
+	for plate, count := range map[int]int{1: 4, 3: 4, 4: 1, 5: 8} {
+		t.Run(fmt.Sprint(plate), func(t *testing.T) {
+			req := AutoArrangeRequest{Mode: ModeArrangeExisting, PlateID: plate, Rotations: []float64{0}, Options: opts}
+			out, ev := runArrange(t, data, project, req)
+			again, err := PlanAutoArrange(context.Background(), data, project, req)
+			h1, _ := PlanHash(out.Plan)
+			h2, _ := PlanHash(again.Plan)
+			if err != nil || h1 != h2 || out.Achieved != count || out.Plan.NewCopies() != 0 || !out.Satisfied ||
+				len(ev.After.Instances) != len(source.Instances) || !ev.Validation.BoundsOnly {
+				t.Fatalf("result=%+v, validation=%+v err=%v", out, ev.Validation, err)
+			}
+			for _, p := range out.Plan.Placements {
+				old := byID[p.InstanceIdentity]
+				if !linearEqual(p.Transform, old.Transform) || p.Transform[11] != old.Transform[11] ||
+					(plate == 1 && p.Transform != old.Transform) ||
+					(plate == 4 && (p.PositionMM.X != 128 || p.PositionMM.Y != 128)) {
+					t.Fatalf("unexpected placement: %+v", p)
+				}
+				if out.Plan.Area.ObjectAllowanceMM[strconv.Itoa(p.ObjectID)] != 10.1 {
+					t.Fatalf("expected combined brim and support allowance")
+				}
+				if (plate == 3 || plate == 5) && p.PositionMM == *old.PlatePosition {
+					t.Fatalf("overlapping starting position retained")
+				}
+			}
+			if plate == 3 && (len(out.TranslationOnly) != 1 || out.TranslationOnly[0].ObjectID != 12) {
+				t.Fatalf("missing mirror metadata: %+v", out.TranslationOnly)
+			}
+		})
+	}
+}
+
+func TestArrangeInternalBudgetAndExternalCancellation(t *testing.T) {
+	data, p := arrangeFixture(t, []testfixtures.ArrangeObject{disc(18)}, []testfixtures.ArrangeInstance{{Plate: 1, X: 128, Y: 128}}, 1, nil)
+	req := AutoArrangeRequest{Mode: ModeArrangeExisting, PlateID: 1, SearchBudget: time.Nanosecond}
+	out, err := PlanAutoArrange(context.Background(), data, p, req)
+	if err != nil || out.Status != "time_budget_exceeded" || out.Satisfied || len(out.Plan.Placements) != 0 {
+		t.Fatalf("internal budget: out=%+v, err=%v", out, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := PlanAutoArrange(ctx, data, p, req); !errors.Is(err, context.Canceled) {
+		t.Fatalf("external cancellation: %v", err)
 	}
 }
 

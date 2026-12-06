@@ -142,7 +142,12 @@ func projectBands(ctx context.Context, tris []tri2, h float64) (bandShape, error
 		return out, errEmptyFootprint
 	}
 	minY, maxY := math.Inf(1), math.Inf(-1)
-	for _, t := range tris {
+	for i, t := range tris {
+		if i%8192 == 0 {
+			if err := ctx.Err(); err != nil {
+				return out, err
+			}
+		}
 		for _, p := range t {
 			minY, maxY = math.Min(minY, p.Y), math.Max(maxY, p.Y)
 		}
@@ -154,7 +159,7 @@ func projectBands(ctx context.Context, tris []tri2, h float64) (bandShape, error
 	out.k0 = k0
 	out.rows = make([][]span, kLast-k0+1)
 	for i, t := range tris {
-		if i%8192 == 0 {
+		if i%128 == 0 {
 			if err := ctx.Err(); err != nil {
 				return out, err
 			}
@@ -163,6 +168,11 @@ func projectBands(ctx context.Context, tris []tri2, h float64) (bandShape, error
 		a, b := bandRange(lo, hi, h)
 		a, b = max(a, k0), min(b, kLast)
 		for k := a; k <= b; k++ {
+			if k-a > 0 && (k-a)%1024 == 0 {
+				if err := ctx.Err(); err != nil {
+					return out, err
+				}
+			}
 			x0, x1, ok := slabX(t, (float64(k)-bandTolerance)*h, (float64(k+1)+bandTolerance)*h)
 			if ok {
 				row := &out.rows[k-k0]
@@ -182,13 +192,22 @@ func projectBands(ctx context.Context, tris []tri2, h float64) (bandShape, error
 // dilate returns a conservative superset of the Minkowski sum with a disk of
 // radius d: rows j are widened by sqrt(d²-g²), where g is the smallest
 // vertical gap between band i and band j.
-func (s *bandShape) dilate(d float64) bandShape {
+func (s *bandShape) dilate(ctx context.Context, d float64) (bandShape, error) {
+	if err := ctx.Err(); err != nil {
+		return bandShape{}, err
+	}
 	if d <= 0 {
-		return s.clone()
+		// Dilation callers only read these rows.
+		return *s, nil
 	}
 	K := int(math.Ceil(d / s.h))
 	out := bandShape{h: s.h, k0: s.k0 - K, rows: make([][]span, len(s.rows)+2*K), blockedOutside: s.blockedOutside}
 	for i := range out.rows {
+		if i%32 == 0 {
+			if err := ctx.Err(); err != nil {
+				return bandShape{}, err
+			}
+		}
 		k := out.k0 + i
 		var acc []span
 		for j := k - K; j <= k+K; j++ {
@@ -196,14 +215,24 @@ func (s *bandShape) dilate(d float64) bandShape {
 			if g >= d {
 				continue
 			}
+			if (j-k+K)%64 == 0 {
+				if err := ctx.Err(); err != nil {
+					return bandShape{}, err
+				}
+			}
 			r := math.Sqrt(d*d - g*g)
-			for _, v := range s.row(j) {
+			for i, v := range s.row(j) {
+				if i > 0 && i%1024 == 0 {
+					if err := ctx.Err(); err != nil {
+						return bandShape{}, err
+					}
+				}
 				acc = append(acc, span{v.A - r, v.B + r})
 			}
 		}
 		out.rows[i] = mergeSpans(acc)
 	}
-	return out
+	return out, ctx.Err()
 }
 
 func abs(v int) int {
@@ -381,18 +410,28 @@ func overlaps(a *bandShape, ax float64, am int, b *bandShape, bx float64, bm int
 
 // rotatedTriangles projects triangles relative to origin and rotates them
 // counter-clockwise about the vertical axis by degrees.
-func rotatedTriangles(v []vertex, t []triangle, origin XYZ, degrees float64) []tri2 {
+func rotatedTriangles(ctx context.Context, v []vertex, t []triangle, origin XYZ, degrees float64) ([]tri2, error) {
 	s, c := exactSinCos(degrees)
 	pts := make([]point2, len(v))
 	for i, p := range v {
+		if i%8192 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		x, y := p.X-origin.X, p.Y-origin.Y
 		pts[i] = point2{c*x - s*y, s*x + c*y}
 	}
 	out := make([]tri2, 0, len(t))
-	for _, tr := range t {
+	for i, tr := range t {
+		if i%8192 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		out = append(out, tri2{pts[tr.A], pts[tr.B], pts[tr.C]})
 	}
-	return out
+	return out, nil
 }
 
 // exactSinCos keeps quarter turns exact so 90° rotations do not introduce

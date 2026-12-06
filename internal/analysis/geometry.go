@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"context"
 	"encoding/xml"
 	"fmt"
 	"github.com/wifikiller-org/bambuddy-mcp/internal/limits"
@@ -89,12 +90,12 @@ func transform(s string) (matrix, error) {
 	}
 	f := strings.Fields(s)
 	if len(f) != 12 {
-		return m, fmt.Errorf("invalid transform")
+		return m, fmt.Errorf("invalid 3MF transform: expected 12 values, got %d", len(f))
 	}
 	for i, x := range f {
 		v, e := strconv.ParseFloat(x, 64)
 		if e != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-			return m, fmt.Errorf("invalid transform")
+			return m, fmt.Errorf("invalid 3MF transform: value %d must be a finite number", i+1)
 		}
 		m[i] = v
 	}
@@ -263,6 +264,10 @@ type expandedInstance struct {
 }
 
 func walkGeometry(data []byte, visit func(expandedInstance) error) error {
+	return walkGeometryContext(context.Background(), data, visit)
+}
+
+func walkGeometryContext(ctx context.Context, data []byte, visit func(expandedInstance) error) error {
 	zr, e := readArchive(data)
 	if e != nil {
 		return e
@@ -277,7 +282,7 @@ func walkGeometry(data []byte, visit func(expandedInstance) error) error {
 			return err
 		}
 		var m meshModel
-		if err := decodeModel(f, &m); err != nil {
+		if err := scanModelContext(ctx, f, func(d *xml.Decoder) error { return d.Decode(&m) }); err != nil {
 			return err
 		}
 		name := path.Clean("/" + f.Name)
@@ -304,6 +309,9 @@ func walkGeometry(data []byte, visit func(expandedInstance) error) error {
 	var expand func(string, instance, []matrix, int) ([]vertex, []triangle, error)
 	expanded, triangles, visited := 0, 0, 0
 	expand = func(name string, in instance, parents []matrix, depth int) ([]vertex, []triangle, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		visited++
 		if visited > 100000 || depth > 32 {
 			return nil, nil, fmt.Errorf("component nesting limit")
@@ -343,6 +351,11 @@ func walkGeometry(data []byte, visit func(expandedInstance) error) error {
 			v := append([]vertex(nil), obj.Vertices...)
 			t := append([]triangle(nil), obj.Triangles...)
 			for i, p := range v {
+				if i%8192 == 0 {
+					if err := ctx.Err(); err != nil {
+						return nil, nil, err
+					}
+				}
 				for _, a := range chain {
 					p = a.apply(p)
 				}
@@ -354,7 +367,12 @@ func walkGeometry(data []byte, visit func(expandedInstance) error) error {
 				}
 				v[i] = p
 			}
-			for _, tr := range t {
+			for i, tr := range t {
+				if i%8192 == 0 {
+					if err := ctx.Err(); err != nil {
+						return nil, nil, err
+					}
+				}
 				if tr.A < 0 || tr.B < 0 || tr.C < 0 || tr.A >= len(v) || tr.B >= len(v) || tr.C >= len(v) {
 					return nil, nil, fmt.Errorf("invalid triangle index")
 				}

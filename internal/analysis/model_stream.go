@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -21,12 +22,28 @@ func checkModelSize(f *zip.File, total *uint64) error {
 }
 
 func scanModel(f *zip.File, scan func(*xml.Decoder) error) error {
+	return scanModelContext(context.Background(), f, scan)
+}
+
+type contextReader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(p)
+}
+
+func scanModelContext(ctx context.Context, f *zip.File, scan func(*xml.Decoder) error) error {
 	r, err := f.Open()
 	if err != nil {
 		return fmt.Errorf("%s: %w", f.Name, err)
 	}
 	defer r.Close()
-	bounded := &io.LimitedReader{R: r, N: limits.Model.Value() + 1}
+	bounded := &io.LimitedReader{R: contextReader{ctx, r}, N: limits.Model.Value() + 1}
 	d := xml.NewDecoder(bounded)
 	if err = scan(d); err == nil {
 		for {

@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -42,6 +43,7 @@ type ArrangePlan struct {
 	PrinterProfile string            `json:"printer_profile,omitempty"`
 	Options        ArrangeOptions    `json:"options"`
 	Area           ArrangeArea       `json:"area"`
+	BoundingBoxes  bool              `json:"bounding_box_validation,omitempty"`
 	Placements     []PlannedInstance `json:"placements"`
 }
 
@@ -76,6 +78,9 @@ func formatTransform(m matrix) string {
 // rotateTransformZ rotates the linear part of m counter-clockwise about the
 // workspace Z axis and leaves the translation unchanged.
 func rotateTransformZ(m matrix, degrees float64) matrix {
+	if degrees == 0 {
+		return m
+	}
 	s, c := exactSinCos(degrees)
 	for i := 0; i < 9; i += 3 {
 		x, y := m[i], m[i+1]
@@ -103,6 +108,10 @@ func zOnlyChange(src, m matrix) bool {
 	}
 	if m[2] != src[2] || m[5] != src[5] || m[8] != src[8] || m[11] != src[11] || !boundedXYZ(XYZ{m[9], m[10], 0}, 1e5) {
 		return false
+	}
+	if linearEqual(src, m) {
+		_, _, _, err := (ProjectInstance{Transform: src}).LinearProperties()
+		return err == nil
 	}
 	if rotationXYZ(m) == nil {
 		return false
@@ -195,10 +204,10 @@ func validatePlanIdentities(layout InstanceLayout, placements []PlannedInstance)
 				return nil, fmt.Errorf("instance %d/%d is not on plate %d; plate moves use patch_project_plate", p.ObjectID, p.InstanceID, p.PlateID)
 			}
 		}
-		if src.Rotation == nil || src.PlateID == nil || src.PlatePosition == nil {
-			return nil, fmt.Errorf("instance %d/%d needs an unambiguous plate assignment and an unmirrored, unsheared transform", src.ObjectID, src.InstanceID)
+		if src.PlateID == nil || src.PlatePosition == nil {
+			return nil, fmt.Errorf("instance %d/%d needs an unambiguous plate assignment", src.ObjectID, src.InstanceID)
 		}
-		if !zOnlyChange(src.Transform, p.Transform) {
+		if (src.Rotation == nil && (p.CopyOf != nil || p.RotationZ != 0 || !linearEqual(src.Transform, p.Transform))) || !zOnlyChange(src.Transform, p.Transform) {
 			return nil, fmt.Errorf("planned transform for %d/%d is not a Z rotation and XY move of its source", p.ObjectID, p.InstanceID)
 		}
 	}
@@ -337,11 +346,15 @@ func maxIdentifyID(raw []byte) (int, error) {
 // Mesh resources are shared through new build items, so paint, part,
 // modifier and object settings apply unchanged to every copy.
 func ApplyInstancePlan(data []byte, archive *ProjectArchive, sourceSHA string, placements []PlannedInstance) ([]byte, InstanceLayout, error) {
+	return applyInstancePlan(context.Background(), data, archive, sourceSHA, placements)
+}
+
+func applyInstancePlan(ctx context.Context, data []byte, archive *ProjectArchive, sourceSHA string, placements []PlannedInstance) ([]byte, InstanceLayout, error) {
 	var empty InstanceLayout
 	if archive.Sliced {
 		return nil, empty, fmt.Errorf("use an unsliced project; create one with create_editable_project")
 	}
-	before, err := InspectProjectInstances(data, archive)
+	before, err := inspectProjectInstances(ctx, data, archive)
 	if err != nil {
 		return nil, empty, err
 	}
@@ -415,7 +428,7 @@ func ApplyInstancePlan(data []byte, archive *ProjectArchive, sourceSHA string, p
 	if err != nil {
 		return nil, empty, err
 	}
-	after, err := verifyInstancePlan(data, archive, edited, before, placements)
+	after, err := verifyInstancePlan(ctx, archive, edited, before, placements)
 	if err != nil {
 		return nil, empty, fmt.Errorf("planned instances could not be verified: %w", err)
 	}
@@ -488,7 +501,7 @@ func addSettingsInstances(raw []byte, sourceSHA string, copies []PlannedInstance
 	return applyLayoutEdits(raw, edits)
 }
 
-func verifyInstancePlan(source []byte, archive *ProjectArchive, edited []byte, before InstanceLayout, placements []PlannedInstance) (InstanceLayout, error) {
+func verifyInstancePlan(ctx context.Context, archive *ProjectArchive, edited []byte, before InstanceLayout, placements []PlannedInstance) (InstanceLayout, error) {
 	q, err := OpenProjectArchive(edited)
 	if err != nil {
 		return InstanceLayout{}, err
@@ -496,10 +509,10 @@ func verifyInstancePlan(source []byte, archive *ProjectArchive, edited []byte, b
 	if q.Sliced {
 		return InstanceLayout{}, fmt.Errorf("slicing artifacts present")
 	}
-	if err = q.Verify(); err != nil {
+	if err = q.VerifyContext(ctx); err != nil {
 		return InstanceLayout{}, err
 	}
-	after, err := InspectProjectInstances(edited, q)
+	after, err := inspectProjectInstances(ctx, edited, q)
 	if err != nil {
 		return after, err
 	}
@@ -536,15 +549,5 @@ func verifyInstancePlan(source []byte, archive *ProjectArchive, edited []byte, b
 			return after, fmt.Errorf("unplanned instance %d/%d changed", in.ObjectID, in.InstanceID)
 		}
 	}
-	for name := range archive.members {
-		if !strings.HasSuffix(strings.ToLower(name), ".model") || name == strings.TrimPrefix(rootModel, "/") {
-			continue
-		}
-		a, err1 := Member(source, name, 128<<20)
-		b, err2 := Member(edited, name, 128<<20)
-		if err1 != nil || err2 != nil || !bytes.Equal(a, b) {
-			return after, fmt.Errorf("mesh resource %s changed", name)
-		}
-	}
-	return after, nil
+	return after, archive.verifyUnchangedMeshMembers(ctx, q)
 }

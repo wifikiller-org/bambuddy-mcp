@@ -8,8 +8,9 @@ native projects, inventory and filament profiles.
 - Prepare and validate versioned 3MF copies, slice them and verify results.
 - Edit raft and extended support settings with three-way configuration
   evidence and G-code path analysis. See [raft workflows](docs/3mf-workflows.md#raft-and-support).
-- Duplicate instances and arrange plates by real model contours, including
-  maximum-copy nesting of concave parts.
+- Translate mirrored or sheared instances without changing their linear
+  transforms. Arrange existing instances with conservative bounding boxes or
+  nest parts by their projected contours, including maximum-copy searches.
 - Manage library files, native project records, spools and supported profiles.
 - Read printer status and print archives; reconstruct editable project copies.
 

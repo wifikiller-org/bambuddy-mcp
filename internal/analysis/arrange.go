@@ -3,8 +3,10 @@ package analysis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -33,6 +35,7 @@ type AutoArrangeRequest struct {
 	Strategy       string
 	Options        ArrangeOptions
 	PrinterProfile string
+	SearchBudget   time.Duration
 }
 
 // ArrangeCandidate summarizes one evaluated arrangement.
@@ -62,7 +65,10 @@ type ArrangeOutcome struct {
 	CapReached        bool               `json:"cap_reached"`
 	// RetainedInstances counts other printable instances of the template\'s
 	// object that stay fixed on the plate; they are part of every total.
-	RetainedInstances int `json:"retained_instances"`
+	RetainedInstances int                `json:"retained_instances"`
+	Status            string             `json:"status"`
+	PhaseMS           map[string]int64   `json:"phase_ms"`
+	TranslationOnly   []InstanceIdentity `json:"translation_only_instances,omitempty"`
 }
 
 type arrangeShape struct {
@@ -98,9 +104,9 @@ type meshData struct {
 	t []triangle
 }
 
-func instanceMeshes(data []byte, items map[int]bool) (map[int]meshData, error) {
+func instanceMeshes(ctx context.Context, data []byte, items map[int]bool) (map[int]meshData, error) {
 	out := map[int]meshData{}
-	err := walkGeometry(data, func(in expandedInstance) error {
+	err := walkGeometryContext(ctx, data, func(in expandedInstance) error {
 		if items[in.index+1] {
 			out[in.index+1] = meshData{in.vertices, in.triangles}
 		}
@@ -120,7 +126,10 @@ func rectShape(r Rect, h float64) bandShape {
 
 // plateGrid returns the occupancy grid of the usable area: everything outside
 // is blocked, and exclusion and prime tower regions are added as obstacles.
-func plateGrid(area ArrangeArea, opts ArrangeOptions) bandShape {
+func plateGrid(ctx context.Context, area ArrangeArea, opts ArrangeOptions) (bandShape, error) {
+	if err := ctx.Err(); err != nil {
+		return bandShape{}, err
+	}
 	h := *opts.ResolutionMM
 	u := area.UsableArea
 	k0 := int(math.Ceil(u.MinY/h - bandTolerance))
@@ -131,27 +140,41 @@ func plateGrid(area ArrangeArea, opts ArrangeOptions) bandShape {
 	}
 	for _, e := range area.Exclusions {
 		r := rectShape(e, h)
-		d := r.dilate(*opts.EdgeMarginMM)
+		d, err := r.dilate(ctx, *opts.EdgeMarginMM)
+		if err != nil {
+			return bandShape{}, err
+		}
 		g.add(&d, 0, 0)
 	}
 	if area.PrimeTower != nil {
 		r := rectShape(*area.PrimeTower, h)
-		d := r.dilate(*opts.MinSpacingMM)
+		d, err := r.dilate(ctx, *opts.MinSpacingMM)
+		if err != nil {
+			return bandShape{}, err
+		}
 		g.add(&d, 0, 0)
 	}
-	return g
+	return g, ctx.Err()
 }
 
 func (a *arranger) shapeFor(ctx context.Context, mesh meshData, origin XYZ, rot, allowance float64) (arrangeShape, error) {
-	raw, err := projectBands(ctx, rotatedTriangles(mesh.v, mesh.t, origin, rot), a.h)
+	tris, err := rotatedTriangles(ctx, mesh.v, mesh.t, origin, rot)
 	if err != nil {
 		return arrangeShape{}, err
 	}
-	base := raw
-	if allowance > 0 {
-		base = raw.dilate(allowance)
+	raw, err := projectBands(ctx, tris, a.h)
+	if err != nil {
+		return arrangeShape{}, err
 	}
-	s := arrangeShape{rot: rot, base: base, dilated: base.dilate(a.spacing)}
+	base, err := raw.dilate(ctx, allowance)
+	if err != nil {
+		return arrangeShape{}, err
+	}
+	dilated, err := base.dilate(ctx, a.spacing)
+	if err != nil {
+		return arrangeShape{}, err
+	}
+	s := arrangeShape{rot: rot, base: base, dilated: dilated}
 	s.minX, s.maxX, s.kMin, s.kMax, _ = base.extent()
 	return s, nil
 }
@@ -516,10 +539,11 @@ func (a *arranger) rowOrder(places []place) {
 }
 
 type candidate struct {
-	strategy string
-	places   []place
-	occ      bandShape
-	area     float64
+	strategy     string
+	places       []place
+	occ          bandShape
+	area         float64
+	keepPosition bool
 }
 
 func (a *arranger) better(c, best candidate) bool {
@@ -596,7 +620,7 @@ func prepareArrange(ctx context.Context, data []byte, archive *ProjectArchive, p
 	if archive.Sliced {
 		return nil, nil, fmt.Errorf("use an unsliced project; create one with create_editable_project")
 	}
-	layout, err := InspectProjectInstances(data, archive)
+	layout, err := inspectProjectInstances(ctx, data, archive)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -622,16 +646,13 @@ func prepareArrange(ctx context.Context, data []byte, archive *ProjectArchive, p
 		return nil, nil, fmt.Errorf("plate %d is locked", plateID)
 	}
 	setup := &arrangeSetup{layout: layout, origin: origin, opts: opts}
-	want := map[int]bool{}
 	objects := map[int]bool{}
 	if src != nil {
-		want[src.BuildItem] = true
 		objects[src.ObjectID] = true
 	}
 	for _, in := range layout.Instances {
 		if in.PlateID != nil && *in.PlateID == plateID {
 			setup.onPlate = append(setup.onPlate, in)
-			want[in.BuildItem] = true
 			objects[in.ObjectID] = true
 		}
 	}
@@ -643,14 +664,28 @@ func prepareArrange(ctx context.Context, data []byte, archive *ProjectArchive, p
 	if setup.area, err = ResolveArrangeArea(archive, opts, printerProfile, plateID, ids); err != nil {
 		return nil, nil, err
 	}
-	if setup.meshes, err = instanceMeshes(data, want); err != nil {
-		return nil, nil, err
-	}
 	return setup, src, ctx.Err()
 }
 
-func (s *arrangeSetup) arranger(ctx context.Context) *arranger {
-	return &arranger{ctx: ctx, h: *s.opts.ResolutionMM, spacing: *s.opts.MinSpacingMM, area: s.area, base: plateGrid(s.area, s.opts)}
+func (s *arrangeSetup) loadMeshes(ctx context.Context, data []byte, template *ProjectInstance) error {
+	want := map[int]bool{}
+	for _, in := range s.onPlate {
+		want[in.BuildItem] = true
+	}
+	if template != nil {
+		want[template.BuildItem] = true
+	}
+	var err error
+	s.meshes, err = instanceMeshes(ctx, data, want)
+	return err
+}
+
+func (s *arrangeSetup) arranger(ctx context.Context) (*arranger, error) {
+	grid, err := plateGrid(ctx, s.area, s.opts)
+	if err != nil {
+		return nil, err
+	}
+	return &arranger{ctx: ctx, h: *s.opts.ResolutionMM, spacing: *s.opts.MinSpacingMM, area: s.area, base: grid}, nil
 }
 
 func (s *arrangeSetup) allowance(objectID int) float64 {
@@ -688,10 +723,106 @@ func (s *arrangeSetup) planned(a *arranger, p place, id InstanceIdentity, copyOf
 		Transform: placedTransform(src, s.origin, p.x, y, rot)}
 }
 
+func boundsShape(b Bounds3D, origin XYZ, h float64) bandShape {
+	return rectShape(Rect{b.Min.X - origin.X, b.Min.Y - origin.Y, b.Max.X - origin.X, b.Max.Y - origin.Y}, h)
+}
+
+// boxArrangement tries translation-only packing before loading contour meshes.
+// The same band clearance rules are applied to supersets of the true contours.
+func (s *arrangeSetup) boxArrangement(ctx context.Context, arranged []ProjectInstance) (*arranger, candidate, error) {
+	a, err := s.arranger(ctx)
+	if err != nil {
+		return nil, candidate{}, err
+	}
+	for _, in := range s.onPlate {
+		if err := ctx.Err(); err != nil {
+			return a, candidate{}, err
+		}
+		origin := s.origin
+		if in.Printable {
+			origin = in.Position
+		}
+		// Reject oversized bounds before allocating bands. The contour path
+		// applies its own footprint limits.
+		if !boundedXYZ(in.Bounds.Min, 1e5) || !boundedXYZ(in.Bounds.Max, 1e5) ||
+			in.Dimensions.Y/a.h >= maxBands-1 {
+			return a, candidate{}, nil
+		}
+		raw := boundsShape(in.Bounds, origin, a.h)
+		base, err := raw.dilate(ctx, s.allowance(in.ObjectID))
+		if err != nil {
+			return a, candidate{}, err
+		}
+		dilated, err := base.dilate(ctx, a.spacing)
+		if err != nil {
+			return a, candidate{}, err
+		}
+		if !in.Printable {
+			a.base.add(&dilated, 0, 0)
+			continue
+		}
+		shape := arrangeShape{base: base, dilated: dilated}
+		shape.minX, shape.maxX, shape.kMin, shape.kMax, _ = base.extent()
+		a.items = append(a.items, arrangeItem{src: in, shapes: []arrangeShape{shape}})
+	}
+	if len(arranged) > 1 {
+		occ := a.base.clone()
+		current := candidate{strategy: "keep_existing", keepPosition: true}
+		for i, in := range arranged {
+			if err := ctx.Err(); err != nil {
+				return a, current, err
+			}
+			raw := boundsShape(in.Bounds, s.origin, a.h)
+			expanded, err := raw.dilate(ctx, s.allowance(in.ObjectID))
+			if err != nil {
+				return a, current, err
+			}
+			if !fitsAt(&expanded, &occ, 0, 0) {
+				break
+			}
+			dilated, err := expanded.dilate(ctx, a.spacing)
+			if err != nil {
+				return a, current, err
+			}
+			occ.add(&dilated, 0, 0)
+			current.places = append(current.places, place{item: i})
+		}
+		if len(current.places) == len(arranged) {
+			return a, current, nil
+		}
+	}
+	var best candidate
+	err = a.arrangeExisting(func(c candidate) {
+		c.area = a.boundingArea(c.places)
+		if len(best.places) == 0 || a.better(c, best) {
+			best = c
+		}
+	}, len(arranged))
+	return a, best, err
+}
+
 // PlanAutoArrange searches arrangements within the context deadline.
-func PlanAutoArrange(ctx context.Context, data []byte, archive *ProjectArchive, req AutoArrangeRequest) (ArrangeOutcome, error) {
+func PlanAutoArrange(parent context.Context, data []byte, archive *ProjectArchive, req AutoArrangeRequest) (out ArrangeOutcome, retErr error) {
 	began := time.Now()
-	out := ArrangeOutcome{AbortReason: "completed", Optimality: "heuristic", Unplaced: []InstanceIdentity{}, Alternatives: []ArrangeCandidate{}}
+	out = ArrangeOutcome{AbortReason: "completed", Optimality: "heuristic", Unplaced: []InstanceIdentity{}, Alternatives: []ArrangeCandidate{}, PhaseMS: map[string]int64{}}
+	ctx := parent
+	if req.SearchBudget > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(parent, req.SearchBudget)
+		defer cancel()
+	}
+	defer func() {
+		out.DurationMS = time.Since(began).Milliseconds()
+		if parent.Err() != nil && req.SearchBudget > 0 {
+			retErr = fmt.Errorf("arrangement request ended: %w", parent.Err())
+		} else if req.SearchBudget > 0 && ctx.Err() == context.DeadlineExceeded && (retErr == nil || errors.Is(retErr, context.DeadlineExceeded)) {
+			out.AbortReason = "time_limit"
+			if len(out.Plan.Placements) == 0 {
+				retErr = nil
+				out.Status = "time_budget_exceeded"
+			}
+		}
+	}()
 	rotations, err := validRotations(req.Rotations)
 	if err != nil {
 		return out, err
@@ -730,21 +861,30 @@ func PlanAutoArrange(ctx context.Context, data []byte, archive *ProjectArchive, 
 		return out, fmt.Errorf("arrange_existing arranges every printable instance on the plate; omit object_id and instance_id")
 	}
 	setup, src, err := prepareArrange(ctx, data, archive, plateID, req.Target, req.Options, req.PrinterProfile)
+	out.PhaseMS["preparation"] = time.Since(began).Milliseconds()
 	if err != nil {
 		return out, err
 	}
 	if src != nil && *src.PlateID != plateID {
 		return out, fmt.Errorf("the template instance is on plate %d, not plate %d", *src.PlateID, plateID)
 	}
-	a := setup.arranger(ctx)
+	var a *arranger
 	plan := ArrangePlan{Format: ArrangePlanFormat, SourceID: req.SourceID, SourceSHA256: req.SourceSHA, Mode: req.Mode, PlateID: plateID,
 		Template: req.Target, PrinterProfile: req.PrinterProfile, Options: setup.opts, Area: setup.area, Placements: []PlannedInstance{}}
+	out.Plan = plan
 	var arranged []ProjectInstance
+	var obstacles []ProjectInstance
 	for _, in := range setup.onPlate {
 		isTemplate := src != nil && in.InstanceIdentity == src.InstanceIdentity
 		if req.Mode == ModeArrangeExisting && in.Printable {
+			if _, _, _, err := in.LinearProperties(); err != nil {
+				return out, fmt.Errorf("instance %d/%d: %w", in.ObjectID, in.InstanceID, err)
+			}
 			if in.Rotation == nil {
-				return out, fmt.Errorf("instance %d/%d has a mirrored or sheared transform", in.ObjectID, in.InstanceID)
+				if !slices.Contains(rotations, 0) {
+					return out, fmt.Errorf("instance %d/%d supports only translation; include rotation 0", in.ObjectID, in.InstanceID)
+				}
+				out.TranslationOnly = append(out.TranslationOnly, in.InstanceIdentity)
 			}
 			arranged = append(arranged, in)
 			continue
@@ -753,9 +893,7 @@ func PlanAutoArrange(ctx context.Context, data []byte, archive *ProjectArchive, 
 			if src != nil && in.ObjectID == src.ObjectID && in.Printable {
 				out.RetainedInstances++
 			}
-			if err := setup.addObstacle(ctx, a, in); err != nil {
-				return out, err
-			}
+			obstacles = append(obstacles, in)
 		}
 	}
 	allRots := make([]int, len(rotations))
@@ -789,14 +927,59 @@ func PlanAutoArrange(ctx context.Context, data []byte, archive *ProjectArchive, 
 		if len(arranged) == 0 || len(arranged) > maxPlanPlacements {
 			return out, fmt.Errorf("plate %d needs 1 to %d printable instances to arrange", plateID, maxPlanPlacements)
 		}
+		out.Requested = len(arranged)
 		for _, in := range arranged {
-			item, err := setup.item(ctx, a, in, rotations)
+			out.Unplaced = append(out.Unplaced, in.InstanceIdentity)
+		}
+	}
+	if req.Mode == ModeArrangeExisting && req.Strategy == "auto" && slices.Contains(rotations, 0) {
+		start := time.Now()
+		boxes, c, boxErr := setup.boxArrangement(ctx, arranged)
+		out.PhaseMS["bounding_box_search"] = time.Since(start).Milliseconds()
+		if len(c.places) == len(arranged) || (len(c.places) > 0 && errors.Is(boxErr, context.DeadlineExceeded)) {
+			a = boxes
+			plan.BoundingBoxes = true
+			c.strategy = "bounding_box_" + c.strategy
+			consider(c)
+			err = boxErr
+		} else if boxErr != nil {
+			return out, boxErr
+		}
+	}
+	if !plan.BoundingBoxes {
+		a, err = setup.arranger(ctx)
+		if err != nil {
+			return out, err
+		}
+		start := time.Now()
+		if err := setup.loadMeshes(ctx, data, src); err != nil {
+			return out, err
+		}
+		out.PhaseMS["mesh_loading"] = time.Since(start).Milliseconds()
+		for _, in := range obstacles {
+			if err := setup.addObstacle(ctx, a, in); err != nil {
+				return out, err
+			}
+		}
+	}
+	start := time.Now()
+	if plan.BoundingBoxes {
+		// The ready conservative layout needs no contour search.
+	} else if req.Mode == ModeArrangeExisting {
+		for _, in := range arranged {
+			rots := rotations
+			if in.Rotation == nil {
+				rots = []float64{0}
+			}
+			item, err := setup.item(ctx, a, in, rots)
 			if err != nil {
 				return out, err
 			}
 			a.items = append(a.items, item)
 		}
-		err = a.arrangeExisting(consider)
+		out.PhaseMS["contours"] = time.Since(start).Milliseconds()
+		start = time.Now()
+		err = a.arrangeExisting(consider, 0)
 	} else {
 		item, err2 := setup.item(ctx, a, *src, rotations)
 		if err2 != nil {
@@ -816,27 +999,46 @@ func PlanAutoArrange(ctx context.Context, data []byte, archive *ProjectArchive, 
 			}
 			budget = min(budget, maxPlanPlacements)
 		}
+		out.PhaseMS["contours"] = time.Since(start).Milliseconds()
+		start = time.Now()
 		err = a.searchTemplate(req.Strategy, allRots, budget, consider)
+	}
+	if !plan.BoundingBoxes {
+		out.PhaseMS["contour_search"] = time.Since(start).Milliseconds()
 	}
 	if err = abort(err); err != nil {
 		return out, err
 	}
 	out.Evaluated = len(evaluated)
 	if len(evaluated) == 0 || len(best.places) == 0 {
+		if req.SearchBudget > 0 {
+			out.Status = "no_feasible_layout"
+			return out, nil
+		}
 		if out.AbortReason != "completed" {
 			return out, fmt.Errorf("no arrangement found before %s; increase max_duration_seconds or resolution_mm", out.AbortReason)
 		}
 		return out, fmt.Errorf("the selected model does not fit on the usable plate area with the requested allowances")
 	}
 	out.Strategy = best.strategy
-	places := a.recenter(best.places)
-	a.rowOrder(places)
+	places := best.places
+	if !best.keepPosition && ctx.Err() == nil {
+		places = a.recenter(places)
+	}
+	if !best.keepPosition {
+		a.rowOrder(places)
+	}
 	if req.Mode == ModeArrangeExisting {
+		out.Unplaced = out.Unplaced[:0]
 		placed := map[int]bool{}
 		for _, p := range places {
 			id := a.items[p.item].src.InstanceIdentity
 			pi := setup.planned(a, p, id, nil)
 			pi.PlateID = plateID
+			if best.keepPosition {
+				src := a.items[p.item].src
+				pi.PositionMM, pi.Transform = *src.PlatePosition, src.Transform
+			}
 			plan.Placements = append(plan.Placements, pi)
 			placed[p.item] = true
 		}
@@ -878,6 +1080,12 @@ func PlanAutoArrange(ctx context.Context, data []byte, archive *ProjectArchive, 
 		}
 	}
 	out.Satisfied = len(plan.Placements) == plan.RequestedCount
+	out.Status = "complete"
+	if !out.Satisfied {
+		out.Status = "partial"
+	} else if plan.BoundingBoxes {
+		out.Status = "complete_with_fallback"
+	}
 	out.CapReached = req.Mode != ModeArrangeExisting && len(places) == budget
 	switch {
 	case out.CapReached && req.Mode == ModeMaximizeCopies && req.MaxCount == 0:
@@ -906,11 +1114,10 @@ func PlanAutoArrange(ctx context.Context, data []byte, archive *ProjectArchive, 
 		}
 	}
 	out.Plan = plan
-	out.DurationMS = time.Since(began).Milliseconds()
 	return out, nil
 }
 
-func (a *arranger) arrangeExisting(consider func(candidate)) error {
+func (a *arranger) arrangeExisting(consider func(candidate), stopAt int) error {
 	orders := map[string][]int{}
 	n := len(a.items)
 	byArea, byDim, byID := make([]int, n), make([]int, n), make([]int, n)
@@ -929,13 +1136,18 @@ func (a *arranger) arrangeExisting(consider func(candidate)) error {
 	for _, name := range []string{"greedy_nesting_by_area", "greedy_nesting_by_size", "greedy_nesting_by_identity"} {
 		occ := a.base.clone()
 		var placed []place
-		rots := make([]int, len(a.items[0].shapes))
-		for i := range rots {
-			rots[i] = i
-		}
 		for _, item := range orders[name] {
+			if err := a.ctx.Err(); err != nil {
+				consider(candidate{strategy: name, places: placed, occ: occ})
+				return err
+			}
+			rots := make([]int, len(a.items[item].shapes))
+			for i := range rots {
+				rots[i] = i
+			}
 			p, ok, err := a.bottomLeft(&occ, item, rots, map[int]int{})
 			if err != nil {
+				consider(candidate{strategy: name, places: placed, occ: occ})
 				return err
 			}
 			if ok {
@@ -944,6 +1156,9 @@ func (a *arranger) arrangeExisting(consider func(candidate)) error {
 			}
 		}
 		consider(candidate{strategy: name, places: placed, occ: occ})
+		if stopAt > 0 && len(placed) == stopAt {
+			return nil
+		}
 	}
 	return nil
 }
@@ -1055,6 +1270,9 @@ func VerifyArrangePlan(ctx context.Context, data []byte, archive *ProjectArchive
 	if (plan.Mode == ModeArrangeExisting) != (plan.Template == nil) {
 		return fmt.Errorf("plan template does not match its mode")
 	}
+	if plan.BoundingBoxes && plan.Mode != ModeArrangeExisting {
+		return fmt.Errorf("bounding-box validation is only supported for arrange_existing")
+	}
 	setup, _, err := prepareArrange(ctx, data, archive, plan.PlateID, plan.Template, plan.Options, plan.PrinterProfile)
 	if err != nil {
 		return err
@@ -1095,7 +1313,14 @@ func VerifyArrangePlan(ctx context.Context, data []byte, archive *ProjectArchive
 		if !ok {
 			return fmt.Errorf("unknown plan source instance %d/%d", source.ObjectID, source.InstanceID)
 		}
-		if placedTransform(in, setup.origin, p.PositionMM.X, p.PositionMM.Y, p.RotationZ) != p.Transform {
+		if plan.Mode == ModeArrangeExisting && (!in.Printable || in.PlateID == nil || *in.PlateID != plan.PlateID) {
+			return fmt.Errorf("instance %d/%d is not printable on the selected plate", p.ObjectID, p.InstanceID)
+		}
+		if plan.BoundingBoxes && p.RotationZ != 0 {
+			return fmt.Errorf("bounding-box plans only allow translation")
+		}
+		unchanged := in.PlatePosition != nil && *in.PlatePosition == p.PositionMM && p.RotationZ == 0 && in.Transform == p.Transform
+		if p.PositionMM.Z != in.Position.Z-setup.origin.Z || (!unchanged && placedTransform(in, setup.origin, p.PositionMM.X, p.PositionMM.Y, p.RotationZ) != p.Transform) {
 			return fmt.Errorf("plan position, rotation and transform of %d/%d are inconsistent", p.ObjectID, p.InstanceID)
 		}
 	}

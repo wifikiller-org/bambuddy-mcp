@@ -166,11 +166,10 @@ func registerEditableProjects(s *mcp.Server, c *bambuddy.Client) {
 			uploadSource = in.SourceID
 		}
 		folder := in.FolderID
-		stored, err := saveProjectCopy(ctx, c, uploadSource, meta.Filename, in.Filename, edited, &folder)
+		copyResult, err := saveProjectCopy(ctx, c, uploadSource, meta.Filename, in.Filename, edited, &folder)
 		if err != nil {
 			return nil, Output{}, err
 		}
-		copyResult, _ := stored.(map[string]any)
 		copyResult["source"] = meta
 		after, _, err := loadSource(ctx, c, in.SourceRef)
 		switch {

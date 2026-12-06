@@ -437,6 +437,41 @@ func (c *expiringContext) Err() error {
 	return nil
 }
 
+func TestDilationDiscardsIncompleteResultOnDeadline(t *testing.T) {
+	shape := rectShape(Rect{0, 0, 100, 100}, 0.25)
+	ctx := &expiringContext{Context: context.Background(), after: 4}
+	got, err := shape.dilate(ctx, 20)
+	if err != context.DeadlineExceeded || len(got.rows) != 0 {
+		t.Fatalf("dilation returned %d rows, err=%v", len(got.rows), err)
+	}
+}
+
+func TestDeadlineKeepsPartialBoundingBoxPlan(t *testing.T) {
+	data, p := arrangeFixture(t, []testfixtures.ArrangeObject{box("rect", 30, 36)}, []testfixtures.ArrangeInstance{
+		{X: 300, Y: 190, Plate: 1}, {X: 300, Y: 190, Plate: 1}, {X: 300, Y: 190, Plate: 1},
+	}, 1, nil)
+	req := AutoArrangeRequest{Mode: ModeArrangeExisting, PlateID: 1, Rotations: []float64{0}, Options: ArrangeOptions{ResolutionMM: ptr(2)}}
+	for after := 1; after < 250; after++ {
+		out, err := PlanAutoArrange(&expiringContext{Context: context.Background(), after: after}, data, p, req)
+		if err != nil || out.AbortReason != "time_limit" || out.Achieved == 0 || out.Satisfied {
+			continue
+		}
+		if out.Status != "partial" || !out.Plan.BoundingBoxes || out.Requested != 3 ||
+			out.Plan.RequestedCount != 3 || len(out.Unplaced) != 3-out.Achieved {
+			t.Fatalf("invalid partial result: %+v", out)
+		}
+		ev, err := EvaluatePlan(context.Background(), data, p, out.Plan)
+		if err != nil || !ev.Validation.Valid {
+			t.Fatalf("partial plan was not independently validated: %+v, %v", ev, err)
+		}
+		if err := VerifyArrangePlan(context.Background(), data, p, out.Plan); err == nil {
+			t.Fatal("partial plan accepted for writing")
+		}
+		return
+	}
+	t.Fatal("no bounding-box candidate survived a simulated deadline")
+}
+
 func TestDeadlineKeepsCompletedLatticeResult(t *testing.T) {
 	data, p := arrangeFixture(t, []testfixtures.ArrangeObject{box("rect", 40, 30)}, []testfixtures.ArrangeInstance{{X: 60, Y: 60, Plate: 1}}, 1, nil)
 	req := AutoArrangeRequest{Mode: ModeMaximizeCopies, PlateID: 1, Target: first, Strategy: "grid", Rotations: []float64{0}, Options: ArrangeOptions{ResolutionMM: ptr(0.5)}}

@@ -2,11 +2,13 @@ package analysis
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"io"
 	"math"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -69,9 +71,13 @@ type InstanceLayout struct {
 }
 
 func InspectProjectInstances(data []byte, archive *ProjectArchive) (InstanceLayout, error) {
+	return inspectProjectInstances(context.Background(), data, archive)
+}
+
+func inspectProjectInstances(ctx context.Context, data []byte, archive *ProjectArchive) (InstanceLayout, error) {
 	layout := InstanceLayout{Plates: []ProjectPlate{}, Instances: []ProjectInstance{}}
 	index := map[InstanceIdentity]int{}
-	err := walkGeometry(data, func(in expandedInstance) error {
+	err := walkGeometryContext(ctx, data, func(in expandedInstance) error {
 		id := InstanceIdentity{in.item.ID, in.ordinal}
 		if prev, exists := index[id]; exists || in.path != rootModel {
 			return fmt.Errorf("unsupported or ambiguous build item identity at %d (previous index %d)", in.index+1, prev+1)
@@ -165,18 +171,55 @@ func parseCanonicalInt(raw string, min int) (int, error) {
 	return value, nil
 }
 
-func rotationXYZ(m matrix) *XYZ {
+func linearAxes(m matrix) ([3]XYZ, float64) {
 	axes := [3]XYZ{{m[0], m[1], m[2]}, {m[3], m[4], m[5]}, {m[6], m[7], m[8]}}
+	scale := 1.0
 	for i, a := range axes {
 		n := math.Hypot(math.Hypot(a.X, a.Y), a.Z)
-		if n < 1e-12 {
-			return nil
+		if n == 0 || math.IsInf(n, 0) || math.IsNaN(n) {
+			return axes, n
 		}
+		scale *= n
 		axes[i] = XYZ{a.X / n, a.Y / n, a.Z / n}
 	}
+	return axes, scale
+}
+
+func determinant(axes [3]XYZ) float64 {
 	a, b, c := axes[0], axes[1], axes[2]
-	if math.Abs(dot(a, b)) > 1e-8 || math.Abs(dot(a, c)) > 1e-8 || math.Abs(dot(b, c)) > 1e-8 ||
-		dot(XYZ{a.Y*b.Z - a.Z*b.Y, a.Z*b.X - a.X*b.Z, a.X*b.Y - a.Y*b.X}, c) < 0 {
+	return dot(XYZ{a.Y*b.Z - a.Z*b.Y, a.Z*b.X - a.X*b.Z, a.X*b.Y - a.Y*b.X}, c)
+}
+
+func sheared(axes [3]XYZ) bool {
+	a, b, c := axes[0], axes[1], axes[2]
+	return math.Abs(dot(a, b)) > 1e-8 || math.Abs(dot(a, c)) > 1e-8 || math.Abs(dot(b, c)) > 1e-8
+}
+
+func (p ProjectInstance) LinearProperties() (det float64, mirrored, shear bool, err error) {
+	axes, scale := linearAxes(p.Transform)
+	if math.IsNaN(scale) || math.IsInf(scale, 0) {
+		return 0, false, false, fmt.Errorf("numerically unsupported instance transform")
+	}
+	normalized := determinant(axes)
+	if scale == 0 || normalized == 0 {
+		return 0, false, false, fmt.Errorf("singular or numerically degenerate instance transform")
+	}
+	det = determinant([3]XYZ{{p.Transform[0], p.Transform[1], p.Transform[2]}, {p.Transform[3], p.Transform[4], p.Transform[5]}, {p.Transform[6], p.Transform[7], p.Transform[8]}})
+	if math.Abs(normalized) < 1e-12 || det == 0 || math.IsNaN(det) || math.IsInf(det, 0) {
+		return 0, false, false, fmt.Errorf("numerically unsupported near-singular or extreme instance transform")
+	}
+	return det, det < 0, sheared(axes), nil
+}
+
+func rotationXYZ(m matrix) *XYZ {
+	for i := 0; i < 9; i += 3 {
+		if math.Hypot(math.Hypot(m[i], m[i+1]), m[i+2]) < 1e-12 {
+			return nil
+		}
+	}
+	axes, _ := linearAxes(m)
+	a, b, c := axes[0], axes[1], axes[2]
+	if sheared(axes) || determinant(axes) <= 0 {
 		return nil
 	}
 	y := math.Asin(math.Max(-1, math.Min(1, -a.Z)))
@@ -232,24 +275,44 @@ type InstanceMotion struct {
 	Rotate    *XYZ `json:"rotate_xyz_degrees,omitempty" jsonschema:"Delta about the instance origin in workspace axes, applied X then Y then Z"`
 }
 
+func (motion InstanceMotion) TranslationOnly() bool {
+	return motion.Translate != nil && (motion.Rotate == nil || *motion.Rotate == (XYZ{}))
+}
+
 func (motion InstanceMotion) apply(in ProjectInstance) (matrix, error) {
 	m := in.Transform
-	if in.Rotation == nil {
-		return m, fmt.Errorf("singular, mirrored or sheared instance transform is unsupported for editing")
-	}
 	if motion.Translate == nil && motion.Rotate == nil {
 		return m, fmt.Errorf("supply translation or rotation")
+	}
+	_, mirrored, shear, err := in.LinearProperties()
+	if err != nil {
+		return m, err
+	}
+	if !motion.TranslationOnly() && in.Rotation == nil {
+		switch {
+		case mirrored:
+			return m, fmt.Errorf("rotation of a mirrored instance is unsupported")
+		case shear:
+			return m, fmt.Errorf("rotation of a sheared instance is unsupported")
+		default:
+			return m, fmt.Errorf("rotation of this numerically extreme instance is unsupported")
+		}
 	}
 	if motion.Translate != nil {
 		p := *motion.Translate
 		if !boundedXYZ(p, 1e5) {
 			return m, fmt.Errorf("translation is outside the supported finite range")
 		}
-		m[9] += p.X / in.unitScale
-		m[10] += p.Y / in.unitScale
-		m[11] += p.Z / in.unitScale
+		for i, delta := range [...]float64{p.X, p.Y, p.Z} {
+			if delta != 0 {
+				m[9+i] += delta / in.unitScale
+			}
+		}
+		if !boundedXYZ(XYZ{m[9], m[10], m[11]}, math.MaxFloat64) {
+			return m, fmt.Errorf("resulting translation is not finite")
+		}
 	}
-	if motion.Rotate != nil {
+	if motion.Rotate != nil && !motion.TranslationOnly() {
 		a := *motion.Rotate
 		if !boundedXYZ(a, 360) {
 			return m, fmt.Errorf("rotation is outside the supported finite range")
@@ -293,6 +356,8 @@ func layoutAttributeRange(tag []byte, key string) (int, int, error) {
 	return start, end, nil
 }
 
+var transformToken = regexp.MustCompile(`[^ \t\r\n]+`)
+
 func rewriteBuildTransforms(raw []byte, updates map[int]matrix) ([]byte, error) {
 	type edit struct {
 		start, end int
@@ -301,7 +366,7 @@ func rewriteBuildTransforms(raw []byte, updates map[int]matrix) ([]byte, error) 
 	changes := []edit{}
 	d := xml.NewDecoder(bytes.NewReader(raw))
 	var stack []xml.Name
-	item := 0
+	item, matched := 0, 0
 	for {
 		start := int(d.InputOffset())
 		token, err := d.Token()
@@ -323,6 +388,7 @@ func rewriteBuildTransforms(raw []byte, updates map[int]matrix) ([]byte, error) 
 			if !ok {
 				continue
 			}
+			matched++
 			fields := make([]string, len(m))
 			for i, v := range m {
 				fields[i] = strconv.FormatFloat(v, 'g', -1, 64)
@@ -333,6 +399,21 @@ func rewriteBuildTransforms(raw []byte, updates map[int]matrix) ([]byte, error) 
 			begin, finish, err := layoutAttributeRange(tag, "transform")
 			if err != nil {
 				return nil, err
+			}
+			if begin >= 0 {
+				tokens := transformToken.FindAllIndex(tag[begin:finish], -1)
+				original, err := transform(attribute(node, "transform"))
+				if err != nil {
+					return nil, err
+				}
+				if len(tokens) == len(m) && linearEqual(original, m) {
+					for i := 9; i < 12; i++ {
+						if original[i] != m[i] {
+							changes = append(changes, edit{start + begin + tokens[i][0], start + begin + tokens[i][1], fields[i]})
+						}
+					}
+					continue
+				}
 			}
 			if begin >= 0 {
 				changes = append(changes, edit{start + begin, start + finish, value})
@@ -347,7 +428,7 @@ func rewriteBuildTransforms(raw []byte, updates map[int]matrix) ([]byte, error) 
 			stack = stack[:len(stack)-1]
 		}
 	}
-	if len(changes) != len(updates) {
+	if matched != len(updates) {
 		return nil, fmt.Errorf("could not locate all build items")
 	}
 	var result bytes.Buffer
@@ -407,17 +488,56 @@ func TransformProjectInstance(data []byte, archive *ProjectArchive, id InstanceI
 	if err == nil {
 		err = p.Verify()
 	}
+	if err == nil {
+		err = archive.verifyUnchangedMeshMembers(context.Background(), p)
+	}
 	if err != nil {
 		return nil, before, after, err
 	}
-	layout, err = InspectProjectInstances(edited, p)
+	result, err := InspectProjectInstances(edited, p)
 	if err != nil {
 		return nil, before, after, err
 	}
-	for _, in := range layout.Instances {
-		if in.InstanceIdentity == id && in.Transform == m {
-			return edited, before, in, nil
+	if len(result.Instances) != len(layout.Instances) {
+		return nil, before, after, fmt.Errorf("instance count changed during transform")
+	}
+	for i, in := range result.Instances {
+		old := layout.Instances[i]
+		if old.InstanceIdentity != id {
+			if !reflect.DeepEqual(old, in) {
+				return nil, before, after, fmt.Errorf("unrelated instance %v changed", old.InstanceIdentity)
+			}
+			continue
+		}
+		if in.InstanceIdentity != id || in.BuildItem != old.BuildItem || in.Transform != m || !reflect.DeepEqual(in.PlateID, old.PlateID) {
+			return nil, before, after, fmt.Errorf("edited transform or plate could not be verified")
+		}
+		if motion.TranslationOnly() && !verifyTranslatedBounds(old, in, *motion.Translate) {
+			return nil, before, after, fmt.Errorf("translated bounds or linear transform could not be verified")
+		}
+		after = in
+	}
+	return edited, before, after, nil
+}
+
+func linearEqual(a, b matrix) bool {
+	for i := 0; i < 9; i++ {
+		if math.Float64bits(a[i]) != math.Float64bits(b[i]) {
+			return false
 		}
 	}
-	return nil, before, after, fmt.Errorf("edited transform could not be verified")
+	return true
+}
+
+func (p ProjectInstance) SameLinearTransform(other ProjectInstance) bool {
+	return linearEqual(p.Transform, other.Transform)
+}
+
+func verifyTranslatedBounds(before, after ProjectInstance, delta XYZ) bool {
+	// Absolute millimetre tolerance; larger rounding errors are not accepted.
+	const tolerance = 1e-7
+	near := func(a, b XYZ) bool { return boundedXYZ(XYZ{a.X - b.X, a.Y - b.Y, a.Z - b.Z}, tolerance) }
+	return before.SameLinearTransform(after) && near(after.Position, offset(before.Position, delta)) &&
+		near(after.Bounds.Min, offset(before.Bounds.Min, delta)) && near(after.Bounds.Max, offset(before.Bounds.Max, delta)) &&
+		near(after.Dimensions, before.Dimensions)
 }

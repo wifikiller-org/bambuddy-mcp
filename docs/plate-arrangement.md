@@ -32,8 +32,10 @@ or queue prints, never load filament and never calibrate.
    The offset widens each band by `sqrt(d² − g²)`, where `g` is the
    smallest vertical gap between bands, so it never under-estimates the
    distance.
-4. Collisions and spacing are tested between the transformed contours.
-   Bounding boxes are only a pre-filter.
+4. Contour strategies test collisions and spacing between projected
+   contours, with bounding boxes as a pre-filter. The automatic
+   `arrange_existing` fast path can instead use conservative band envelopes
+   of transformed bounding boxes without projecting triangles.
 5. The usable area is the embedded printable area minus the edge margin.
    Bed exclusion areas, extended by the edge margin, and a prime-tower
    reserve, extended by the spacing, are obstacles.
@@ -184,8 +186,8 @@ version `folder_id`. The server performs these steps:
 | `max_count` | `maximize_copies`: optional cap for the same total, 1–500. Without it, a plan stops at 512 placements. |
 | `rotations_degrees` | Allowed Z rotations relative to the current orientation, in [0, 360). Default 0, 90, 180, 270. |
 | `rotation_step_degrees` | Instead of the list: every multiple of the step, 5–180, for example 15 |
-| `strategy` | `auto` (default), `grid`, `staggered`, `alternating` or `greedy_nesting`. `arrange_existing` uses greedy nesting with three orderings. |
-| `max_duration_seconds` | Time limit, default 20, range 1–90 |
+| `strategy` | `auto` (default), `grid`, `staggered`, `alternating` or `greedy_nesting`. For `arrange_existing`, `auto` with rotation 0 first tries retaining a clear multi-instance layout, then two-dimensional greedy packing of expanded bounding boxes without rotation. If that cannot place everything, it projects the contours. Use `greedy_nesting` to bypass bounding boxes and search the contours directly. |
+| `max_duration_seconds` | Internal data preparation and search budget, default 20, range 1–90. Download, ZIP integrity verification, independent final validation and optional PNG rendering run outside this budget but still respect the request context. |
 | `reference_sliced_file_id` | Optional sliced 3MF with exactly one instance of the model. Its recorded weight gives a linear filament estimate. |
 | `include_top_view` | PNG top view, default true |
 
@@ -193,12 +195,15 @@ In `maximize_copies` and `fixed_count`, the template instance is moved to the
 first placement and new copies are added. Every other instance on the plate
 stays fixed. Other printable instances of the same object that stay fixed are
 counted as `retained_instances` and included in `count`, `max_count` and
-`instance_count`. A total that does not exceed them is refused. In `arrange_existing`, every printable instance on the plate is
-moved and rotated. Non-printable instances stay fixed.
+`instance_count`. A total that does not exceed them is refused. In
+`arrange_existing`, every printable instance on the plate is planned; some
+may be left in place. Non-printable instances stay fixed. Mirrored and
+sheared instances are listed in `search.translation_only_instances` and
+require 0 among the allowed rotations.
 
 The result reports:
 
-- `plan_sha256`, `plan`, `source_sha256`, `printer_profile`, `area_source`,
+- `plan_sha256`, `plan`, `plan_json`, `source_sha256`, `printer_profile`, `area_source`,
   `printable_area_mm`, `plate_dimensions_mm`, `usable_area_mm` and
   `usable_area_mm2`.
 - `instance_count`, `additional_copies` and `placements` (position, rotation
@@ -208,7 +213,23 @@ The result reports:
 - `collisions` and `print_area_violations`.
 - `strategy`, `alternatives`, `computation_ms`, `abort_reason`,
   `optimality` and `optimality_note`, plus `search` with all search details.
-- `warnings`, `filament_estimate` and `writable`.
+- `status`, `total_duration_ms`, `search.phase_ms`, `warnings`,
+  `filament_estimate` and `writable`. `complete_with_fallback` identifies a
+  complete conservative bounding-box result; `geometry_validation` marks
+  whether the evidence is bounding-box only. In that case the reported
+  footprint area is an upper bound and the PNG shows box envelopes.
+
+When the internal budget expires, the server reports `abort_reason:
+time_limit`. A candidate already found is validated independently before it
+can become writable; a partial placement is never writable. Without a
+candidate, the response is `time_budget_exceeded` with no plan/hash. A
+completed search without a candidate returns `no_feasible_layout`; it is
+not a proof no layout exists. A cancelled external request is an error,
+not a successful preview. Download and ZIP errors report their stage.
+The BamBuddy HTTP client has a 90 s timeout and the MCP HTTP server a 120 s
+write timeout; clients and reverse proxies can end an exchange earlier.
+`max_duration_seconds` cannot extend any of those deadlines. Phase timings
+do not include delivery to the client.
 
 The PNG is a scale drawing of the plate. It shows footprints in colour,
 brim/support allowances light, fixed instances grey, exclusion areas red and
@@ -239,8 +260,11 @@ There are two equivalent ways to call it:
   the plan and requires the identical hash, so it never silently writes a
   different arrangement. A time-limited preview may not reproduce; use the
   exact plan instead.
-- Pass the **exact `plan` object** from the preview (with `id`, the two hashes,
-  `filename` and `folder_id`, and no `mode`). The server recomputes the plan
+- Pass the **exact `plan_json` string** from the preview (with `id`, the two
+  hashes, `filename` and `folder_id`, and no `mode`). Copy the string as-is:
+  decoding and re-encoding its contents can lose a signed zero in a 3MF
+  matrix. Alternatively, pass `plan` if your client preserves numeric
+  values including signed zero. Do not pass both. The server recomputes the plan
   hash and the plate area from the current source. It checks identities,
   positions, rotations and transforms for consistency and rejects any
   modification.
@@ -327,8 +351,10 @@ predictions for the production mesh.
 - Supports, brims (especially `auto_brim`), rafts and the prime-tower size
   are reserved as estimates. Only slicing establishes them. Every result
   requires slicing and slice-report validation.
-- Rotations are about Z only. Mirrored or sheared instance transforms are
-  refused for arrangement.
+- Rotations are about Z only. Mirrored or sheared instances can be moved
+  without rotating in `arrange_existing`; they are not copy templates.
+- This tool arranges one plate at a time. It does not create another plate
+  or automatically split an overfull plate.
 - Only rectangular printable areas and rectangular exclusion areas are
   supported. Printer geometry comes from the embedded project settings.
 - The expanded 3MF limits of the existing reader apply, including 2,000,000

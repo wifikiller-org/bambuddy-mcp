@@ -46,7 +46,7 @@ type AutoArrangeInput struct {
 	Rotations          []float64 `json:"rotations_degrees,omitempty" jsonschema:"Allowed Z rotations relative to the current orientation, degrees in [0, 360). Default 0, 90, 180, 270."`
 	RotationStep       float64   `json:"rotation_step_degrees,omitempty" jsonschema:"Instead of rotations_degrees: every multiple of this step, 5–180, for example 15"`
 	Strategy           string    `json:"strategy,omitempty" jsonschema:"auto (default), grid, staggered, alternating or greedy_nesting"`
-	MaxDurationSeconds float64   `json:"max_duration_seconds,omitempty" jsonschema:"Search time limit in seconds, default 20, range 1–90"`
+	MaxDurationSeconds float64   `json:"max_duration_seconds,omitempty" jsonschema:"Internal preparation and search budget in seconds, default 20, range 1–90. Download, final validation and optional rendering are separate and still subject to the request deadline."`
 	ReferenceFileID    int       `json:"reference_sliced_file_id,omitempty" jsonschema:"Optional sliced 3MF with exactly one instance of the model; its recorded filament weight gives a linear filament estimate"`
 	IncludeTopView     *bool     `json:"include_top_view,omitempty" jsonschema:"Return a scale PNG top view of the footprints, default true"`
 	ArrangeShared
@@ -55,6 +55,7 @@ type AutoArrangeInput struct {
 type AutoArrangeWrite struct {
 	AutoArrangeInput
 	Plan      *analysis.ArrangePlan `json:"plan,omitempty" jsonschema:"Optional unmodified plan object from preview_auto_arrange. Without it, the preview arguments are recomputed and must yield the same plan hash."`
+	PlanJSON  string                `json:"plan_json,omitempty" jsonschema:"Lossless plan_json string from preview_auto_arrange. Pass it unchanged instead of plan or preview arguments."`
 	SourceSHA string                `json:"expected_source_sha256" jsonschema:"source_sha256 from the preview"`
 	PlanSHA   string                `json:"expected_plan_sha256" jsonschema:"plan_sha256 from the preview"`
 	Name      string                `json:"filename" jsonschema:"Distinct unsliced 3MF filename"`
@@ -111,8 +112,7 @@ func planAutoArrange(ctx context.Context, data []byte, p *analysis.ProjectArchiv
 	if err != nil {
 		return analysis.ArrangeOutcome{}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
+	req.SearchBudget = limit
 	return analysis.PlanAutoArrange(ctx, data, p, req)
 }
 
@@ -168,11 +168,10 @@ func writeVerifiedPlan(ctx context.Context, c *bambuddy.Client, plan analysis.Ar
 	if err != nil {
 		return nil, err
 	}
-	stored, err := saveProjectCopy(ctx, c, plan.SourceID, sourceName, name, ev.Edited, &folder)
+	saved, err := saveProjectCopy(ctx, c, plan.SourceID, sourceName, name, ev.Edited, &folder)
 	if err != nil {
 		return nil, err
 	}
-	saved := stored.(map[string]any)
 	if saved["sha256"] != digest(ev.Edited) {
 		return nil, fmt.Errorf("file %v readback hash differs from the validated result; inspect before retrying", saved["file_id"])
 	}
@@ -298,15 +297,35 @@ func registerArrange(s *mcp.Server, c *bambuddy.Client) {
 		result["duplication"], result["plan_sha256"] = outcome, in.PlanSHA
 		return nil, Output{result}, nil
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "preview_auto_arrange", Description: "Read-only contour-based plate arrangement: arrange_existing, maximize_copies or fixed_count. Uses XY projections of the transformed meshes (concave shapes nest), spacing, edge margin, exclusion areas, brim/support allowances and a prime tower reserve. Returns the plan, plan hash, counts, utilization, alternatives, timing and a scale PNG top view. Results are heuristic unless the requested count is reached.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AutoArrangeInput) (*mcp.CallToolResult, Output, error) {
-		data, p, err := readEditableLayout(ctx, c, in.ID)
+	mcp.AddTool(s, &mcp.Tool{Name: "preview_auto_arrange", Description: "Read-only arrangement: arrange_existing, maximize_copies or fixed_count. Existing instances can use a conservative bounding-box layout before contour nesting. Both use spacing, edge margin, exclusions and brim/support/prime tower allowances. Reports validation method, search status and timings; an exhausted internal budget may return a non-writable result without a plan. Optional scale PNG. Results are heuristic.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AutoArrangeInput) (*mcp.CallToolResult, Output, error) {
+		began := time.Now()
+		data, err := c.DownloadLimited(ctx, in.ID, analysis.ArchiveLimit())
 		if err != nil {
-			return nil, Output{}, err
+			return nil, Output{}, fmt.Errorf("arrangement source download: %w", err)
 		}
+		downloaded := time.Now()
+		p, err := analysis.OpenProjectArchive(data)
+		if err == nil {
+			err = p.VerifyContext(ctx)
+		}
+		if err != nil {
+			return nil, Output{}, fmt.Errorf("arrangement source ZIP verification: %w", err)
+		}
+		verified := time.Now()
 		outcome, err := planAutoArrange(ctx, data, p, in)
 		if err != nil {
 			return nil, Output{}, err
 		}
+		outcome.PhaseMS["download"] = downloaded.Sub(began).Milliseconds()
+		outcome.PhaseMS["zip_verification"] = verified.Sub(downloaded).Milliseconds()
+		if len(outcome.Plan.Placements) == 0 {
+			return nil, Output{map[string]any{
+				"mode": in.Mode, "source_id": in.ID, "plate_id": in.PlateID, "source_sha256": digest(data),
+				"search": outcome, "status": outcome.Status, "abort_reason": outcome.AbortReason, "writable": false,
+				"instance_count": 0, "placements": []analysis.PlannedInstance{}, "total_duration_ms": time.Since(began).Milliseconds(),
+			}}, nil
+		}
+		plannedAt := time.Now()
 		ev, err := evaluate(ctx, data, p, outcome.Plan)
 		if err != nil {
 			return nil, Output{}, err
@@ -315,7 +334,17 @@ func registerArrange(s *mcp.Server, c *bambuddy.Client) {
 		if err != nil {
 			return nil, Output{}, err
 		}
+		outcome.PhaseMS["validation_and_preview_summary"] = time.Since(plannedAt).Milliseconds()
+		if !ev.Validation.Valid {
+			outcome.Status = "geometry_validation_failed"
+		}
 		out["mode"], out["search"] = outcome.Plan.Mode, outcome
+		planJSON, err := json.Marshal(outcome.Plan)
+		if err != nil {
+			return nil, Output{}, err
+		}
+		out["plan_json"] = string(planJSON)
+		out["status"], out["resolution_mm"] = outcome.Status, outcome.Plan.Options.ResolutionMM
 		out["strategy"], out["alternatives"] = outcome.Strategy, outcome.Alternatives
 		out["instance_count"], out["computation_ms"], out["abort_reason"] = outcome.Achieved, outcome.DurationMS, outcome.AbortReason
 		out["optimality"], out["optimality_note"] = outcome.Optimality, outcome.OptimalityNote
@@ -330,15 +359,27 @@ func registerArrange(s *mcp.Server, c *bambuddy.Client) {
 		}
 		var result *mcp.CallToolResult
 		if ev != nil && (in.IncludeTopView == nil || *in.IncludeTopView) {
+			if err := ctx.Err(); err != nil {
+				return nil, Output{}, err
+			}
+			renderBegan := time.Now()
 			png, scale, err := ev.TopViewPNG()
 			if err != nil {
 				return nil, Output{}, err
 			}
-			out["top_view"] = map[string]any{"format": "image/png", "scale_px_per_mm": scale,
-				"note": "scale drawing of geometric footprints (dark) and brim/support allowances (light); grey instances are fixed; not a sliced layer preview"}
+			note := "scale drawing of geometric footprints (dark) and brim/support allowances (light); grey instances are fixed; not a sliced layer preview"
+			if ev.Validation.BoundsOnly {
+				note = "scale drawing of conservative bounding-box envelopes and planning allowances; not a contour drawing or sliced layer preview"
+			}
+			out["top_view"] = map[string]any{"format": "image/png", "scale_px_per_mm": scale, "note": note}
 			summary, _ := json.Marshal(map[string]any{"plan_sha256": out["plan_sha256"], "instance_count": outcome.Achieved, "strategy": outcome.Strategy, "writable": out["writable"]})
 			result = &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(summary)}, &mcp.ImageContent{Data: png, MIMEType: "image/png"}}}
+			outcome.PhaseMS["render"] = time.Since(renderBegan).Milliseconds()
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, Output{}, err
+		}
+		out["total_duration_ms"] = time.Since(began).Milliseconds()
 		return result, Output{out}, nil
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "patch_auto_arrange", Description: "Save a previewed arrangement as a distinct unsliced 3MF in an exact version folder. Takes the exact plan or recomputes the preview arguments; either way the plan hash and source hash must match. Creates required copies, sets positions and rotations, refuses collisions and area violations, and verifies stored instances and the unchanged source by readback. No automatic retries.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(bool)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AutoArrangeWrite) (*mcp.CallToolResult, Output, error) {
@@ -353,11 +394,18 @@ func registerArrange(s *mcp.Server, c *bambuddy.Client) {
 			return nil, Output{}, fmt.Errorf("source hash differs; preview again")
 		}
 		var plan analysis.ArrangePlan
-		if in.Plan != nil {
+		if in.Plan != nil || in.PlanJSON != "" {
 			if in.Mode != "" {
 				return nil, Output{}, fmt.Errorf("supply either plan or the preview arguments, not both")
 			}
-			plan = *in.Plan
+			if in.Plan != nil && in.PlanJSON != "" {
+				return nil, Output{}, fmt.Errorf("supply only one of plan and plan_json")
+			}
+			if in.Plan != nil {
+				plan = *in.Plan
+			} else if err := json.Unmarshal([]byte(in.PlanJSON), &plan); err != nil {
+				return nil, Output{}, fmt.Errorf("invalid plan_json: %w", err)
+			}
 			if err := analysis.VerifyArrangePlan(ctx, data, p, plan); err != nil {
 				return nil, Output{}, err
 			}
@@ -365,6 +413,9 @@ func registerArrange(s *mcp.Server, c *bambuddy.Client) {
 			outcome, err := planAutoArrange(ctx, data, p, in.AutoArrangeInput)
 			if err != nil {
 				return nil, Output{}, err
+			}
+			if !outcome.Satisfied {
+				return nil, Output{}, fmt.Errorf("arrangement is incomplete (%s); preview again", outcome.Status)
 			}
 			plan = outcome.Plan
 		}

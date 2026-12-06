@@ -137,10 +137,12 @@ func TestUnitlessChildDefaultsToMillimetres(t *testing.T) {
 
 func TestMCPInstanceTransformWrite(t *testing.T) {
 	testMCPLayoutWrite(t, "preview_instance_transform", "patch_instance_transform", map[string]any{
-		"id": 1, "target": analysis.InstanceIdentity{ObjectID: 2},
-		"motion": analysis.InstanceMotion{Translate: &analysis.XYZ{X: 10}},
+		"id": 1, "target": analysis.InstanceIdentity{ObjectID: 26},
+		"motion": analysis.InstanceMotion{Translate: &analysis.XYZ{X: 72 - 211.076158, Y: 200 - 162.820051}, Rotate: &analysis.XYZ{}},
 	})
 }
+
+const mirroredLinear = "1 -1.2246468e-16 -0 -1.2246468e-16 -1 0 0 0 1"
 
 func testMCPLayoutWrite(t *testing.T, previewTool, patchTool string, input map[string]any) {
 	t.Helper()
@@ -149,16 +151,29 @@ func testMCPLayoutWrite(t *testing.T, previewTool, patchTool string, input map[s
 		folder               any
 		stale, deny, corrupt bool
 		posts, downloads     int32
+		originalReadback     string
 	}{
-		{"verified", 7, false, false, false, 1, 1},
-		{"stale", 7, true, false, false, 0, 0},
-		{"missing folder", nil, false, false, false, 0, 0},
-		{"invalid folder", 0, false, false, false, 0, 0},
-		{"upload denied", 7, false, true, false, 1, 0},
-		{"mismatched bytes", 7, false, false, true, 1, 1},
+		{"verified", 7, false, false, false, 1, 1, ""},
+		{"stale", 7, true, false, false, 0, 0, ""},
+		{"missing folder", nil, false, false, false, 0, 0, ""},
+		{"invalid folder", 0, false, false, false, 0, 0, ""},
+		{"upload denied", 7, false, true, false, 1, 0, ""},
+		{"mismatched bytes", 7, false, false, true, 1, 1, ""},
+		{"original readback failed", 7, false, false, false, 1, 1, "readback failed"},
+		{"original readback changed", 7, false, false, false, 1, 1, "hash differs on readback"},
 	} {
+		if tc.originalReadback != "" && patchTool != "patch_instance_transform" {
+			continue
+		}
 		t.Run(tc.name, func(t *testing.T) {
 			original := layoutFixture(t, nil)
+			if previewTool == "preview_instance_transform" {
+				original = layoutFixture(t, map[string]string{
+					"3D/3dmodel.model": strings.ReplaceAll(strings.Replace(rootLayoutModel, "1 0 0 0 1 0 0 0 1 15 20 1",
+						mirroredLinear+" 211.076158 162.820051 5.80011129", 1), `id="2"`, `id="26"`),
+					analysis.ModelSettingsMember: strings.ReplaceAll(strings.ReplaceAll(modelLayoutSettings, `id="2"`, `id="26"`), `key="object_id" value="2"`, `key="object_id" value="26"`),
+				})
+			}
 			var posts, downloads atomic.Int32
 			var stored atomic.Value
 			mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -166,6 +181,16 @@ func testMCPLayoutWrite(t *testing.T, previewTool, patchTool string, input map[s
 				case "GET /api/v1/library/files/1":
 					fmt.Fprint(w, `{"id":1,"filename":"original.3mf","folder_id":4}`)
 				case "GET /api/v1/library/files/1/download":
+					if downloads.Load() > 0 {
+						switch tc.originalReadback {
+						case "readback failed":
+							http.Error(w, "unavailable", http.StatusServiceUnavailable)
+							return
+						case "hash differs on readback":
+							w.Write([]byte("changed source"))
+							return
+						}
+					}
 					w.Write(original)
 				case "GET /api/v1/library/folders/7":
 					fmt.Fprint(w, `{"id":7,"name":"Version","parent_id":4,"is_external":false}`)
@@ -231,10 +256,28 @@ func testMCPLayoutWrite(t *testing.T, previewTool, patchTool string, input map[s
 			if posts.Load() != tc.posts || downloads.Load() != tc.downloads {
 				t.Fatalf("posts=%d downloads=%d", posts.Load(), downloads.Load())
 			}
+			if tc.originalReadback != "" {
+				message := errorText(result)
+				if !strings.Contains(message, "library file 2") || !strings.Contains(message, tc.originalReadback) ||
+					!strings.Contains(message, "inspect the saved copy before retrying") {
+					t.Fatalf("error does not identify the saved copy or recovery step: %s", message)
+				}
+			}
 			if success {
-				copy := result.StructuredContent.(map[string]any)["data"].(map[string]any)["copy"].(map[string]any)
+				payload := result.StructuredContent.(map[string]any)["data"].(map[string]any)
+				copy := payload["copy"].(map[string]any)
 				if copy["verified"] != true || copy["sha256"] != digest(stored.Load().([]byte)) || copy["file_id"] != float64(2) || copy["folder_id"] != float64(7) {
 					t.Fatalf("copy: %v", copy)
+				}
+				if previewTool == "preview_instance_transform" {
+					change := payload["change"].(map[string]any)
+					if change["mirrored"] != true || change["linear_unchanged"] != true || change["determinant"].(float64) >= 0 {
+						t.Fatalf("change: %v", change)
+					}
+					raw, err := analysis.Member(stored.Load().([]byte), "3D/3dmodel.model", 1<<20)
+					if err != nil || !strings.Contains(string(raw), mirroredLinear+" 72 200 5.80011129") {
+						t.Fatalf("stored transform: %s (%v)", raw, err)
+					}
 				}
 			}
 		})

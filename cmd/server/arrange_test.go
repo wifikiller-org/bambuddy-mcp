@@ -245,6 +245,41 @@ func TestMCPAutoArrange(t *testing.T) {
 	}
 }
 
+func TestMCPAutoArrangeLosslessPlanPreservesSignedZero(t *testing.T) {
+	const linear = `1 0 -0 0 -1 0 0 0 1`
+	members := testfixtures.ArrangeProject([]testfixtures.ArrangeObject{{Name: "box", Parts: []testfixtures.Prism{testfixtures.Box(-10, -10, 10, 10, 10)}}},
+		[]testfixtures.ArrangeInstance{{X: 80, Y: 80, Plate: 1}}, 1, nil)
+	members["3D/3dmodel.model"] = strings.Replace(members["3D/3dmodel.model"], `transform="1 0 0 -0 1 0 0 0 1 80 80 0"`,
+		`transform="`+linear+` 80 80 0"`, 1)
+	mock := &arrangeMock{source: testfixtures.Zip(members)}
+	server := mock.serve(t)
+	defer server.Close()
+	client := reviewMCPSession(t, newMCPServer(bambuddy.New(server.URL, "test")))
+	preview, failed := callData(t, client, "preview_auto_arrange", map[string]any{"id": 73, "plate_id": 1,
+		"mode": "arrange_existing", "rotations_degrees": []int{0}, "include_top_view": false})
+	if preview == nil || preview["writable"] != true {
+		t.Fatalf("preview: %v, %s", preview, errorText(failed))
+	}
+	raw := preview["plan_json"].(string)
+	if !strings.Contains(raw, `[1,0,-0,0,-1,0,0,0,1,`) {
+		t.Fatalf("negative zero missing in plan_json: %s", raw)
+	}
+	tampered := strings.Replace(raw, `[1,0,-0,`, `[1,0,0,`, 1)
+	write := map[string]any{"id": 73, "plan_json": tampered, "expected_source_sha256": preview["source_sha256"],
+		"expected_plan_sha256": preview["plan_sha256"], "filename": "mirror-centred.3mf", "folder_id": 30}
+	if result, _ := callData(t, client, "patch_auto_arrange", write); result != nil || mock.posts.Load() != 0 {
+		t.Fatal("accepted a plan with the signed zero lost")
+	}
+	write["plan_json"] = raw
+	if result, failed := callData(t, client, "patch_auto_arrange", write); result == nil || mock.posts.Load() != 1 {
+		t.Fatalf("lossless plan rejected: %s", errorText(failed))
+	}
+	root, err := analysis.Member(mock.stored.Load().([]byte), "3D/3dmodel.model", 1<<20)
+	if err != nil || !strings.Contains(string(root), `transform="`+linear+` 128 128 0"`) {
+		t.Fatalf("stored transform: %s, %v", root, err)
+	}
+}
+
 func TestMCPAutoArrangeReportsPlateTotal(t *testing.T) {
 	mock := &arrangeMock{source: arrangeSourceWith([]testfixtures.ArrangeInstance{{X: 60, Y: 60, Plate: 1}, {X: 190, Y: 190, Plate: 1}})}
 	server := mock.serve(t)

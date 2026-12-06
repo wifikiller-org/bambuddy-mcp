@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.21.0
+
+[Release notes and operator acceptance](docs/releases/release-0.21.0.md).
+
+- Preserve the exact linear matrix of a translated 3MF instance, including
+  mirrored and non-singular sheared transforms. Verify translated bounds, the
+  stored copy and the unchanged source.
+- For `arrange_existing`, try a conservative translation-only layout before
+  contour nesting. Keep an already clear layout when possible and report when
+  mirrored or sheared instances are restricted to translation.
+- Report search phase durations and controlled internal-budget outcomes.
+  Incomplete or geometrically invalid plans remain non-writable.
+- No new tools, migration or configuration. The catalog remains at 126 tools.
+
 ## 0.20.0
 
 [Release notes and acceptance](docs/releases/release-0.20.0.md).

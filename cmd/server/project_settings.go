@@ -156,7 +156,7 @@ func validCopyName(sourceName, name string) error {
 	return nil
 }
 
-func saveProjectCopy(ctx context.Context, c *bambuddy.Client, sourceID int, sourceName, name string, edited []byte, folder *int) (any, error) {
+func saveProjectCopy(ctx context.Context, c *bambuddy.Client, sourceID int, sourceName, name string, edited []byte, folder *int) (map[string]any, error) {
 	if err := validCopyName(sourceName, name); err != nil {
 		return nil, err
 	}
