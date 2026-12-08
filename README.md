@@ -13,6 +13,9 @@ native projects, inventory and filament profiles.
   nest parts by their projected contours, including maximum-copy searches.
 - Manage library files, native project records, spools and supported profiles.
 - Read printer status and print archives; reconstruct editable project copies.
+- Inspect printer SD/external storage and review blocked cleanup dry-runs.
+  [Storage inspection](docs/printer-storage.md) explains why deletion is
+  unsupported until upstream safety guarantees exist.
 
 **No print control:** starting, stopping, cancelling, pausing, resuming or
 queueing prints, filament load/unload and printer calibration are out of scope.
@@ -57,6 +60,7 @@ is off by default; all other workflows keep using the existing API key.
 | Spools, weighing and suppliers | [Inventory](docs/inventory.md) |
 | Filament presets, spool resolution and AMS checks | [Filament management](docs/filament-management.md) |
 | Archives and editable reconstruction | [Archive workflows](docs/archive-reprint.md) |
+| Printer SD storage inspection and cleanup limitations | [Printer storage](docs/printer-storage.md) |
 | API limitations and required upstream changes | [Upstream API](docs/upstream-api.md) |
 
 ## Releases

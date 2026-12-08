@@ -245,8 +245,13 @@ func registerStatus(s *mcp.Server, c *bambuddy.Client, journalEnabled bool) {
 			"read_probes":             map[string]any{"printers": printerRead, "slicer_catalog": presets},
 			"local_preset_management": probeLocalPresetManagement(ctx, c),
 			"library_management":      libraryCapabilities(ctx, c, version.Version, api, journalEnabled),
-			"slicer":                  probeSlicer(ctx, c, catalog),
-			"permission_evidence":     "Read probes only; write permissions are unverified"}}, nil
+			"printer_storage": map[string]any{
+				"inspection": "per_printer_read_probe_required", "filesystem_capacity": "unavailable",
+				"cleanup_execution": "unsupported", "direct_printer_connection": false,
+				"reason": "No verified file provenance, reliable retention timestamps, fresh status or atomic active/pending-job deletion guard.",
+			},
+			"slicer":              probeSlicer(ctx, c, catalog),
+			"permission_evidence": "Read probes only; write permissions are unverified"}}, nil
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "get_printer_status", Description: "Read current job, progress, temperatures, nozzle, AMS and external tray from BamBuddy for a printer ID. Offline responses omit live values. Missing hardware values are unknown.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AMSPrinter) (*mcp.CallToolResult, Output, error) {
 		v, err := readPrinterStatus(ctx, c, in.PrinterID)

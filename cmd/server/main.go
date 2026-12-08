@@ -272,6 +272,7 @@ func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
 	registerSpoolResolution(s, c)
 	registerAMS(s, c)
 	registerStatus(s, c, gate.statePath != "")
+	registerPrinterStorage(s, c)
 	registerExport(s, c)
 	registerProjectSettings(s, c)
 	registerNativeProjects(s, c)

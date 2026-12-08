@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- Add `get_printer_storage`, `list_printer_files`, `analyze_printer_storage`
+  and `cleanup_printer_storage` (blocked dry-run only), using BamBuddy's existing
+  printer file/storage GET routes. The catalog now contains 134 tools.
+- Separate upstream listed-file byte sums from actual filesystem allocation.
+  Total/used capacity, utilization and verified SD availability stay null;
+  free bytes are reported only when BamBuddy returns its parsed AVBL value.
+- Bound scans, validate paths and retention inputs, protect every file, and
+  provide printer-bound, expiring, single-attempt cleanup plan IDs.
+  Execution always returns an explicit error: upstream cannot prove file
+  provenance, reliable retention times, fresh state and atomic job exclusion.
+- No version bump, new credentials, direct FTPS client, printer actions,
+  storage writes, migration or deployment. See [limitations and acceptance
+  checks](docs/printer-storage.md). Issue #51 remains open.
+
 ## 0.22.0
 
 [Release notes and operator acceptance](docs/releases/release-0.22.0.md).

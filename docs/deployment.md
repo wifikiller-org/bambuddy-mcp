@@ -29,6 +29,26 @@ review auth, test actual API with restricted key, verify preset discovery,
 job concurrency across restarts and file transfer compatibility. The guard admits one outstanding MCP slice job. For restart recovery, configure the persistent slice journal described below.
 No automated Portainer deploy until these checks pass.
 
+### Printer storage inspection
+
+The [storage tools](printer-storage.md) reuse `BAMBUDDY_URL` and the same API key;
+no direct printer network access, Access Code, FTPS password, environment
+variable, volume or migration is added. BamBuddy itself must reach the printer.
+On the reviewed BamBuddy 1.3.2 contract, printer identity/status/storage GETs
+require Read Status (`can_read_status`). File listing uses `printers:files`,
+mapped upstream to Control Printer (`can_control_printer`), even for GET.
+The MCP tools never invoke printer control, but do not bypass that permission
+gate. Do not silently broaden the production key: a denied listing is a
+supported result. A narrowly scoped read-only file permission is an upstream
+improvement.
+
+After normal review/merge/image publication, an operator can update the existing
+MCP image and refresh the client catalog (134 tools). Test read-only inspection
+on the exact A1 firmware before relying on its results. Cleanup stays blocked
+regardless of permissions. Plans are per server process, expire after 15 minutes
+and disappear on restart; replicas do not share them. No production deployment
+or destructive acceptance is part of this implementation.
+
 For MCP 0.8.0, merge the preset preflight, spool resolution, and AMS changes in
 that order. Retarget each dependent pull request to main after its predecessor
 merges, and verify its diff before merging if the repository uses squash merges.

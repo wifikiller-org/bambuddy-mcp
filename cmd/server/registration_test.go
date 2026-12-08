@@ -41,6 +41,7 @@ func TestProductionToolAllowlist(t *testing.T) {
 	defer session.Close()
 	want := strings.Fields(`
  preview_filament_profile_attachment preview_ams_assignment preview_model_settings_changes patch_model_settings validate_3mf preview_3mf_changes patch_3mf_settings export_3mf get_server_info get_printer_status get_printer_configuration
+ get_printer_storage list_printer_files analyze_printer_storage cleanup_printer_storage
  assign_spool_k_profile compare_job_report compare_model_settings compare_settings
  create_folder create_spool delete_file delete_folder get_layer_preview get_layer_statistics
  get_standard_filament_profile clone_filament_profile patch_local_filament_profile delete_local_filament_profile
@@ -87,5 +88,9 @@ func TestProductionToolAllowlist(t *testing.T) {
 	count := info.StructuredContent.(map[string]any)["data"].(map[string]any)["tool_count"]
 	if count != float64(len(want)) {
 		t.Fatalf("get_server_info reports %v tools, %d registered", count, len(want))
+	}
+	storage := info.StructuredContent.(map[string]any)["data"].(map[string]any)["printer_storage"].(map[string]any)
+	if storage["cleanup_execution"] != "unsupported" || storage["direct_printer_connection"] != false {
+		t.Fatalf("unsafe storage capabilities: %v", storage)
 	}
 }

@@ -1,6 +1,6 @@
 # MCP tools
 
-The 0.22.0 server registers 130 tools. `get_server_info` reports the exact
+The development server registers 134 tools (0.22.0 released 130). `get_server_info` reports the exact
 runtime list and count, local-preset read evidence and configured write mode.
 It does not log in or attempt writes; write permissions remain `unverified`.
 
@@ -19,6 +19,10 @@ It does not log in or attempt writes; write permissions remain `unverified`.
 - `get_plate_preview`
 - `get_printer_configuration`
 - `get_printer_status`
+- `get_printer_storage`
+- `list_printer_files`
+- `analyze_printer_storage`
+- `cleanup_printer_storage` (blocked dry-run only; execution unsupported)
 - `get_server_info`
 - `get_slice_report`
 - `get_slice_status`
@@ -75,6 +79,17 @@ It does not log in or attempt writes; write permissions remain `unverified`.
 
 See [managed library operations](library-folders.md#renames-and-cleanup)
 for tool arguments, dry-run examples, named output and capability states.
+
+## Printer SD / external storage
+
+See [printer storage](printer-storage.md) for all parameters, output semantics,
+the complete review/authorization example and verified upstream dependencies.
+All four tools use the existing BamBuddy API key. The first three are read-only.
+Cleanup defaults to a read-only, empty, blocked plan; `execute: true` always
+returns an MCP error with `data.error.code`, never a successful cleanup.
+The server has no printer-file DELETE transport or enabled deletion allowlist.
+`get_server_info.printer_storage` reports this limitation without contacting
+the printer. No firmware/model is certified for destructive execution.
 
 ## Manual spool weighing
 
