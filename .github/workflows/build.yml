@@ -16,6 +16,8 @@ jobs:
           go-version: '1.25'
           cache: false
       - run: go mod tidy && git diff --exit-code -- go.mod go.sum
+      - name: Install FFmpeg for bounded camera fixture tests
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Prepare dependency lock and formatted source
         run: |
           gofmt -w cmd internal

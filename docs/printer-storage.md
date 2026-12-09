@@ -227,7 +227,7 @@ bounded recursion, pagination/sorting, classification/protection, age/count
 boundaries and timestamp ties, empty dry-runs, plan identity/expiry/reuse/
 printer binding, cancellation and concurrent authorization refusal.
 MCP in-memory integration validates input schemas, structured results/errors,
-the workflow and production catalog (134 tools).
+the workflow and production catalog (138 tools in 0.23.0).
 
 Checks run for this change:
 
