@@ -40,6 +40,7 @@ func TestProductionToolAllowlist(t *testing.T) {
 	}
 	defer session.Close()
 	want := strings.Fields(`
+ list_cameras get_camera_status get_camera_snapshot analyze_camera_image
  preview_filament_profile_attachment preview_ams_assignment preview_model_settings_changes patch_model_settings validate_3mf preview_3mf_changes patch_3mf_settings export_3mf get_server_info get_printer_status get_printer_configuration
  get_printer_storage list_printer_files analyze_printer_storage cleanup_printer_storage
  assign_spool_k_profile compare_job_report compare_model_settings compare_settings

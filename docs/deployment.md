@@ -29,6 +29,20 @@ review auth, test actual API with restricted key, verify preset discovery,
 job concurrency across restarts and file transfer compatibility. The guard admits one outstanding MCP slice job. For restart recovery, configure the persistent slice journal described below.
 No automated Portainer deploy until these checks pass.
 
+### Read-only cameras
+
+The [camera tools](cameras.md) use the existing `/mcp` endpoint, shared
+BamBuddy API key and ChatGPT tunnel. Native capture requires applicable
+printer/camera/settings read permissions and verifiable disabled native
+light automation; MCP never changes settings. Optional `MCP_CAMERAS_FILE`
+points to a private, read-only-mounted JSON camera registry with literal
+private LAN RTSP addresses instead of `.local` names. No new public endpoint,
+tunnel or recording service is added. The 0.23.0 non-root Debian slim image
+includes FFmpeg for bounded fallback capture; preserve UID/GID 65532 and
+the existing journal volume. See [configuration and pending end-to-end
+acceptance](cameras.md#acceptance-and-station-coordination) before any
+separately authorized deployment.
+
 ### Printer storage inspection
 
 The [storage tools](printer-storage.md) reuse `BAMBUDDY_URL` and the same API key;
@@ -43,7 +57,7 @@ supported result. A narrowly scoped read-only file permission is an upstream
 improvement.
 
 After normal review/merge/image publication, an operator can update the existing
-MCP image and refresh the client catalog (134 tools). Test read-only inspection
+MCP image and refresh the client catalog (138 tools). Test read-only inspection
 on the exact A1 firmware before relying on its results. Cleanup stays blocked
 regardless of permissions. Plans are per server process, expire after 15 minutes
 and disappear on restart; replicas do not share them. No production deployment

@@ -1,6 +1,6 @@
 # MCP tools
 
-The development server registers 134 tools (0.22.0 released 130). `get_server_info` reports the exact
+Version 0.23.0 registers 138 tools. `get_server_info` reports the exact
 runtime list and count, local-preset read evidence and configured write mode.
 It does not log in or attempt writes; write permissions remain `unverified`.
 
@@ -20,6 +20,10 @@ It does not log in or attempt writes; write permissions remain `unverified`.
 - `get_printer_configuration`
 - `get_printer_status`
 - `get_printer_storage`
+- `list_cameras`
+- `get_camera_status`
+- `get_camera_snapshot`
+- `analyze_camera_image`
 - `list_printer_files`
 - `analyze_printer_storage`
 - `cleanup_printer_storage` (blocked dry-run only; execution unsupported)

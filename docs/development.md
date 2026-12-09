@@ -20,6 +20,9 @@ go build -o /tmp/bambuddy-mcp ./cmd/server
 
 Tests use fixtures and mock servers; live acceptance procedures are recorded
 separately in the [release notes](releases/README.md).
+Camera RTSP/reference tests use a local FFmpeg executable and synthetic/mock
+streams only, skipping explicitly if it is absent. CI and the production
+image install FFmpeg; native-only local operation does not require it.
 
 ## Run locally
 

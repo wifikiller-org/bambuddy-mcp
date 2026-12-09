@@ -15,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/wifikiller-org/bambuddy-mcp/internal/analysis"
 	"github.com/wifikiller-org/bambuddy-mcp/internal/bambuddy"
+	"github.com/wifikiller-org/bambuddy-mcp/internal/camera"
 )
 
 type ID struct {
@@ -71,7 +72,11 @@ func main() {
 	if e != nil {
 		log.Fatal(e)
 	}
-	s := newMCPServerWithGate(c, gate)
+	cameras, err := camera.LoadConfig(os.Getenv("MCP_CAMERAS_FILE"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	s := newMCPServerWithCameras(c, gate, cameras)
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", handler)
@@ -96,7 +101,12 @@ func newMCPServer(c *bambuddy.Client) *mcp.Server {
 }
 
 func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
+	return newMCPServerWithCameras(c, gate, nil)
+}
+
+func newMCPServerWithCameras(c *bambuddy.Client, gate *sliceGate, cameras []camera.Config) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "bambuddy-mcp", Version: serverVersion()}, nil)
+	registerCameras(s, newCameraService(c, cameras))
 	registerLibrary(s, c)
 	mcp.AddTool(s, &mcp.Tool{Name: "list_profiles", Description: "List available slicer presets; optional exact printer ID filter; use local or standard references for slice_model"}, func(ctx context.Context, _ *mcp.CallToolRequest, in ProfileFilter) (*mcp.CallToolResult, Output, error) {
 		v, e := c.JSON(ctx, "GET", "/slicer/presets", nil)

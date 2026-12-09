@@ -2,9 +2,31 @@
 
 ## Unreleased
 
+## 0.23.0
+
+[Release notes and camera acceptance](docs/releases/release-0.23.0.md).
+
+- Add read-only `list_cameras`, `get_camera_status`, `get_camera_snapshot`
+  and `analyze_camera_image`, native MCP JPEG/PNG Image Content and exact
+  same-delivered-frame ROI/histogram/quality metrics. The catalog contains
+  138 tools, including previously unreleased storage inspection.
+- Prefer native BamBuddy snapshots with shared API-key view authorization
+  and a fail-closed chamber-light guard. Optional `MCP_CAMERAS_FILE` registers
+  private-LAN RTSP fallbacks; bounded FFmpeg capture rejects redirects and
+  foreign control origins. The non-root runtime image now includes FFmpeg.
+- Document configured versus measured evidence, receipt versus sensor
+  timestamps, color/range interpretation and metric formulas. Actual
+  ChatGPT-tunnel rendering and station/hardware acceptance remain open.
+- Enforce the capture ceiling during subprocess stdout copying; guard active
+  viewers with explicit shared-endpoint evidence; retain standalone cameras
+  during native outages; separate settings and camera denials; measure status
+  without delivery encoding; accept equivalent RTSP default ports.
+- Skip stale fallback associations without hiding other cameras, exclude
+  overlapping unshared-source captures, leave failed frame receipt times null,
+  and compare equivalent IPv6 relay origins by parsed IP address.
 - Add `get_printer_storage`, `list_printer_files`, `analyze_printer_storage`
   and `cleanup_printer_storage` (blocked dry-run only), using BamBuddy's existing
-  printer file/storage GET routes. The catalog now contains 134 tools.
+  printer file/storage GET routes.
 - Separate upstream listed-file byte sums from actual filesystem allocation.
   Total/used capacity, utilization and verified SD availability stay null;
   free bytes are reported only when BamBuddy returns its parsed AVBL value.
@@ -12,8 +34,8 @@
   provide printer-bound, expiring, single-attempt cleanup plan IDs.
   Execution always returns an explicit error: upstream cannot prove file
   provenance, reliable retention times, fresh state and atomic job exclusion.
-- No version bump, new credentials, direct FTPS client, printer actions,
-  storage writes, migration or deployment. See [limitations and acceptance
+- Storage inspection adds no credentials, direct FTPS client, printer actions,
+  storage writes or mandatory migration. No deployment was performed. See [limitations and acceptance
   checks](docs/printer-storage.md). Issue #51 remains open.
 
 ## 0.22.0

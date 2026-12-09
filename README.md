@@ -13,6 +13,8 @@ native projects, inventory and filament profiles.
   nest parts by their projected contours, including maximum-copy searches.
 - Manage library files, native project records, spools and supported profiles.
 - Read printer status and print archives; reconstruct editable project copies.
+- Read registered camera snapshots as native MCP images and analyze the same
+  frame's ROI, histogram and image quality without controlling cameras.
 - Inspect printer SD/external storage and review blocked cleanup dry-runs.
   [Storage inspection](docs/printer-storage.md) explains why deletion is
   unsupported until upstream safety guarantees exist.
@@ -60,6 +62,7 @@ is off by default; all other workflows keep using the existing API key.
 | Spools, weighing and suppliers | [Inventory](docs/inventory.md) |
 | Filament presets, spool resolution and AMS checks | [Filament management](docs/filament-management.md) |
 | Archives and editable reconstruction | [Archive workflows](docs/archive-reprint.md) |
+| Camera snapshots, configuration and same-frame quality analysis | [Read-only cameras](docs/cameras.md) |
 | Printer SD storage inspection and cleanup limitations | [Printer storage](docs/printer-storage.md) |
 | API limitations and required upstream changes | [Upstream API](docs/upstream-api.md) |
 
