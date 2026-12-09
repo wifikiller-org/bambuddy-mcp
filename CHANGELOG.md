@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+## 0.24.0
+
+[Release notes and Base64 compatibility acceptance](docs/releases/release-0.24.0.md).
+
+- Add optional `include_base64` (boolean, default false) to
+  `get_camera_snapshot` and `analyze_camera_image`. When true, `base64`
+  contains standard Base64 of the identical full image in structured and text
+  metadata, following `get_archive_image`. Otherwise the field is omitted.
+- Preserve native MCP JPEG/PNG Image Content, one-frame capture, all metadata,
+  size/quality options and same-delivered-image ROI/histogram metrics.
+- Bound the complete camera JSON-RPC response to 12 MiB, counting the native
+  image, text, structured metadata and actual request ID. Oversized responses
+  return an actionable tool error without recapture or automatic image changes;
+  existing 4 MiB capture/encoded-image limits remain.
+- Reject JSON-RPC batches containing camera image calls before dispatch,
+  including legacy protocol batches, to preserve complete response accounting.
+- Match the SDK's exact-case envelope keys and numeric request-ID normalization
+  when budgeting camera responses; mixed-case shadow fields and scientific
+  notation cannot undercount the returned ID or hide camera batch calls.
+- Match SDK duplicate-key/null tool-name decoding and reject malformed legacy
+  batches, including trailing JSON, before dispatch to retain the response ceiling.
+- Document native clients such as Copilot versus opt-in Base64 compatibility
+  for clients such as ChatGPT. The cause of inaccessible native images along
+  the OpenAI tunnel/integration path remains unproven; production acceptance
+  is separate. No migration, new tools, deployment or device-setting changes.
+
 ## 0.23.0
 
 [Release notes and camera acceptance](docs/releases/release-0.23.0.md).

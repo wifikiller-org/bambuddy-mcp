@@ -79,7 +79,7 @@ func main() {
 	s := newMCPServerWithCameras(c, gate, cameras)
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", handler)
+	mux.Handle("/mcp", cameraResponseContext(handler))
 	// Explicit authenticated binary transfer, independent of MCP tool result size.
 	mux.HandleFunc("POST /files", func(w http.ResponseWriter, r *http.Request) { serveUpload(c, w, r) })
 	mux.HandleFunc("GET /files/{id}", func(w http.ResponseWriter, r *http.Request) { serveExport(c, w, r) })

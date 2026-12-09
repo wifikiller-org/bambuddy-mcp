@@ -1,8 +1,13 @@
 # MCP tools
 
-Version 0.23.0 registers 138 tools. `get_server_info` reports the exact
+Version 0.24.0 registers 138 tools. `get_server_info` reports the exact
 runtime list and count, local-preset read evidence and configured write mode.
 It does not log in or attempt writes; write permissions remain `unverified`.
+
+Both camera image tools accept optional `include_base64` (boolean, default
+false). Only true adds `base64` (standard Base64 string, no data-URI prefix)
+to structuredContent and text metadata. Native Image Content remains
+unchanged. See [camera client examples, evidence and limits](cameras.md#tools-and-frame-evidence).
 
 - `assign_spool_k_profile`
 - `compare_job_report`

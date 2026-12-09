@@ -1,19 +1,26 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
+	"io"
 	"net"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	sdkjson "github.com/segmentio/encoding/json"
 	"github.com/wifikiller-org/bambuddy-mcp/internal/bambuddy"
 	"github.com/wifikiller-org/bambuddy-mcp/internal/camera"
 )
@@ -25,6 +32,7 @@ type cameraInput struct {
 type cameraImageInput struct {
 	cameraInput
 	camera.Options
+	IncludeBase64 bool `json:"include_base64,omitempty" jsonschema:"Also return standard Base64 of the same full image in structuredContent.base64; default false (field omitted); native MCP image remains"`
 }
 
 type cameraAnalysisInput struct {
@@ -77,6 +85,7 @@ type cameraSnapshot struct {
 	MIME         string          `json:"mime_type"`
 	SHA256       string          `json:"image_sha256"`
 	Bytes        int             `json:"bytes"`
+	Base64       string          `json:"base64,omitempty" jsonschema:"Optional standard Base64 without a data-URI prefix; exact same full-image bytes as native Image Content; present only with include_base64=true"`
 	ColorSpace   string          `json:"color_space"`
 	Decode       string          `json:"decode"`
 	Metrics      *camera.Metrics `json:"metrics,omitempty"`
@@ -370,15 +379,135 @@ func (s *cameraService) frame(ctx context.Context, r cameraRecord, options camer
 	return f, nil
 }
 
-func cameraImageResult(frame cameraSnapshot) (*mcp.CallToolResult, cameraSnapshot, error) {
+const cameraMaxResponseBytes = 12 << 20
+
+type cameraResponseIDKey struct{}
+
+func cameraImageRequest(data []byte) *jsonrpc.Request {
+	message, err := jsonrpc.DecodeMessage(data)
+	if err != nil {
+		return nil
+	}
+	request, ok := message.(*jsonrpc.Request)
+	if !ok || request.Method != "tools/call" {
+		return nil
+	}
+	var params struct {
+		Name string `json:"name"`
+	}
+	// Match the SDK's exact-case, sequential duplicate-key and null semantics.
+	decoder := sdkjson.NewDecoder(bytes.NewReader(request.Params))
+	decoder.DontMatchCaseInsensitiveStructFields()
+	if decoder.Decode(&params) != nil ||
+		(params.Name != "get_camera_snapshot" && params.Name != "analyze_camera_image") {
+		return nil
+	}
+	return request
+}
+
+// The SDK does not expose the JSON-RPC ID to typed handlers. Preserve it from
+// the bounded HTTP request so the image budget includes the real wire envelope.
+func cameraResponseContext(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+			if err != nil {
+				http.Error(w, "invalid or oversized MCP request body", http.StatusBadRequest)
+				return
+			}
+			r.Body.Close()
+			r.Body = io.NopCloser(bytes.NewReader(data))
+			if trimmed := bytes.TrimSpace(data); len(trimmed) > 0 && trimmed[0] == '[' {
+				var batch []json.RawMessage
+				if json.Unmarshal(data, &batch) != nil {
+					http.Error(w, "invalid JSON-RPC batch body", http.StatusBadRequest)
+					return
+				}
+				for _, member := range batch {
+					if cameraImageRequest(member) != nil {
+						http.Error(w, "camera image tools require individual JSON-RPC requests; batches are not supported", http.StatusBadRequest)
+						return
+					}
+				}
+			}
+			if request := cameraImageRequest(data); request != nil {
+				id, err := json.Marshal(request.ID.Raw())
+				if err != nil {
+					http.Error(w, "invalid MCP request ID", http.StatusBadRequest)
+					return
+				}
+				r = r.WithContext(context.WithValue(r.Context(), cameraResponseIDKey{}, json.RawMessage(id)))
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func cameraImageResult(frame cameraSnapshot, includeBase64 bool) (*mcp.CallToolResult, cameraSnapshot, error) {
+	if includeBase64 {
+		frame.Base64 = base64.StdEncoding.EncodeToString(frame.image)
+	}
 	meta, err := json.Marshal(frame)
 	if err != nil {
 		return nil, cameraSnapshot{}, err
 	}
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(meta)}, &mcp.ImageContent{MIMEType: frame.MIME, Data: frame.image}}}, frame, nil
+	result := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(meta)}, &mcp.ImageContent{MIMEType: frame.MIME, Data: frame.image}}, StructuredContent: json.RawMessage(meta)}
+	return result, frame, nil
+}
+
+func checkCameraResponseSize(ctx context.Context, result *mcp.CallToolResult) error {
+	id, _ := ctx.Value(cameraResponseIDKey{}).(json.RawMessage)
+	if len(id) == 0 {
+		id = json.RawMessage("null")
+	}
+	wire, err := json.Marshal(struct {
+		Version string              `json:"jsonrpc"`
+		ID      json.RawMessage     `json:"id"`
+		Result  *mcp.CallToolResult `json:"result"`
+	}{"2.0", id, result})
+	if err != nil {
+		return err
+	}
+	// Include a possible transport newline. Standard encoding/json escaping is
+	// conservative relative to the SDK. Check after SDK output-schema processing.
+	if len(wire)+1 > cameraMaxResponseBytes {
+		return fmt.Errorf("camera MCP response exceeds %d bytes including image, text, structuredContent and JSON-RPC envelope; reduce max_width/max_height or JPEG quality, or omit include_base64", cameraMaxResponseBytes)
+	}
+	return nil
+}
+
+func cameraResponseLimit(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		result, err := next(ctx, method, req)
+		if err != nil || method != "tools/call" {
+			return result, err
+		}
+		params, ok := req.GetParams().(*mcp.CallToolParamsRaw)
+		if !ok || (params.Name != "get_camera_snapshot" && params.Name != "analyze_camera_image") {
+			return result, nil
+		}
+		if output, ok := result.(*mcp.CallToolResult); ok {
+			if err := checkCameraResponseSize(ctx, output); err != nil {
+				failure := &mcp.CallToolResult{}
+				failure.SetError(err)
+				return failure, nil
+			}
+		}
+		return result, nil
+	}
+}
+
+func cameraImageSchema[In any]() *jsonschema.Schema {
+	schema, err := jsonschema.For[In](nil)
+	if err != nil {
+		panic(err)
+	}
+	schema.Properties["include_base64"].Default = json.RawMessage("false")
+	return schema
 }
 
 func registerCameras(server *mcp.Server, s *cameraService) {
+	server.AddReceivingMiddleware(cameraResponseLimit)
 	ro := &mcp.ToolAnnotations{ReadOnlyHint: true}
 	mcp.AddTool(server, &mcp.Tool{Name: "list_cameras", Description: "Discover active native BamBuddy cameras and operator-configured RTSP cameras with stable IDs. No streams or settings are changed. Internal cameras hidden by an active external camera are not independently accessible through the native API.", Annotations: ro},
 		func(ctx context.Context, _ *mcp.CallToolRequest, _ Empty) (*mcp.CallToolResult, Output, error) {
@@ -415,7 +544,7 @@ func registerCameras(server *mcp.Server, s *cameraService) {
 			}
 			return nil, Output{map[string]any{"camera": r, "measured": measured, "error": message}}, nil
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "get_camera_snapshot", Description: "Return one JPEG/PNG as native MCP Image Content with actual dimensions, receipt time and SHA-256. Optional bounding size preserves aspect ratio; no upscaling. Only exact registered/configured IDs; never arbitrary URLs.", Annotations: ro},
+	mcp.AddTool(server, &mcp.Tool{Name: "get_camera_snapshot", Description: "Return one JPEG/PNG as native MCP Image Content with actual dimensions, receipt time and SHA-256. include_base64 (default false) additionally returns the identical full-image bytes as standard Base64 in structuredContent.base64 for clients such as ChatGPT. Native image remains; the complete JSON-RPC response is limited to 12 MiB. Optional bounding size preserves aspect ratio; no upscaling or automatic payload reduction. Only exact registered/configured IDs; never arbitrary URLs.", Annotations: ro, InputSchema: cameraImageSchema[cameraImageInput]()},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in cameraImageInput) (*mcp.CallToolResult, cameraSnapshot, error) {
 			ctx, cancel := context.WithTimeout(ctx, camera.Timeout)
 			defer cancel()
@@ -430,9 +559,9 @@ func registerCameras(server *mcp.Server, s *cameraService) {
 			if err != nil {
 				return nil, cameraSnapshot{}, err
 			}
-			return cameraImageResult(f)
+			return cameraImageResult(f, in.IncludeBase64)
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "analyze_camera_image", Description: "Capture once and return the exact delivered image plus same-frame ROI image-quality metrics: Rec.709 luma mean/median/stddev, percentiles, P99-P1, normalized RMS contrast, clipping, RGB statistics, Laplacian variance, 3x3 grid and optional histogram. Metrics describe the decoded delivered image (including requested JPEG/size); no automated intervention.", Annotations: ro},
+	mcp.AddTool(server, &mcp.Tool{Name: "analyze_camera_image", Description: "Capture once and return the exact delivered full image plus same-frame ROI image-quality metrics: Rec.709 luma mean/median/stddev, percentiles, P99-P1, normalized RMS contrast, clipping, RGB statistics, Laplacian variance, 3x3 grid and optional histogram. include_base64 (default false) additionally returns identical full-image standard Base64 in structuredContent.base64; native Image Content remains, even with ROI. The complete JSON-RPC response is limited to 12 MiB; reduce requested dimensions/JPEG quality on limit errors. Metrics describe only the decoded delivered image or requested ROI (including JPEG/size); no automated intervention.", Annotations: ro, InputSchema: cameraImageSchema[cameraAnalysisInput]()},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in cameraAnalysisInput) (*mcp.CallToolResult, cameraSnapshot, error) {
 			ctx, cancel := context.WithTimeout(ctx, camera.Timeout)
 			defer cancel()
@@ -460,6 +589,6 @@ func registerCameras(server *mcp.Server, s *cameraService) {
 				return nil, cameraSnapshot{}, err
 			}
 			f.Metrics = &metrics
-			return cameraImageResult(f)
+			return cameraImageResult(f, in.IncludeBase64)
 		})
 }

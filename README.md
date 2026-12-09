@@ -15,6 +15,9 @@ native projects, inventory and filament profiles.
 - Read printer status and print archives; reconstruct editable project copies.
 - Read registered camera snapshots as native MCP images and analyze the same
   frame's ROI, histogram and image quality without controlling cameras.
+  Optional `include_base64: true` adds the same full image to structured output
+  for clients such as ChatGPT while preserving native images for Copilot;
+  see [camera examples and response limits](docs/cameras.md#tools-and-frame-evidence).
 - Inspect printer SD/external storage and review blocked cleanup dry-runs.
   [Storage inspection](docs/printer-storage.md) explains why deletion is
   unsupported until upstream safety guarantees exist.

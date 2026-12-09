@@ -142,6 +142,8 @@ encoded images. Decoded images are limited to 4096 pixels per side and
 upscaling. This does **not** measure the original stream resolution. Busy,
 invalid or oversized requests fail explicitly rather than queueing captures
 or silently dropping metrics. No retry loop or persistent FFmpeg process runs.
+The complete camera image JSON-RPC response also has a 12 MiB ceiling;
+see the accounting below, especially when requesting Base64 compatibility.
 
 The production image includes FFmpeg and CA certificates on Debian slim and
 still runs as non-root. Local native capture does not require FFmpeg; local
@@ -179,6 +181,94 @@ artifacts are included in metrics, and the delivered bytes can independently
 reproduce them. Analysis captures **once**, not once for the image and again
 for measurements. ROI does not crop the returned image; coordinates refer
 to that delivered image. Record the SHA-256 when comparing outside metrics.
+
+### Native clients and optional Base64 compatibility
+
+Native-image clients such as Copilot can use the tools unchanged. Both tools
+now accept optional `include_base64` with JSON Schema type `boolean` and
+default `false`. When omitted or false, the optional output field `base64`
+is **absent**, not null or empty. When true, `structuredContent.base64` is a
+standard Base64 string **without a data-URI prefix**, following the existing
+`get_archive_image` representation. The output schema advertises this
+optional string, including for structuredContent-only clients. The text
+metadata contains the same field for clients using that fallback.
+
+Recommended ChatGPT `get_camera_snapshot` arguments, after resolving the
+registered camera ID:
+
+```json
+{"camera_id":"bambuddy:1:external","format":"jpeg","max_width":1280,"quality":90,"include_base64":true}
+```
+
+For `analyze_camera_image`:
+
+```json
+{"camera_id":"bambuddy:1:external","format":"jpeg","max_width":1280,"quality":90,"include_base64":true,"histogram":true,"roi":{"x":100,"y":50,"width":400,"height":300}}
+```
+
+An ROI restricts **only analysis**, never the transmitted image. PNG also
+supports `include_base64: true`; omit the JPEG-only `quality` for PNG.
+Decode `structuredContent.base64`, verify its length equals `bytes` and its
+SHA-256 equals `image_sha256`, and use `mime_type`, `width` and `height` to
+interpret it. Native image data and optional Base64 decode to exactly the
+same bytes, from one capture and one delivery encoding. The metrics include
+that delivery encoding's effects and still describe only the chosen ROI.
+
+This is an opt-in compatibility mode, not a proven fix for an OpenAI bug.
+ChatGPT has been observed to receive camera metadata without accessible
+native images, while archive Base64 was accessible. Whether native images
+become inaccessible in the OpenAI MCP tunnel or ChatGPT tool integration is
+not established. Actual ChatGPT rendering/decoding remains separate acceptance.
+
+### Complete response budget
+
+Captured and delivered encoded images each remain limited to **4,194,304
+bytes (4 MiB)**, with the existing pixel, time and concurrency ceilings.
+The complete serialized camera image JSON-RPC response must additionally fit
+**12,582,912 bytes (12 MiB)**. The server checks the final SDK-processed result,
+including every content block, structuredContent and the actual JSON-RPC ID:
+
+```text
+budgeted_bytes = len(JSON({"jsonrpc":"2.0","id":actual_id,"result":final_result})) + 1
+budgeted_bytes <= 12,582,912
+```
+
+The extra byte reserves a transport newline. Standard Go JSON escaping gives
+a conservative bound on the SDK serialization, including escaped metadata
+inside text. The authenticated HTTP request remains limited to 1 MiB;
+its ID is canonicalized for response accounting, not replaced with a fixed
+placeholder. Envelope decoding uses the SDK's own JSON-RPC decoder, including
+exact-case keys and numeric ID normalization (for example `1e18` is returned
+as `1000000000000000000`). Tool-name lookup also uses the exact lowercase
+`name` key with the SDK's sequential duplicate-key/null decoding semantics.
+Mixed-case shadow fields cannot shorten the budgeted ID or hide a
+camera call. This guard runs for both image tools, with or without Base64.
+JSON-RPC batches containing either camera image tool are rejected with HTTP
+400 before any call in the batch is dispatched, including legacy protocol
+`2025-03-26`. Send camera image calls individually so their actual IDs and
+complete response budgets can be accounted for. Other legacy batches are
+passed through unchanged.
+Malformed batch bodies, including data following the closing array, are
+rejected with HTTP 400 before dispatch rather than passed to the SDK's
+permissive legacy batch reader.
+It does not change archive tools or the catalog.
+
+For N encoded image bytes, Base64 has `4 * ceil(N / 3)` characters, about
+**33% overhead per copy** relative to the binary image. Native MCP Image
+Content already serializes that way. Opting in retains that native copy and
+adds one in structuredContent and one in the JSON text metadata: roughly
+`3 * 4 * ceil(N / 3)` image characters, plus metadata, JSON framing and
+escaping. Without the option there is only the native image copy plus
+metadata. A 4 MiB image can therefore exceed the 12 MiB full-response ceiling
+in compatibility mode; the ceiling is not a guarantee that every individually
+valid image fits.
+
+An over-budget response becomes a controlled MCP tool error suggesting
+smaller `max_width` / `max_height`, lower JPEG `quality`, or omission of
+`include_base64`. Nothing is silently resized, re-encoded, cropped or
+recaptured to fit. Prefer the 1280-wide JPEG/quality-90 example above, reducing
+explicit parameters if needed; lossless PNG and histogram metadata can cost
+more. No image Base64, camera URL, credentials or view token is logged.
 
 `get_camera_status` captures one bounded frame and separates `configured`
 width/height/FPS/codec from `measured` values. Measured resolution describes
@@ -247,13 +337,22 @@ concurrency, redaction and malicious RTSP redirects/control URLs. When FFmpeg
 is installed, tests exercise actual one-frame H264 decoding through a local
 RTSP fixture and known limited-range reference conversion; they explicitly
 skip these subprocess checks if FFmpeg is unavailable.
+Full HTTP MCP JSON-RPC fixture tests cover both image tools' schemas, omitted/
+false/true Base64, JPEG quality and resize, PNG, exact native/Base64/hash/byte
+identity, full-image ROI/histogram evidence, one capture, errors and complete
+response limits including long request IDs.
 
 The following remain **open, not demonstrated by local tests**:
 
 1. With authorized production deployment, refresh the existing ChatGPT MCP
-   connector; confirm version 0.23.0, 138 tools and actual native image
-   rendering over the **existing** tunnel. Do not equate local MCP Image
-   Content tests with ChatGPT rendering.
+   connector; confirm version 0.24.0, 138 tools and both updated input/output
+   schemas. Use the ChatGPT JPEG example above with each tool. Decode
+   `structuredContent.base64`, verify bytes/hash/dimensions and visually
+   inspect the image. Compare ROI metrics/histogram against that decoded
+   full image. Confirm omitted/false removes the field, PNG also decodes,
+   and native Image Content still renders in Copilot. Use explicitly smaller
+   dimensions/quality on limit errors. Do not equate local wire tests with
+   successful ChatGPT or Copilot rendering over the **existing** tunnel.
 2. Resolve actual registered camera IDs and the station's current MediaMTX
    LAN address/path, permissions, native light mode and container reachability.
    Keep settings unchanged. Read an external-camera PNG with analysis, verify
