@@ -21,6 +21,10 @@ The list result contains `cameras` and `native_discovery_error`. A native
 outage or discovery denial is reported explicitly without hiding standalone
 configured cameras. Standalone IDs resolve without contacting BamBuddy;
 associated fallbacks still require fresh native printer visibility.
+Fallback registrations whose printer is no longer visible or no longer has
+an active external camera are skipped without hiding unrelated cameras.
+Their stale external IDs do not resolve and are never attached to an
+internal camera.
 
 Native capture prefers `GET /api/v1/printers/{id}/camera/snapshot`.
 If needed, `POST /api/v1/printers/camera/stream-token` obtains ephemeral
@@ -93,6 +97,11 @@ only after independently verifying the exact endpoint supports simultaneous
 clients, such as the station's existing MediaMTX fan-out. A false/inactive
 status is a point-in-time check, not an atomic exclusion against viewers
 connecting afterward; prefer a verified shared endpoint when viewers may connect.
+Unverified configured sources also have per-source in-flight exclusion inside
+this server process: overlapping requests fail before native or RTSP capture,
+including aliases using equivalent IP spellings or omitted/explicit port 554.
+The exclusion is released after success, failure or cancellation. It does not
+coordinate multiple MCP replicas or other clients.
 Standalone capture always requires this shared-access verification, because
 there is no native viewer state to check. The flag is operator evidence, not
 an automatic test or a camera setting; it cannot be supplied by an MCP caller.
@@ -121,7 +130,8 @@ snapshots remain preferable and such compatibility needs real-camera
 acceptance. The station's existing LAN MediaMTX endpoint should be used;
 no new externally accessible proxy or router forwarding is needed.
 Equivalent omitted/explicit RTSP port 554 authorities are accepted; different
-hosts or effective ports are still rejected.
+hosts or effective ports are still rejected. Expanded and compressed spellings
+of the same literal IPv6 address compare as the same destination.
 
 Bounds are fixed: two concurrent captures per server, 20-second overall tool
 deadline (including discovery), 15-second RTSP socket timeout, 32 MiB per
@@ -181,6 +191,8 @@ additional frame is opened. `reachable` means this bounded capture succeeded,
 not an independent network-health diagnosis. Offline, blocked, busy or
 invalid-frame status returns `reachable: false`, null measurements and an
 explicit error string; snapshot/analysis tools instead return tool errors.
+Failed status captures leave `received_at` null rather than substituting the
+status-check time for a frame that was never received.
 Unknown IDs are errors, never arbitrary network probes.
 
 ## Formulas and color interpretation

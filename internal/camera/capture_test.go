@@ -99,6 +99,31 @@ func TestRTSPDefaultPortControls(t *testing.T) {
 	}
 }
 
+func TestRTSPIPv6ControlEquivalence(t *testing.T) {
+	local, _ := url.Parse("rtsp://127.0.0.1:12345/cam")
+	for _, registered := range []string{"rtsp://[fd00:0:0:0:0:0:0:1]:8554/cam", "rtsp://[fd00::1]:8554/cam"} {
+		from, _ := url.Parse(registered)
+		for _, control := range []string{"rtsp://[fd00::1]:8554/cam/track1", "rtsp://[fd00:0:0:0:0:0:0:1]:8554/cam/track1"} {
+			got, err := controlURL(control, from, local)
+			if err != nil || got != "rtsp://127.0.0.1:12345/cam/track1" {
+				t.Fatalf("equivalent IPv6 control %s / %s: %s %v", registered, control, got, err)
+			}
+			body := "v=0\r\na=control:" + control + "\r\n"
+			input := fmt.Sprintf("RTSP/1.0 200 OK\r\nContent-Base: %s\r\nContent-Length: %d\r\n\r\n%s", control, len(body), body)
+			var output bytes.Buffer
+			relayMessages(&output, strings.NewReader(input), from, local, false)
+			if strings.Contains(output.String(), "fd00") || !strings.Contains(output.String(), "a=control:rtsp://127.0.0.1:12345/cam/track1") {
+				t.Fatalf("equivalent IPv6 SDP control rejected: %s", output.String())
+			}
+		}
+		for _, foreign := range []string{"rtsp://[fd00::2]:8554/cam", "rtsp://[fd00::1]:8555/cam"} {
+			if _, err := controlURL(foreign, from, local); err == nil {
+				t.Fatalf("foreign IPv6 control accepted: %s", foreign)
+			}
+		}
+	}
+}
+
 func TestRTSPRelayRestrictions(t *testing.T) {
 	remote, _ := url.Parse("rtsp://192.168.1.2:8554/cam")
 	local, _ := url.Parse("rtsp://127.0.0.1:12345/cam")

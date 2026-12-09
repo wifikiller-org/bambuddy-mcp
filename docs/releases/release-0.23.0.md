@@ -32,6 +32,11 @@ list results report through `native_discovery_error`. A denied settings read
 blocks native light-sensitive capture but not a separately camera-authorized
 fallback. Status measures capture/decode without delivery encoding, and the
 relay accepts equivalent implicit/explicit RTSP default ports.
+Stale fallback associations no longer hide unrelated cameras. Unverified
+sources reject overlapping captures per source in this MCP process, with
+exclusion released on every outcome. Failed status captures leave frame
+receipt time null. Relay origin checks compare parsed literal IPs, accepting
+equivalent expanded/compressed IPv6 while retaining destination/port isolation.
 
 The non-root runtime image changes from distroless to Debian slim with
 FFmpeg and CA certificates. Existing endpoint, API key, token, tunnel and
@@ -64,6 +69,9 @@ Review regressions also cover bounded subprocess stdout, active/unknown
 viewer refusal and verified shared endpoints, standalone access during
 403/503 native discovery failures, settings-read versus camera-view denial,
 status for a valid JPEG whose PNG exceeds 4 MiB, and default-port SDP controls.
+Additional regressions cover disabled/removed/invisible fallback printers,
+overlapping aliases of an unshared source and cancellation cleanup, absent
+receipt timestamps for offline/denied/busy captures, and IPv6 SDP equivalence.
 
 Ran locally: `go test ./...`, `go test -race ./...`, `go vet ./...`,
 the Go server build, dependency checksum/unchanged-lock checks and

@@ -21,6 +21,9 @@
   viewers with explicit shared-endpoint evidence; retain standalone cameras
   during native outages; separate settings and camera denials; measure status
   without delivery encoding; accept equivalent RTSP default ports.
+- Skip stale fallback associations without hiding other cameras, exclude
+  overlapping unshared-source captures, leave failed frame receipt times null,
+  and compare equivalent IPv6 relay origins by parsed IP address.
 - Add `get_printer_storage`, `list_printer_files`, `analyze_printer_storage`
   and `cleanup_printer_storage` (blocked dry-run only), using BamBuddy's existing
   printer file/storage GET routes.

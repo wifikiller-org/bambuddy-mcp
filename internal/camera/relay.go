@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -97,7 +98,9 @@ func controlURL(raw string, from, to *url.URL) (string, error) {
 		return "", fmt.Errorf("invalid RTSP control")
 	}
 	if u.IsAbs() {
-		if u.Scheme != "rtsp" || u.Hostname() != from.Hostname() || rtspPort(u) != rtspPort(from) {
+		host, hostErr := netip.ParseAddr(u.Hostname())
+		allowed, allowedErr := netip.ParseAddr(from.Hostname())
+		if u.Scheme != "rtsp" || hostErr != nil || allowedErr != nil || host != allowed || rtspPort(u) != rtspPort(from) {
 			return "", fmt.Errorf("foreign RTSP control")
 		}
 		u.Host = to.Host

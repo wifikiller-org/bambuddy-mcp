@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"net"
+	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -56,7 +59,7 @@ type cameraMeasurement struct {
 	FPS                 *float64 `json:"fps"`
 	Codec               *string  `json:"codec"`
 	FirstFrameLatencyMS *int64   `json:"first_frame_latency_ms"`
-	ReceivedAt          string   `json:"received_at"`
+	ReceivedAt          *string  `json:"received_at"`
 	SourceTimestamp     *string  `json:"source_timestamp"`
 	ResolutionEvidence  string   `json:"resolution_evidence"`
 }
@@ -83,16 +86,18 @@ type cameraSnapshot struct {
 }
 
 type cameraService struct {
-	client  *bambuddy.Client
-	configs []camera.Config
-	slots   chan struct{}
-	capture func(context.Context, camera.Config) ([]byte, error)
+	client   *bambuddy.Client
+	configs  []camera.Config
+	slots    chan struct{}
+	capture  func(context.Context, camera.Config) ([]byte, error)
+	sourceMu sync.Mutex
+	inFlight map[string]bool
 }
 
 var errNativeCameraLight = errors.New("native snapshot refused: camera_light_mode must be verifiably off; MCP never changes lights or settings")
 
 func newCameraService(c *bambuddy.Client, configs []camera.Config) *cameraService {
-	return &cameraService{c, configs, make(chan struct{}, 2), camera.Capture}
+	return &cameraService{client: c, configs: configs, slots: make(chan struct{}, 2), capture: camera.Capture, inFlight: make(map[string]bool)}
 }
 
 func (s *cameraService) discover(ctx context.Context) ([]cameraRecord, error) {
@@ -141,7 +146,7 @@ func (s *cameraService) discover(ctx context.Context) ([]cameraRecord, error) {
 			}
 			index, ok := byPrinter[cfg.PrinterID]
 			if !ok || out[index].Kind != "external" {
-				return nil, fmt.Errorf("configured fallback printer must identify a visible active external camera")
+				continue
 			}
 			entry = out[index]
 			entry.Fallback, entry.config = true, cfg
@@ -250,6 +255,30 @@ func (s *cameraService) native(ctx context.Context, r cameraRecord) ([]byte, err
 func (s *cameraService) captureFrame(ctx context.Context, r cameraRecord) (cameraSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return cameraSnapshot{}, err
+	}
+	if r.config != nil && !r.config.SharedAccessVerified {
+		if err := r.config.Validate(); err != nil {
+			return cameraSnapshot{}, err
+		}
+		u, _ := url.Parse(r.config.RTSPURL)
+		ip, _ := netip.ParseAddr(u.Hostname())
+		port := u.Port()
+		if port == "" {
+			port = "554"
+		}
+		source := net.JoinHostPort(ip.String(), port) + u.EscapedPath()
+		s.sourceMu.Lock()
+		if s.inFlight[source] {
+			s.sourceMu.Unlock()
+			return cameraSnapshot{}, fmt.Errorf("camera source capture already in progress; try later")
+		}
+		s.inFlight[source] = true
+		s.sourceMu.Unlock()
+		defer func() {
+			s.sourceMu.Lock()
+			delete(s.inFlight, source)
+			s.sourceMu.Unlock()
+		}()
 	}
 	select {
 	case s.slots <- struct{}{}:
@@ -377,10 +406,10 @@ func registerCameras(server *mcp.Server, s *cameraService) {
 			if ctx.Err() != nil {
 				return nil, Output{}, ctx.Err()
 			}
-			measured := cameraMeasurement{Reachable: err == nil, ReceivedAt: time.Now().UTC().Format(time.RFC3339Nano), ResolutionEvidence: "decoded bounded capture; RTSP may be reduced to 1920x1080, not a stream metadata probe"}
+			measured := cameraMeasurement{Reachable: err == nil, ResolutionEvidence: "decoded bounded capture; RTSP may be reduced to 1920x1080, not a stream metadata probe"}
 			message := ""
 			if err == nil {
-				measured.Width, measured.Height, measured.FirstFrameLatencyMS, measured.ReceivedAt = &f.SourceWidth, &f.SourceHeight, &f.LatencyMS, f.ReceivedAt
+				measured.Width, measured.Height, measured.FirstFrameLatencyMS, measured.ReceivedAt = &f.SourceWidth, &f.SourceHeight, &f.LatencyMS, &f.ReceivedAt
 			} else {
 				message = err.Error()
 			}

@@ -152,7 +152,7 @@ func TestCameraMCPNativeImageAndSameFrameMetrics(t *testing.T) {
 		t.Fatalf("status: %v %v", status, err)
 	}
 	measured := status.StructuredContent.(map[string]any)["data"].(map[string]any)["measured"].(map[string]any)
-	if measured["reachable"] != true || measured["width"] != float64(12) || measured["height"] != float64(6) || measured["fps"] != nil || measured["codec"] != nil || measured["source_timestamp"] != nil || measured["first_frame_latency_ms"] == nil {
+	if measured["reachable"] != true || measured["width"] != float64(12) || measured["height"] != float64(6) || measured["fps"] != nil || measured["codec"] != nil || measured["source_timestamp"] != nil || measured["first_frame_latency_ms"] == nil || measured["received_at"] == nil || measured["received_at"] == "" {
 		t.Fatalf("invented or missing measurements: %v", measured)
 	}
 	snapshot, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "get_camera_snapshot", Arguments: map[string]any{"camera_id": "bambuddy:7:external", "format": "png"}})
@@ -421,6 +421,168 @@ func TestCameraStatusDoesNotEncodeDeliveryImage(t *testing.T) {
 	}
 }
 
+func TestStaleCameraFallbackDoesNotHideHealthyCameras(t *testing.T) {
+	for _, printers := range []string{
+		`[{"id":7,"external_camera_enabled":false},{"id":8}]`,
+		`[{"id":7,"external_camera_enabled":true,"external_camera_url":""},{"id":8}]`,
+		`[{"id":8}]`,
+	} {
+		t.Run(printers, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/v1/printers/" {
+					t.Errorf("unexpected request %s", r.URL.Path)
+					w.WriteHeader(404)
+					return
+				}
+				fmt.Fprint(w, printers)
+			}))
+			defer upstream.Close()
+			service := newCameraService(bambuddy.New(upstream.URL, "key"), []camera.Config{
+				{ID: "stale", PrinterID: 7, RTSPURL: "rtsp://192.168.1.2/cam"},
+				{ID: "standalone", RTSPURL: "rtsp://192.168.1.3/cam", SharedAccessVerified: true},
+			})
+			rows, err := service.discover(context.Background())
+			if err != nil || len(rows) < 2 {
+				t.Fatalf("stale registration aborted discovery: %+v %v", rows, err)
+			}
+			r, err := service.resolve(context.Background(), "bambuddy:8:internal")
+			if err != nil || r.config != nil || !r.Native {
+				t.Fatalf("healthy camera hidden or misassociated: %+v %v", r, err)
+			}
+			if _, err := service.resolve(context.Background(), "configured:standalone"); err != nil {
+				t.Fatalf("standalone camera hidden: %v", err)
+			}
+			if _, err := service.resolve(context.Background(), "bambuddy:7:external"); err == nil {
+				t.Fatal("stale external ID resolved")
+			}
+			for _, row := range rows {
+				if row.PrinterID == 7 && (row.config != nil || row.Fallback) {
+					t.Fatal("stale fallback attached to internal camera")
+				}
+			}
+		})
+	}
+}
+
+func TestUnsharedCameraSourceRejectsOverlappingCaptures(t *testing.T) {
+	data := cameraTestImage(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/settings/":
+			fmt.Fprint(w, `{"camera_light_mode":"off"}`)
+		case "/api/v1/printers/7/camera/snapshot", "/api/v1/printers/8/camera/snapshot":
+			w.WriteHeader(503)
+		case "/api/v1/printers/7/camera/status", "/api/v1/printers/8/camera/status":
+			fmt.Fprint(w, `{"active":false}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer upstream.Close()
+	service := newCameraService(bambuddy.New(upstream.URL, "key"), nil)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	var captures atomic.Int32
+	service.capture = func(ctx context.Context, _ camera.Config) ([]byte, error) {
+		captures.Add(1)
+		select {
+		case started <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		select {
+		case <-release:
+			return data, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	cfg := camera.Config{ID: "first", RTSPURL: "rtsp://192.168.1.2/cam"}
+	alias := camera.Config{ID: "alias", RTSPURL: "rtsp://192.168.1.2:554/cam"}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	finished := make(chan error, 1)
+	first := cameraRecord{ID: "bambuddy:7:external", Native: true, PrinterID: 7, config: &cfg}
+	go func() { _, err := service.captureFrame(ctx, first); finished <- err }()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("initial capture did not start")
+	}
+	second := cameraRecord{ID: "bambuddy:8:external", Native: true, PrinterID: 8, config: &alias}
+	_, err := service.captureFrame(context.Background(), second)
+	if err == nil || !strings.Contains(err.Error(), "already in progress") || captures.Load() != 1 {
+		t.Fatalf("overlapping alias capture opened RTSP: %v, captures=%d", err, captures.Load())
+	}
+	cancel()
+	select {
+	case err := <-finished:
+		if err == nil {
+			t.Fatal("initial capture cancellation lost")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("initial capture did not cancel")
+	}
+	service.capture = func(context.Context, camera.Config) ([]byte, error) {
+		captures.Add(1)
+		return data, nil
+	}
+	if _, err := service.captureFrame(context.Background(), second); err != nil || captures.Load() != 2 {
+		t.Fatalf("cancelled capture retained source exclusion: %v", err)
+	}
+	service.capture = func(context.Context, camera.Config) ([]byte, error) {
+		return nil, fmt.Errorf("offline")
+	}
+	if _, err := service.captureFrame(context.Background(), first); err == nil {
+		t.Fatal("offline capture succeeded")
+	}
+	service.capture = func(context.Context, camera.Config) ([]byte, error) { return data, nil }
+	if _, err := service.captureFrame(context.Background(), second); err != nil {
+		t.Fatalf("successful or failed capture retained source exclusion: %v", err)
+	}
+}
+
+func TestFailedCameraStatusHasNoFrameReceiptTime(t *testing.T) {
+	for _, state := range []string{"offline", "permission", "busy"} {
+		t.Run(state, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/printers/":
+					fmt.Fprint(w, `[{"id":7}]`)
+				case "/api/v1/settings/":
+					fmt.Fprint(w, `{"camera_light_mode":"off"}`)
+				case "/api/v1/printers/7/camera/snapshot":
+					if state == "permission" {
+						w.WriteHeader(403)
+					} else {
+						w.WriteHeader(503)
+					}
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+					w.WriteHeader(404)
+				}
+			}))
+			defer upstream.Close()
+			service := newCameraService(bambuddy.New(upstream.URL, "key"), nil)
+			if state == "busy" {
+				service.slots <- struct{}{}
+				service.slots <- struct{}{}
+			}
+			cs := cameraTestSession(t, service)
+			result, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_camera_status", Arguments: map[string]any{"camera_id": "bambuddy:7:internal"}})
+			if err != nil || result.IsError {
+				t.Fatalf("status: %v %v", result, err)
+			}
+			out := result.StructuredContent.(map[string]any)["data"].(map[string]any)
+			measured := out["measured"].(map[string]any)
+			if measured["reachable"] != false || measured["received_at"] != nil || measured["width"] != nil || measured["first_frame_latency_ms"] != nil || out["error"] == "" {
+				t.Fatalf("failed capture contains frame evidence: %v", out)
+			}
+		})
+	}
+}
 func TestCameraLightGuardCancellationDoesNotFallBack(t *testing.T) {
 	started := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
