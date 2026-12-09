@@ -57,13 +57,16 @@ func Decode(data []byte) (image.Image, error) {
 	return img, nil
 }
 
-type boundedBuffer struct{ bytes.Buffer }
+type boundedBuffer struct{ buffer bytes.Buffer }
+
+func (b *boundedBuffer) Len() int      { return b.buffer.Len() }
+func (b *boundedBuffer) Bytes() []byte { return b.buffer.Bytes() }
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
 	if len(p) > MaxBytes-b.Len() {
 		return 0, fmt.Errorf("camera image exceeds %d bytes", MaxBytes)
 	}
-	return b.Buffer.Write(p)
+	return b.buffer.Write(p)
 }
 
 // Encode flattens transparency onto black and returns the decoded output, so

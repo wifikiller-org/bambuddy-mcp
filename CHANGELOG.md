@@ -17,6 +17,10 @@
 - Document configured versus measured evidence, receipt versus sensor
   timestamps, color/range interpretation and metric formulas. Actual
   ChatGPT-tunnel rendering and station/hardware acceptance remain open.
+- Enforce the capture ceiling during subprocess stdout copying; guard active
+  viewers with explicit shared-endpoint evidence; retain standalone cameras
+  during native outages; separate settings and camera denials; measure status
+  without delivery encoding; accept equivalent RTSP default ports.
 - Add `get_printer_storage`, `list_printer_files`, `analyze_printer_storage`
   and `cleanup_printer_storage` (blocked dry-run only), using BamBuddy's existing
   printer file/storage GET routes.

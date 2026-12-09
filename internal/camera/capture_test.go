@@ -57,6 +57,48 @@ func TestConfigurationSecurity(t *testing.T) {
 	}
 }
 
+func TestBoundedSubprocessOutput(t *testing.T) {
+	if os.Getenv("CAMERA_OUTPUT_LIMIT_HELPER") == "1" {
+		os.Stdout.Write(bytes.Repeat([]byte{1}, MaxBytes+65536))
+		os.Exit(0)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestBoundedSubprocessOutput$")
+	cmd.Env = append(os.Environ(), "CAMERA_OUTPUT_LIMIT_HELPER=1")
+	var output boundedBuffer
+	cmd.Stdout = &output
+	if err := cmd.Run(); err == nil {
+		t.Fatal("subprocess stdout bypassed the encoded capture limit")
+	}
+	if output.Len() > MaxBytes {
+		t.Fatalf("buffer grew beyond capture limit: %d", output.Len())
+	}
+}
+
+func TestRTSPDefaultPortControls(t *testing.T) {
+	local, _ := url.Parse("rtsp://127.0.0.1:12345/cam")
+	for _, registered := range []string{"rtsp://192.168.1.2/cam", "rtsp://192.168.1.2:554/cam"} {
+		from, _ := url.Parse(registered)
+		for _, control := range []string{"rtsp://192.168.1.2/cam/track1", "rtsp://192.168.1.2:554/cam/track1"} {
+			got, err := controlURL(control, from, local)
+			if err != nil || got != "rtsp://127.0.0.1:12345/cam/track1" {
+				t.Fatalf("equivalent authority %s / %s: %s %v", registered, control, got, err)
+			}
+			body := "v=0\r\na=control:" + control + "\r\n"
+			input := fmt.Sprintf("RTSP/1.0 200 OK\r\nContent-Base: %s\r\nContent-Length: %d\r\n\r\n%s", control, len(body), body)
+			var output bytes.Buffer
+			relayMessages(&output, strings.NewReader(input), from, local, false)
+			if strings.Contains(output.String(), "192.168.1.2") || !strings.Contains(output.String(), "a=control:rtsp://127.0.0.1:12345/cam/track1") {
+				t.Fatalf("equivalent SDP authority rejected: %s", output.String())
+			}
+		}
+		for _, foreign := range []string{"rtsp://192.168.1.2:555/cam", "rtsp://192.168.1.3:554/cam"} {
+			if _, err := controlURL(foreign, from, local); err == nil {
+				t.Fatalf("accepted foreign control %s", foreign)
+			}
+		}
+	}
+}
+
 func TestRTSPRelayRestrictions(t *testing.T) {
 	remote, _ := url.Parse("rtsp://192.168.1.2:8554/cam")
 	local, _ := url.Parse("rtsp://127.0.0.1:12345/cam")

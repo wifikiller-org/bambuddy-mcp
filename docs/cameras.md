@@ -17,6 +17,10 @@ An internal camera hidden by an active external camera is not separately
 addressable through the reviewed snapshot API. MCP never switches that setting.
 Operator-defined cameras have IDs `configured:<id>`. Names and source URLs
 from BamBuddy are not returned; credentials never appear in tool results.
+The list result contains `cameras` and `native_discovery_error`. A native
+outage or discovery denial is reported explicitly without hiding standalone
+configured cameras. Standalone IDs resolve without contacting BamBuddy;
+associated fallbacks still require fresh native printer visibility.
 
 Native capture prefers `GET /api/v1/printers/{id}/camera/snapshot`.
 If needed, `POST /api/v1/printers/camera/stream-token` obtains ephemeral
@@ -33,6 +37,10 @@ capture is used; upstream's briefly cached light settings and concurrent
 operator changes cannot be made atomic with a snapshot. Older installations
 without this evidence need an explicitly registered RTSP source. MCP will not
 silently assume an older native route has no side effects.
+An unavailable or denied settings read refuses only native capture, not
+camera access itself: a configured fallback still requires a fresh successful
+camera-status permission check. Snapshot/token 401/403 denials remain fatal;
+cancellation is never converted into permission to fall back.
 
 The reviewed native contract is BamBuddy `maziggy/bambuddy` revision
 `d469ee6edffdfe112ef68aa87a8fe1ce0e0341c8`, specifically
@@ -78,7 +86,17 @@ associated printer. Native APIs provide no byte-level identity proof.
 
 Fallback is attempted only if native capture is unavailable, unsafe or fails;
 it requires a fresh successful native camera-status permission check when
-associated with a printer. An unassociated configured camera is explicitly
+associated with a printer. An active or unknown viewer state blocks fallback
+unless the private registration explicitly sets `shared_access_verified: true`.
+Leave this false (the default) for direct single-reader cameras. Set it true
+only after independently verifying the exact endpoint supports simultaneous
+clients, such as the station's existing MediaMTX fan-out. A false/inactive
+status is a point-in-time check, not an atomic exclusion against viewers
+connecting afterward; prefer a verified shared endpoint when viewers may connect.
+Standalone capture always requires this shared-access verification, because
+there is no native viewer state to check. The flag is operator evidence, not
+an automatic test or a camera setting; it cannot be supplied by an MCP caller.
+An unassociated configured camera is explicitly
 authorized by local server configuration, not by an upstream camera record.
 Only trusted operators should edit this file. No MCP argument can register a
 camera, choose a URL or override its address.
@@ -102,6 +120,8 @@ RTSP/digest-auth implementations may reject rewritten control URIs; native
 snapshots remain preferable and such compatibility needs real-camera
 acceptance. The station's existing LAN MediaMTX endpoint should be used;
 no new externally accessible proxy or router forwarding is needed.
+Equivalent omitted/explicit RTSP port 554 authorities are accepted; different
+hosts or effective ports are still rejected.
 
 Bounds are fixed: two concurrent captures per server, 20-second overall tool
 deadline (including discovery), 15-second RTSP socket timeout, 32 MiB per
@@ -152,7 +172,10 @@ to that delivered image. Record the SHA-256 when comparing outside metrics.
 
 `get_camera_status` captures one bounded frame and separates `configured`
 width/height/FPS/codec from `measured` values. Measured resolution describes
-the decoded bounded capture. FPS and original stream codec remain null:
+the decoded bounded capture. Status stops after capture/decode: it does not
+encode a delivery image, so valid native JPEGs do not become "unreachable"
+merely because their PNG re-encoding would exceed the output limit.
+FPS and original stream codec remain null:
 neither can be honestly inferred from one JPEG/PNG. No ffprobe connection or
 additional frame is opened. `reachable` means this bounded capture succeeded,
 not an independent network-health diagnosis. Offline, blocked, busy or

@@ -97,7 +97,7 @@ func controlURL(raw string, from, to *url.URL) (string, error) {
 		return "", fmt.Errorf("invalid RTSP control")
 	}
 	if u.IsAbs() {
-		if u.Scheme != "rtsp" || u.Host != from.Host {
+		if u.Scheme != "rtsp" || u.Hostname() != from.Hostname() || rtspPort(u) != rtspPort(from) {
 			return "", fmt.Errorf("foreign RTSP control")
 		}
 		u.Host = to.Host
@@ -107,6 +107,13 @@ func controlURL(raw string, from, to *url.URL) (string, error) {
 		return "", fmt.Errorf("foreign RTSP control")
 	}
 	return raw, nil
+}
+
+func rtspPort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	return "554"
 }
 
 func relayMessages(dst io.Writer, src io.Reader, from, to *url.URL, request bool) error {

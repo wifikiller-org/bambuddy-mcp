@@ -102,8 +102,13 @@ func (s *cameraService) discover(ctx context.Context) ([]cameraRecord, error) {
 		External bool   `json:"external_camera_enabled"`
 		URL      string `json:"external_camera_url"`
 	}
-	if err := s.client.DecodeJSON(ctx, "GET", "/printers/", nil, &printers); err != nil {
-		return nil, cameraError("camera discovery", err)
+	discoveryErr := s.client.DecodeJSON(ctx, "GET", "/printers/", nil, &printers)
+	if discoveryErr != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		printers = nil
+		discoveryErr = cameraError("native camera discovery", discoveryErr)
 	}
 	out := []cameraRecord{}
 	byPrinter := map[int]int{}
@@ -128,9 +133,12 @@ func (s *cameraService) discover(ctx context.Context) ([]cameraRecord, error) {
 		if err := cfg.Validate(); err != nil {
 			return nil, err
 		}
-		entry := cameraRecord{ID: "configured:" + cfg.ID, Name: cfg.Name, Kind: "external", Fallback: true, config: cfg,
-			CaptureSupport: "operator-registered RTSP/TCP single-frame capture"}
+		configured := configuredCamera(cfg)
+		entry := configured
 		if cfg.PrinterID > 0 {
+			if discoveryErr != nil {
+				continue
+			}
 			index, ok := byPrinter[cfg.PrinterID]
 			if !ok || out[index].Kind != "external" {
 				return nil, fmt.Errorf("configured fallback printer must identify a visible active external camera")
@@ -138,30 +146,46 @@ func (s *cameraService) discover(ctx context.Context) ([]cameraRecord, error) {
 			entry = out[index]
 			entry.Fallback, entry.config = true, cfg
 		}
-		if cfg.Width > 0 {
-			entry.Configured.Width = &cfg.Width
-		}
-		if cfg.Height > 0 {
-			entry.Configured.Height = &cfg.Height
-		}
-		if cfg.FPS > 0 {
-			entry.Configured.FPS = &cfg.FPS
-		}
-		if cfg.Codec != "" {
-			entry.Configured.Codec = &cfg.Codec
-		}
+		entry.Configured = configured.Configured
 		if cfg.PrinterID > 0 {
 			out[byPrinter[cfg.PrinterID]] = entry
 		} else {
 			out = append(out, entry)
 		}
 	}
-	return out, nil
+	return out, discoveryErr
+}
+
+func configuredCamera(cfg *camera.Config) cameraRecord {
+	entry := cameraRecord{ID: "configured:" + cfg.ID, Name: cfg.Name, Kind: "external", Fallback: true, config: cfg,
+		CaptureSupport: "operator-registered RTSP/TCP single-frame capture; standalone access requires verified shared endpoint"}
+	if cfg.Width > 0 {
+		entry.Configured.Width = &cfg.Width
+	}
+	if cfg.Height > 0 {
+		entry.Configured.Height = &cfg.Height
+	}
+	if cfg.FPS > 0 {
+		entry.Configured.FPS = &cfg.FPS
+	}
+	if cfg.Codec != "" {
+		entry.Configured.Codec = &cfg.Codec
+	}
+	return entry
 }
 
 func (s *cameraService) resolve(ctx context.Context, id string) (cameraRecord, error) {
 	if len(id) > 96 || (!strings.HasPrefix(id, "bambuddy:") && !strings.HasPrefix(id, "configured:")) {
 		return cameraRecord{}, fmt.Errorf("unknown camera ID; use list_cameras")
+	}
+	for i := range s.configs {
+		cfg := &s.configs[i]
+		if cfg.PrinterID == 0 && id == "configured:"+cfg.ID {
+			if err := cfg.Validate(); err != nil {
+				return cameraRecord{}, err
+			}
+			return configuredCamera(cfg), nil
+		}
 	}
 	rows, err := s.discover(ctx)
 	if err != nil {
@@ -196,7 +220,10 @@ func (s *cameraService) native(ctx context.Context, r cameraRecord) ([]byte, err
 		Mode *string `json:"camera_light_mode"`
 	}
 	if err := s.client.DecodeJSON(ctx, "GET", "/settings/", nil, &settings); err != nil {
-		return nil, err
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, err
+		}
+		return nil, errNativeCameraLight
 	}
 	if settings.Mode == nil || *settings.Mode != "off" {
 		return nil, errNativeCameraLight
@@ -220,10 +247,7 @@ func (s *cameraService) native(ctx context.Context, r cameraRecord) ([]byte, err
 	return b, err
 }
 
-func (s *cameraService) frame(ctx context.Context, r cameraRecord, options camera.Options) (cameraSnapshot, error) {
-	if err := options.Validate(); err != nil {
-		return cameraSnapshot{}, err
-	}
+func (s *cameraService) captureFrame(ctx context.Context, r cameraRecord) (cameraSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return cameraSnapshot{}, err
 	}
@@ -242,6 +266,12 @@ func (s *cameraService) frame(ctx context.Context, r cameraRecord, options camer
 		data, err = s.native(ctx, r)
 	}
 	if !r.Native || err != nil {
+		if ctx.Err() != nil {
+			return cameraSnapshot{}, ctx.Err()
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return cameraSnapshot{}, err
+		}
 		var status *bambuddy.HTTPError
 		if errors.As(err, &status) && (status.Status == 401 || status.Status == 403) {
 			return cameraSnapshot{}, cameraError("camera snapshot permission", err)
@@ -252,12 +282,17 @@ func (s *cameraService) frame(ctx context.Context, r cameraRecord, options camer
 		if r.Native {
 			// A denied native authorization must not be bypassed by direct RTSP.
 			var permission struct {
-				Active bool `json:"active"`
+				Active *bool `json:"active"`
 			}
 			if e := s.client.DecodeJSON(ctx, "GET", fmt.Sprintf("/printers/%d/camera/status", r.PrinterID), nil, &permission); e != nil {
 				return cameraSnapshot{}, cameraError("fallback camera view permission", e)
 			}
+			if !r.config.SharedAccessVerified && (permission.Active == nil || *permission.Active) {
+				return cameraSnapshot{}, fmt.Errorf("RTSP fallback refused: active or unknown viewer state requires an operator-verified shared endpoint")
+			}
 			warnings = append(warnings, "Native snapshot unavailable or unsafe; used explicitly configured RTSP fallback.")
+		} else if !r.config.SharedAccessVerified {
+			return cameraSnapshot{}, fmt.Errorf("standalone RTSP capture requires an operator-verified shared endpoint")
 		}
 		source, decode = "configured_rtsp_tcp", r.config.Decode
 		if decode == "" {
@@ -277,17 +312,33 @@ func (s *cameraService) frame(ctx context.Context, r cameraRecord, options camer
 	if err != nil {
 		return cameraSnapshot{}, err
 	}
-	result, mime, decoded, err := camera.Encode(img, options)
+	if err := ctx.Err(); err != nil {
+		return cameraSnapshot{}, err
+	}
+	return cameraSnapshot{CameraID: r.ID, Source: source, ReceivedAt: received, LatencyMS: latency,
+		SourceWidth: img.Bounds().Dx(), SourceHeight: img.Bounds().Dy(), ColorSpace: "full-range 8-bit nonlinear decoded RGB; Rec.709 luma coefficients; no linear-light conversion",
+		Decode: decode, Warnings: warnings, decoded: img}, nil
+}
+
+func (s *cameraService) frame(ctx context.Context, r cameraRecord, options camera.Options) (cameraSnapshot, error) {
+	if err := options.Validate(); err != nil {
+		return cameraSnapshot{}, err
+	}
+	f, err := s.captureFrame(ctx, r)
+	if err != nil {
+		return cameraSnapshot{}, err
+	}
+	result, mime, decoded, err := camera.Encode(f.decoded, options)
 	if err != nil {
 		return cameraSnapshot{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return cameraSnapshot{}, err
 	}
-	return cameraSnapshot{CameraID: r.ID, Source: source, ReceivedAt: received, LatencyMS: latency,
-		SourceWidth: img.Bounds().Dx(), SourceHeight: img.Bounds().Dy(), Width: decoded.Bounds().Dx(), Height: decoded.Bounds().Dy(),
-		MIME: mime, SHA256: camera.Hash(result), Bytes: len(result), ColorSpace: "full-range 8-bit nonlinear decoded RGB; Rec.709 luma coefficients; no linear-light conversion",
-		Decode: decode, Warnings: warnings, image: result, decoded: decoded}, nil
+	f.Width, f.Height = decoded.Bounds().Dx(), decoded.Bounds().Dy()
+	f.MIME, f.SHA256, f.Bytes = mime, camera.Hash(result), len(result)
+	f.image, f.decoded = result, decoded
+	return f, nil
 }
 
 func cameraImageResult(frame cameraSnapshot) (*mcp.CallToolResult, cameraSnapshot, error) {
@@ -305,7 +356,14 @@ func registerCameras(server *mcp.Server, s *cameraService) {
 			ctx, cancel := context.WithTimeout(ctx, camera.Timeout)
 			defer cancel()
 			rows, err := s.discover(ctx)
-			return nil, Output{rows}, err
+			if ctx.Err() != nil || (err != nil && len(rows) == 0) {
+				return nil, Output{}, err
+			}
+			message := ""
+			if err != nil {
+				message = err.Error()
+			}
+			return nil, Output{map[string]any{"cameras": rows, "native_discovery_error": message}}, nil
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "get_camera_status", Description: "Capture one bounded frame to measure reachability, decoded resolution, receipt timestamp and first-frame request latency. Configured FPS/codec are distinct from unmeasured (null) stream FPS/codec. Does not start a persistent stream.", Annotations: ro},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in cameraInput) (*mcp.CallToolResult, Output, error) {
@@ -315,7 +373,7 @@ func registerCameras(server *mcp.Server, s *cameraService) {
 			if err != nil {
 				return nil, Output{}, err
 			}
-			f, err := s.frame(ctx, r, camera.Options{Format: "png", MaxWidth: 1920, MaxHeight: 1080})
+			f, err := s.captureFrame(ctx, r)
 			if ctx.Err() != nil {
 				return nil, Output{}, ctx.Err()
 			}

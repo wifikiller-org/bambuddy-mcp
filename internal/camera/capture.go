@@ -18,15 +18,16 @@ import (
 const Timeout = 20 * time.Second
 
 type Config struct {
-	ID        string  `json:"id"`
-	Name      string  `json:"name"`
-	PrinterID int     `json:"printer_id,omitempty"`
-	RTSPURL   string  `json:"rtsp_url,omitempty"`
-	Width     int     `json:"width,omitempty"`
-	Height    int     `json:"height,omitempty"`
-	FPS       float64 `json:"fps,omitempty"`
-	Codec     string  `json:"codec,omitempty"`
-	Decode    string  `json:"decode,omitempty"`
+	ID                   string  `json:"id"`
+	Name                 string  `json:"name"`
+	PrinterID            int     `json:"printer_id,omitempty"`
+	RTSPURL              string  `json:"rtsp_url,omitempty"`
+	Width                int     `json:"width,omitempty"`
+	Height               int     `json:"height,omitempty"`
+	FPS                  float64 `json:"fps,omitempty"`
+	Codec                string  `json:"codec,omitempty"`
+	Decode               string  `json:"decode,omitempty"`
+	SharedAccessVerified bool    `json:"shared_access_verified,omitempty"`
 }
 
 var identifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)

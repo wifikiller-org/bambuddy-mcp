@@ -23,6 +23,15 @@ FFmpeg runs once, without a shell or recordings, through a bounded local
 relay that rejects redirects and foreign control origins. Sources are
 operator-registered literal private LAN addresses, never tool-provided URLs.
 Camera tools have fixed capture/time/payload/concurrency limits.
+Capture stdout enforces its ceiling during subprocess copying. RTSP fallback
+refuses active/unknown viewers unless `shared_access_verified: true` records
+operator verification of the exact shared endpoint; standalone capture always
+requires that evidence. An inactive native viewer check is point-in-time only.
+Standalone IDs remain usable during native discovery outages/denials, which
+list results report through `native_discovery_error`. A denied settings read
+blocks native light-sensitive capture but not a separately camera-authorized
+fallback. Status measures capture/decode without delivery encoding, and the
+relay accepts equivalent implicit/explicit RTSP default ports.
 
 The non-root runtime image changes from distroless to Debian slim with
 FFmpeg and CA certificates. Existing endpoint, API key, token, tunnel and
@@ -51,6 +60,10 @@ invalid inputs, payload ceilings, light/permission guards, cancellation,
 concurrency and credential redaction. Real local FFmpeg tests exercise a
 mock RTSP H264 source, one-frame capture through the pinned relay and
 limited-range BT.709 reference conversion. No production camera is used.
+Review regressions also cover bounded subprocess stdout, active/unknown
+viewer refusal and verified shared endpoints, standalone access during
+403/503 native discovery failures, settings-read versus camera-view denial,
+status for a valid JPEG whose PNG exceeds 4 MiB, and default-port SDP controls.
 
 Ran locally: `go test ./...`, `go test -race ./...`, `go vet ./...`,
 the Go server build, dependency checksum/unchanged-lock checks and
