@@ -10,6 +10,7 @@ remain in their original release documents.
 
 | Version | Notes and acceptance |
 | --- | --- |
+| 0.25.0 | [Scoped support settings and slice evidence](release-0.25.0.md) |
 | 0.24.0 | [Optional Base64 camera compatibility](release-0.24.0.md) |
 | 0.23.0 | [Read-only camera images and quality metrics](release-0.23.0.md) |
 | 0.22.0 | [Library management and named slice output](release-0.22.0.md) |

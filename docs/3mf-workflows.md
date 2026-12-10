@@ -31,7 +31,9 @@ typed settings, for example `{"wall_loops":3,"sparse_infill_density":20}`.
 Pass that plan's source hash and an explicit new filename to
 `patch_3mf_settings`. Check the destination for collisions and preserve the
 original. The copy is uploaded and read back byte for byte. All ZIP entries
-outside the global settings member are copied verbatim.
+outside the requested settings members are copied verbatim. Optional
+`model_changes` explicitly changes exact object/part/plate overrides in the
+same copy; without it, existing overrides remain intact.
 
 Use the normal slicing workflow to choose printer, process and filament
 presets. Direct profile, nozzle, temperature and cooling rewrites are outside
@@ -67,6 +69,12 @@ Inspect `get_slice_status.result_validation.gcode_config`, then
 `get_layer_statistics` or `get_slice_report` for actual path evidence.
 See [supported parameters and evidence states](mcp-tools.md#expanded-process-settings).
 Matching raft parameters alone do not prove raft extrusion.
+
+For tree-support strength parameters and the global/object conflict workflow,
+see [support settings](support-settings.md). Optional `model_changes` lets a
+preview explicitly change or remove object overrides alongside process and
+per-position filament edits in one verified new copy. A matching global value
+alone does not establish that it was effective for an object.
 
 ## Scoped model and plate settings
 

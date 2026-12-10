@@ -13,7 +13,7 @@ import (
 type ModelPatch struct {
 	ID     int                  `json:"id" jsonschema:"Unsliced library 3MF ID"`
 	Target analysis.ModelTarget `json:"target" jsonschema:"Object ID, optionally part ID, or an exclusive plate ID from inspect_model_settings"`
-	Key    string               `json:"key" jsonschema:"Supported setting key at the requested scope"`
+	Key    string               `json:"key" jsonschema:"Supported setting at the requested scope. Support/tree parameters are object-only; tree_support_wall_count=-1 is automatic; support_filament and support_interface_filament use 0=automatic or an existing one-based project position, not AMS or spool IDs."`
 	Value  any                  `json:"value,omitempty" jsonschema:"Typed new value, or omit when removing an override"`
 	Remove bool                 `json:"remove,omitempty" jsonschema:"Remove the explicit override and defer inheritance to the slicer"`
 }
@@ -97,7 +97,8 @@ func prepareModelPatch(data []byte, in ModelPatch) (map[string]any, []byte, erro
 		globalKey = "curr_bed_type"
 	}
 	return map[string]any{"source_sha256": digest(data), "target": t, "key": in.Key, "old_override": old, "new_override": newValue, "comparison": diff,
-		"global_value": project[globalKey], "effective_value": "requires slicing; missing overrides inherit according to Slicer scope"}, edited, nil
+		"global_value": project[globalKey], "setting_provenance": after.SettingProvenance, "original_setting_provenance": before.SettingProvenance,
+		"effective_value": "unknown: recorded configuration inheritance is not per-object effective slicer or path evidence"}, edited, nil
 }
 
 func registerModelPatch(s *mcp.Server, c *bambuddy.Client) {

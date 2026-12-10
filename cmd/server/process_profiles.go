@@ -403,6 +403,7 @@ func saveLocalProcess(ctx context.Context, c inventoryClient, in ProcessSaveInpu
 	setting["name"], setting["type"], setting["from"], setting["inherits"] = in.Name, "process", "User", ""
 	result := map[string]any{"base": map[string]any{"source": in.Base.Source, "id": in.Base.ID, "name": row["name"]}, "name": in.Name,
 		"changes": diff, "dry_run": in.DryRun, "base_unchanged": "the base profile is only read"}
+	result["support_filament_scope"] = "0 is automatic; positive values are project positions, validated against the project at patch/slice time, never AMS or spool IDs"
 	if in.DryRun {
 		result["setting_keys"] = len(setting)
 		return result, nil
@@ -509,7 +510,9 @@ func registerProcessProfiles(s *mcp.Server, c *bambuddy.Client, mu *sync.Mutex) 
 		if err != nil {
 			return nil, Output{}, err
 		}
-		return nil, Output{map[string]any{"catalog": row, "values": values, "compatibility": processCompatibility(row, values, in.Printer, in.Nozzle, in.Material)}}, nil
+		return nil, Output{map[string]any{"catalog": row, "values": values, "compatibility": processCompatibility(row, values, in.Printer, in.Nozzle, in.Material),
+			"parameter_definitions": analysis.ProcessParameterDefinitions(), "definition_version": analysis.SupportDefinitionVersion,
+			"value_evidence": "Slicer-resolved process profile; object/part/project overrides and geometry-dependent effective settings are not included"}}, nil
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "compare_process_profiles", Annotations: ro, Description: "Compare the Slicer-resolved values of two process profiles and list every differing key."}, func(ctx context.Context, _ *mcp.CallToolRequest, in ProcessCompareInput) (*mcp.CallToolResult, Output, error) {
 		rowA, a, err := resolveProcess(ctx, c, in.A)

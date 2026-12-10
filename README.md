@@ -8,6 +8,10 @@ native projects, inventory and filament profiles.
 - Prepare and validate versioned 3MF copies, slice them and verify results.
 - Edit raft and extended support settings with three-way configuration
   evidence and G-code path analysis. See [raft workflows](docs/3mf-workflows.md#raft-and-support).
+- Set tree parameters, automatic or explicit support filament positions and
+  targeted object overrides in verified project copies. Inspect shadowing,
+  recorded setting provenance and actual Support/Interface/Brim feature tools;
+  see [support settings and evidence limits](docs/support-settings.md).
 - Translate mirrored or sheared instances without changing their linear
   transforms. Arrange existing instances with conservative bounding boxes or
   nest parts by their projected contours, including maximum-copy searches.
@@ -59,6 +63,7 @@ is off by default; all other workflows keep using the existing API key.
 | LAN clients (Codex, VS Code, Claude Code), local HTTPS and 3MF transfer | [Local LAN access](docs/local-lan-access.md) |
 | MCP tool reference | [Tools](docs/mcp-tools.md) |
 | Library, 3MF editing and slicing | [3MF workflows](docs/3mf-workflows.md) |
+| Tree/support parameters, object overrides and filament/path evidence | [Support settings](docs/support-settings.md) |
 | Instance duplication and contour-based plate arrangement | [Plate arrangement](docs/plate-arrangement.md) |
 | Managed library folders, safe renames, cleanup preview and named slices | [Library workflows](docs/library-folders.md) |
 | Native projects, BOM, imports and exports | [Project API](docs/native-project-api.md) |

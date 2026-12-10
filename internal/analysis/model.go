@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"math"
@@ -32,8 +33,11 @@ type ModelPlate struct {
 	} `xml:"model_instance" json:"instances"`
 }
 type ModelSettings struct {
-	Objects []ModelObject `xml:"object" json:"objects"`
-	Plates  []ModelPlate  `xml:"plate" json:"plates"`
+	Objects               []ModelObject           `xml:"object" json:"objects"`
+	Plates                []ModelPlate            `xml:"plate" json:"plates"`
+	SettingProvenance     []ScopedSettingEvidence `xml:"-" json:"setting_provenance,omitempty"`
+	ResolutionState       string                  `xml:"-" json:"resolution_state,omitempty"`
+	ConfigurationWarnings []string                `xml:"-" json:"configuration_warnings,omitempty"`
 }
 
 func metadataMap(m []Metadata) map[string]string {
@@ -46,13 +50,33 @@ func metadataMap(m []Metadata) map[string]string {
 	return out
 }
 func ReadModelSettings(data []byte) (ModelSettings, error) {
-	var d ModelSettings
-	b, e := Member(data, "Metadata/model_settings.config", 8<<20)
-	if e != nil {
-		return d, e
+	b, err := Member(data, ModelSettingsMember, 8<<20)
+	if err != nil {
+		return ModelSettings{}, err
 	}
-	if e = xml.Unmarshal(b, &d); e != nil {
-		return d, e
+	d, err := ParseModelSettings(b)
+	if err != nil {
+		return d, err
+	}
+	archive, err := readArchive(data)
+	var project map[string]json.RawMessage
+	if err == nil {
+		project, err = ReadProjectConfig(archive)
+	}
+	if err != nil {
+		d.ResolutionState = "unavailable: " + err.Error()
+	} else {
+		d.SettingProvenance = ResolveModelSettings(d, project, nil, nil)
+		d.ConfigurationWarnings = SupportConfigurationWarnings(d, project)
+		d.ResolutionState = "recorded_project_object_part_inheritance; standard/process profile layers unavailable unless independently resolved; effective slicer values unknown"
+	}
+	return d, nil
+}
+
+func ParseModelSettings(data []byte) (ModelSettings, error) {
+	var d ModelSettings
+	if err := xml.Unmarshal(data, &d); err != nil {
+		return d, err
 	}
 	if len(d.Objects) == 0 {
 		return d, fmt.Errorf("no model objects")
@@ -65,10 +89,17 @@ func ReadModelSettings(data []byte) (ModelSettings, error) {
 		}
 		seen[o.ID] = true
 		o.Settings = metadataMap(o.Metadata)
+		if err := validateSettingMetadata(o.Metadata); err != nil {
+			return d, fmt.Errorf("object %s: %w", o.ID, err)
+		}
 		for j := range o.Parts {
 			p := &o.Parts[j]
+			if err := validateSettingMetadata(p.Metadata); err != nil {
+				return d, fmt.Errorf("object %s part %s: %w", o.ID, p.ID, err)
+			}
 			p.Settings = metadataMap(p.Metadata)
 		}
+
 	}
 	for i := range d.Plates {
 		p := &d.Plates[i]
@@ -80,21 +111,37 @@ func ReadModelSettings(data []byte) (ModelSettings, error) {
 	return d, nil
 }
 
+func validateSettingMetadata(entries []Metadata) error {
+	seen := map[string]bool{}
+	for _, entry := range entries {
+		if !IsProcessSetting(entry.Key) && entry.Key != "extruder" {
+			continue
+		}
+		if seen[entry.Key] {
+			return fmt.Errorf("ambiguous duplicate setting %s", entry.Key)
+		}
+		seen[entry.Key] = true
+	}
+	return nil
+}
+
 type ObjectDifference struct {
 	Path     string `json:"path"`
 	Original any    `json:"original"`
 	Result   any    `json:"result"`
 }
 type ModelComparison struct {
-	Matching           string             `json:"matching"`
-	Differences        []ObjectDifference `json:"differences"`
-	IgnoredMatrixNoise int                `json:"ignored_matrix_noise"`
-	OriginalObjects    int                `json:"original_objects"`
-	ResultObjects      int                `json:"result_objects"`
+	Matching           string                  `json:"matching"`
+	Differences        []ObjectDifference      `json:"differences"`
+	IgnoredMatrixNoise int                     `json:"ignored_matrix_noise"`
+	OriginalObjects    int                     `json:"original_objects"`
+	ResultObjects      int                     `json:"result_objects"`
+	OriginalProvenance []ScopedSettingEvidence `json:"original_setting_provenance,omitempty"`
+	ResultProvenance   []ScopedSettingEvidence `json:"result_setting_provenance,omitempty"`
 }
 
 func CompareModels(a, b ModelSettings) ModelComparison {
-	out := ModelComparison{Matching: "object and part IDs; renumbered objects are reported as added/removed, not assumed identical", Differences: []ObjectDifference{}, OriginalObjects: len(a.Objects), ResultObjects: len(b.Objects)}
+	out := ModelComparison{Matching: "object and part IDs; renumbered objects are reported as added/removed, not assumed identical", Differences: []ObjectDifference{}, OriginalObjects: len(a.Objects), ResultObjects: len(b.Objects), OriginalProvenance: a.SettingProvenance, ResultProvenance: b.SettingProvenance}
 	flatten := func(d ModelSettings) map[string]any {
 		m := map[string]any{}
 		for _, o := range d.Objects {

@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -38,6 +39,10 @@ type SliceValidation struct {
 	SlicedObjects           map[int][]SlicedObject              `json:"sliced_objects,omitempty"`
 	GCodeConfig             map[int]map[string]GCodeConfigCheck `json:"gcode_config,omitempty"`
 	Evidence                map[string]string                   `json:"additional_evidence,omitempty"`
+	SettingProvenance       []ScopedSettingEvidence             `json:"result_setting_provenance,omitempty"`
+	Warnings                []string                            `json:"warnings,omitempty"`
+	PathEvidence            map[string]LayerEvidence            `json:"path_evidence,omitempty"`
+	SupportPaths            map[string]SupportPathEvidence      `json:"support_path_validation,omitempty"`
 }
 
 type SlicedObject struct {
@@ -59,6 +64,7 @@ type GCodeConfigCheck struct {
 }
 
 type ParameterDelta struct {
+	Requested             json.RawMessage `json:"requested,omitempty"`
 	Source                json.RawMessage `json:"source_embedded,omitempty"`
 	Result                json.RawMessage `json:"result_embedded,omitempty"`
 	ProjectOverrideGroups []int           `json:"source_explicit_override_groups,omitempty"`
@@ -154,7 +160,11 @@ func SnapshotSlice(data []byte, plate int) (*SliceExpectation, error) {
 	return snapshot, nil
 }
 
-func ValidateSlice(source *SliceExpectation, data []byte, report Report) (out SliceValidation) {
+func ValidateSlice(source *SliceExpectation, data []byte, report Report) SliceValidation {
+	return ValidateSliceContext(context.Background(), source, data, report)
+}
+
+func ValidateSliceContext(ctx context.Context, source *SliceExpectation, data []byte, report Report) (out SliceValidation) {
 	out = SliceValidation{ExpectedPlates: []int{}, ExpectedSliced: []int{}, ReportedSliced: []int{}, Failures: []string{}, Unknown: []string{}}
 	defer func() {
 		out.State = "validated"
@@ -169,6 +179,11 @@ func ValidateSlice(source *SliceExpectation, data []byte, report Report) (out Sl
 	for _, plate := range report.Plates {
 		actual[plate.Index] = true
 		out.ReportedSliced = append(out.ReportedSliced, plate.Index)
+	}
+	report.AddLayerEvidence(ctx, data)
+	out.PathEvidence, out.SupportPaths = report.PathEvidence, report.SupportPaths
+	for _, check := range out.SupportPaths {
+		out.Failures = append(out.Failures, check.Failures...)
 	}
 	if source == nil {
 		out.Unknown = append(out.Unknown, "pre-slice project structure unavailable")
@@ -241,6 +256,24 @@ func ValidateSlice(source *SliceExpectation, data []byte, report Report) (out Sl
 	}
 	out.SourceObjectOverrides = sliceObjectOverrides(source.Model)
 	out.ResultObjectOverrides = sliceObjectOverrides(result.Model)
+	out.SettingProvenance = result.Model.SettingProvenance
+	requested := map[string]string{}
+	for key, delta := range out.Parameters {
+		if source.EmbeddedSettings && slices.Contains(delta.ProjectOverrideGroups, 0) {
+			delta.Requested = delta.Source
+			out.Parameters[key] = delta
+			requested[key] = configText(delta.Source)
+		}
+	}
+	out.Warnings = ModelOverrideWarnings(source.Model, requested)
+	if len(out.Warnings) > 0 {
+		out.Unknown = append(out.Unknown, "explicit global settings are shadowed or unsupported at model scope; CONFIG_BLOCK is not per-object effective evidence")
+	}
+	out.Warnings = append(out.Warnings, result.Model.ConfigurationWarnings...)
+	if len(result.Model.ConfigurationWarnings) > 0 {
+		out.Unknown = append(out.Unknown, "support Z-gap rounding requires per-object effective slicer evidence")
+	}
+	out.Warnings = append(out.Warnings, "Configuration and G-code paths do not prove tree-support mechanical stability, adhesion or material compatibility.")
 	compareSliceOccupancy(source, result, &out)
 	compareSliceInstances(source, result, &out)
 	out.Evidence = map[string]string{}
@@ -353,7 +386,7 @@ func compareGCodeConfig(source *SliceExpectation, gcodes map[int][]byte, out *Sl
 		}
 		checks := map[string]GCodeConfigCheck{}
 		var absent []string
-		for _, key := range gcodeConfigKeys {
+		for _, key := range sliceConfigKeys() {
 			raw, embedded := source.Settings[key]
 			if !embedded {
 				continue
@@ -706,7 +739,7 @@ func CompareSliceParameters(source, result map[string]json.RawMessage) map[strin
 	for i, raw := range rawGroups {
 		groups[i], _ = ProcessOverrideKeys(raw)
 	}
-	for _, key := range []string{
+	keys := []string{
 		"raft_layers", "raft_expansion", "raft_contact_distance", "raft_first_layer_density", "raft_first_layer_expansion",
 		"support_remove_small_overhang", "support_expansion", "support_critical_regions_only", "support_interface_not_for_body",
 		"support_object_first_layer_gap", "support_interface_loop_pattern", "support_bottom_interface_spacing", "brim_object_gap",
@@ -726,7 +759,10 @@ func CompareSliceParameters(source, result map[string]json.RawMessage) map[strin
 		"support_interface_bottom_layers", "support_interface_spacing", "support_base_pattern_spacing", "overhang_fan_threshold",
 		"enable_overhang_bridge_fan", "full_fan_speed_layer", "slow_down_layer_time", "slow_down_min_speed",
 		"supertack_plate_temp", "supertack_plate_temp_initial_layer",
-	} {
+	}
+	keys = append(keys, ProcessSettingKeys()...)
+	slices.Sort(keys)
+	for _, key := range slices.Compact(keys) {
 		a, b := source[key], result[key]
 		if a != nil || b != nil {
 			delta := ParameterDelta{Source: a, Result: b, Changed: !SameProcessConfigValue(key, string(a), string(b)) || (a == nil) != (b == nil)}
@@ -734,9 +770,20 @@ func CompareSliceParameters(source, result map[string]json.RawMessage) map[strin
 				if group[key] {
 					delta.ProjectOverrideGroups = append(delta.ProjectOverrideGroups, i)
 				}
+
 			}
 			out[key] = delta
 		}
 	}
 	return out
+}
+
+func sliceConfigKeys() []string {
+	keys := slices.Clone(gcodeConfigKeys)
+	for _, key := range ProcessSettingKeys() {
+		if !slices.Contains(keys, key) {
+			keys = append(keys, key)
+		}
+	}
+	return keys
 }

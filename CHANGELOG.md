@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+## 0.25.0
+
+[Release notes and support acceptance](docs/releases/release-0.25.0.md).
+
+- Extend the shared typed process registry with verified Bambu Studio
+  02.09.01.70 tree parameters, support line width/base pattern and explicit
+  base/interface filament positions, including automatic wall count -1 and
+  filament 0. Reject nonexistent/obsolete tree-brim and brim-material keys.
+- Add explicit `model_changes` to global and reconstruction preview/write
+  pairs. Edit or remove exact object overrides in the same new copy as process
+  and filament changes; never remove existing overrides implicitly.
+- Report recorded project/object/part provenance, global shadowing, missing
+  profile/effective evidence and prime-tower support-gap rounding warnings.
+  Keep support parameters object-only, derived from the typed registry.
+- Extend slice comparisons to every allowlisted process key, preserve recorded
+  requests/source/result values, and report feature-specific Support, Interface,
+  Brim and explicit Support brim paths/tools. Validate fixed uniform support
+  positions only with corroborated single-nozzle A1 tool mapping.
+- Preserve existing legacy tool inputs and tool count (138), copy/hash/readback
+  guards, geometry/painting/layout and filament-sequence bytes. Expose existing
+  sequence JSON read-only; no invented `brim_filament` or sequence-edit tool.
+- Add fixture/mock acceptance for the 0.2-mm A1 mixed-material case. Effective
+  per-object post-normalization values and mechanical stability are not proven;
+  track the read-only API dependency in
+  [maziggy/bambuddy#3952](https://github.com/maziggy/bambuddy/issues/3952).
+  No migration, printer actions, production writes or deployment.
+
 ## 0.24.0
 
 [Release notes and Base64 compatibility acceptance](docs/releases/release-0.24.0.md).

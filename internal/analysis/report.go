@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -38,12 +39,13 @@ type Plate struct {
 	Filaments         []Filament `json:"filaments"`
 }
 type Report struct {
-	Version      string                   `json:"slicer_version"`
-	Plates       []Plate                  `json:"plates"`
-	Seconds      int64                    `json:"total_seconds"`
-	Grams        float64                  `json:"total_grams"`
-	Usage        FilamentUsage            `json:"filament_usage"`
-	PathEvidence map[string]LayerEvidence `json:"path_evidence,omitempty"`
+	Version      string                         `json:"slicer_version"`
+	Plates       []Plate                        `json:"plates"`
+	Seconds      int64                          `json:"total_seconds"`
+	Grams        float64                        `json:"total_grams"`
+	Usage        FilamentUsage                  `json:"filament_usage"`
+	PathEvidence map[string]LayerEvidence       `json:"path_evidence,omitempty"`
+	SupportPaths map[string]SupportPathEvidence `json:"support_path_validation,omitempty"`
 }
 
 type LayerEvidence struct {
@@ -54,6 +56,13 @@ type LayerEvidence struct {
 
 func (r *Report) AddLayerEvidence(ctx context.Context, data []byte) {
 	r.PathEvidence = map[string]LayerEvidence{}
+	r.SupportPaths = map[string]SupportPathEvidence{}
+	model, modelErr := ReadModelSettings(data)
+	archive, configErr := OpenProjectArchive(data)
+	var project map[string]json.RawMessage
+	if configErr == nil {
+		project, configErr = ReadProjectConfig(archive)
+	}
 	for _, plate := range r.Plates {
 		err := ctx.Err()
 		var gcode []byte
@@ -72,6 +81,11 @@ func (r *Report) AddLayerEvidence(ctx context.Context, data []byte) {
 			evidence.State, evidence.Summary = "available", &layers
 		}
 		r.PathEvidence[strconv.Itoa(plate.Index)] = evidence
+		if err == nil && modelErr == nil && configErr == nil {
+			r.SupportPaths[strconv.Itoa(plate.Index)] = supportPathChecks(gcode, model, project, layers)
+		} else {
+			r.SupportPaths[strconv.Itoa(plate.Index)] = SupportPathEvidence{State: "unknown", Unknown: []string{fmt.Sprintf("path/configuration evidence unavailable: paths=%v model=%v project=%v", err, modelErr, configErr)}}
+		}
 	}
 }
 

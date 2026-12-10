@@ -31,21 +31,23 @@ type LayerStat struct {
 	Tools              map[string]int     `json:"extrusion_moves_by_tool"`
 }
 type LayerReport struct {
-	Layers          []LayerStat `json:"layers"`
-	RenderedArcs    int         `json:"supported_arc_moves"`
-	UnsupportedArcs int         `json:"unsupported_arc_moves"`
-	SupportLayers   int         `json:"support_layers"`
-	SupportTotalMM  float64     `json:"support_total_mm"`
-	ModelLayers     int         `json:"model_layers"`
-	ModelTotalMM    float64     `json:"model_total_mm"`
-	FirstModelZ     *float64    `json:"first_model_extrusion_z_mm,omitempty"`
-	RaftState       string      `json:"raft_evidence"`
-	RaftPresent     *bool       `json:"raft_present,omitempty"`
-	RaftLayers      int         `json:"explicit_raft_marker_layers"`
-	RaftZ           []float64   `json:"explicit_raft_z_mm"`
-	RaftTotalMM     float64     `json:"explicit_raft_path_mm"`
-	BrimTotalMM     float64     `json:"brim_total_mm"`
-	Notes           []string    `json:"notes"`
+	Layers             []LayerStat                   `json:"layers"`
+	RenderedArcs       int                           `json:"supported_arc_moves"`
+	UnsupportedArcs    int                           `json:"unsupported_arc_moves"`
+	SupportLayers      int                           `json:"support_layers"`
+	SupportTotalMM     float64                       `json:"support_total_mm"`
+	ModelLayers        int                           `json:"model_layers"`
+	ModelTotalMM       float64                       `json:"model_total_mm"`
+	FirstModelZ        *float64                      `json:"first_model_extrusion_z_mm,omitempty"`
+	RaftState          string                        `json:"raft_evidence"`
+	RaftPresent        *bool                         `json:"raft_present,omitempty"`
+	RaftLayers         int                           `json:"explicit_raft_marker_layers"`
+	RaftZ              []float64                     `json:"explicit_raft_z_mm"`
+	RaftTotalMM        float64                       `json:"explicit_raft_path_mm"`
+	BrimTotalMM        float64                       `json:"brim_total_mm"`
+	SupportBrimTotalMM float64                       `json:"explicit_support_brim_total_mm"`
+	FeatureToolPathMM  map[string]map[string]float64 `json:"feature_path_mm_by_gcode_tool"`
+	Notes              []string                      `json:"notes"`
 }
 type segment struct {
 	x, y, u, v float64
@@ -74,7 +76,7 @@ func ParseLayers(ctx context.Context, data []byte, selected int) (LayerReport, [
 	absXYZ, absE := true, true
 	plane := 17
 	relativeCenter := true
-	tool := 0
+	tool, featureTool := 0, -1
 	feature := ""
 	layer := 0
 	scanner := bufio.NewScanner(bytes.NewReader(data))
@@ -156,8 +158,10 @@ func ParseLayers(ctx context.Context, data []byte, selected int) (LayerReport, [
 			continue
 		}
 		if strings.HasPrefix(op, "T") {
+			featureTool = -1
 			if v, err := strconv.Atoi(op[1:]); err == nil && v >= 0 && v < 32 {
 				tool = v
+				featureTool = v
 			}
 			continue
 		}
@@ -256,6 +260,17 @@ func ParseLayers(ctx context.Context, data []byte, selected int) (LayerReport, [
 					st.Tools[strconv.Itoa(tool)]++
 					st.ToolPathMM[strconv.Itoa(tool)] += dist
 					kind = extrusionFeature(feature)
+					featureKind := kind
+					if feature == "support transition" || feature == "support ironing" {
+						featureKind = strings.ReplaceAll(feature, " ", "_")
+					}
+					if out.FeatureToolPathMM == nil {
+						out.FeatureToolPathMM = map[string]map[string]float64{}
+					}
+					if out.FeatureToolPathMM[featureKind] == nil {
+						out.FeatureToolPathMM[featureKind] = map[string]float64{}
+					}
+					out.FeatureToolPathMM[featureKind][strconv.Itoa(featureTool)] += dist
 					switch kind {
 					case "raft_base":
 						st.RaftBaseMM += dist
@@ -268,6 +283,9 @@ func ParseLayers(ctx context.Context, data []byte, selected int) (LayerReport, [
 						st.SupportInterfaceMM += dist
 					case "brim":
 						st.BrimMM += dist
+						st.OtherMM += dist
+					case "support_brim":
+						out.SupportBrimTotalMM += dist
 						st.OtherMM += dist
 					case "model":
 						st.ModelMM += dist
@@ -354,6 +372,7 @@ func ParseLayers(ctx context.Context, data []byte, selected int) (LayerReport, [
 	if out.UnsupportedArcs > 0 {
 		out.Notes = append(out.Notes, "Unsupported arcs make path lengths and first model extrusion evidence incomplete.")
 	}
+	out.Notes = append(out.Notes, "Feature tools are raw zero-based G-code T indices, not AMS or spool IDs; -1 is unknown/unselected. Support brim is only separate with an explicit feature label. Path presence is not mechanical stability evidence. Conditional firmware execution is not simulated.")
 	return out, segs, nil
 }
 
@@ -369,6 +388,8 @@ func extrusionFeature(feature string) string {
 		return "support"
 	case "brim":
 		return "brim"
+	case "support brim":
+		return "support_brim"
 	case "inner wall", "outer wall", "overhang wall", "sparse infill", "internal solid infill", "top surface", "bottom surface", "ironing", "bridge", "gap infill", "floating vertical shell":
 		return "model"
 	case "", "undefined", "multiple":

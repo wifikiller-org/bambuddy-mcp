@@ -97,6 +97,11 @@ plates:
 - `center_on_plate: true` translates the selection on each resulting plate
   so its XY bounding box is centred. Z and rotation are unchanged.
 
+When combining `selection` with `model_changes`, use source plate IDs. A
+single retained source plate maps to result plate `1` under `single_plate`;
+the preview's setting delta uses that result ID. Plate-scoped edits are
+rejected for discarded plates or when multiple source plates are merged.
+
 Removed instances disappear from the build, plate and assemble metadata.
 Root objects no longer reachable from a kept build item, following nested
 components across model files, are removed together with their settings,

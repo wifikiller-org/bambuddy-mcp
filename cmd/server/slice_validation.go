@@ -164,7 +164,27 @@ func attachSliceEvidence(ctx context.Context, c *bambuddy.Client, value any, pla
 			job["warnings"] = plan.Warnings
 		}
 	}
-	validation = analysis.ValidateSlice(expectation, data, report)
+	validation = analysis.ValidateSliceContext(ctx, expectation, data, report)
+	if plan != nil {
+		if validation.Parameters == nil {
+			validation.Parameters = map[string]analysis.ParameterDelta{}
+		}
+		for key, requested := range plan.ProcessOverrides {
+			delta := validation.Parameters[key]
+			delta.Requested, _ = json.Marshal(requested)
+			if expectation != nil {
+				delta.Source = expectation.Settings[key]
+			}
+			validation.Parameters[key] = delta
+		}
+		if expectation != nil {
+			modelWarnings := analysis.ModelOverrideWarnings(expectation.Model, plan.ProcessOverrides)
+			validation.Warnings = append(validation.Warnings, modelWarnings...)
+			if len(modelWarnings) > 0 {
+				markSliceUnknown(&validation, "requested global overrides are shadowed at object scope; per-object effective slice settings unavailable")
+			}
+		}
+	}
 	if plan != nil && len(validation.ExpectedSliced) > 0 && (len(plan.Filaments) > 0 || len(plan.ProcessOverrides) > 0) {
 		validateResolvedPlateSettings(data, plan, report, &validation)
 		if expectation != nil && len(plan.Filaments) > 0 {

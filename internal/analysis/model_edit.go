@@ -114,18 +114,16 @@ func SupportedModelOverride(target ModelTarget, key string) bool {
 	if target.PlateID != "" {
 		return key == "bed_type"
 	}
+	if r, ok := processRules[key]; ok && r.object {
+		return target.PartID == ""
+	}
 	switch key {
 	case "wall_loops", "sparse_infill_density", "sparse_infill_pattern", "top_shell_layers", "bottom_shell_layers", "extruder",
 		"inner_wall_speed", "outer_wall_speed", "sparse_infill_speed", "internal_solid_infill_speed", "top_surface_speed",
 		"internal_solid_infill_pattern", "infill_wall_overlap", "bridge_speed",
 		"overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed", "overhang_4_4_speed", "overhang_totally_speed":
 		return true
-	case "seam_position", "brim_type", "brim_width", "brim_object_gap", "enable_support", "support_type", "support_style",
-		"support_threshold_angle", "support_on_build_plate_only", "support_object_xy_distance", "support_top_z_distance",
-		"support_bottom_z_distance", "support_interface_top_layers", "support_interface_bottom_layers",
-		"support_interface_spacing", "support_bottom_interface_spacing", "support_speed", "support_interface_speed",
-		"support_base_pattern_spacing", "raft_layers", "support_remove_small_overhang", "support_expansion",
-		"support_critical_regions_only", "support_object_first_layer_gap":
+	case "seam_position", "brim_type", "brim_width", "brim_object_gap", "raft_layers":
 		return target.PartID == ""
 	default:
 		return false
@@ -153,7 +151,11 @@ func EncodeModelOverride(target ModelTarget, key string, value json.RawMessage, 
 		return strconv.Itoa(pos), nil
 	}
 	if SupportedModelOverride(target, key) {
-		return EncodeProcessSetting(key, value)
+		encoded, err := EncodeProcessSetting(key, value)
+		if err == nil {
+			err = ValidateSupportFilament(key, encoded, project)
+		}
+		return encoded, err
 	}
 	if IsFilamentSetting(key) {
 		return "", fmt.Errorf("%s is filament-scoped and has no object or part override; use filament_changes in preview_3mf_changes", key)

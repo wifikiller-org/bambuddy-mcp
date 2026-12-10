@@ -165,6 +165,22 @@ func (p *ProjectArchive) Replace(name string, data []byte) ([]byte, error) {
 	return p.replaceMembers(map[string][]byte{name: data}, nil)
 }
 
+func (p *ProjectArchive) ValidateSettingsReplacements(replacements map[string][]byte) error {
+	for name := range replacements {
+		if name != ProjectSettingsMember && name != ModelSettingsMember {
+			return fmt.Errorf("not a settings member: %s", name)
+		}
+	}
+	return p.validateMemberReplacements(replacements, false)
+}
+
+func (p *ProjectArchive) ReplaceSettings(replacements map[string][]byte) ([]byte, error) {
+	if err := p.ValidateSettingsReplacements(replacements); err != nil {
+		return nil, err
+	}
+	return p.writeValidatedMembers(replacements, nil)
+}
+
 func (p *ProjectArchive) replaceMembers(replace map[string][]byte, remove map[string]bool) ([]byte, error) {
 	return p.writeMembers(replace, remove, false)
 }
@@ -173,19 +189,30 @@ func (p *ProjectArchive) replaceMembers(replace map[string][]byte, remove map[st
 // used by reconstruction, which verifies afterwards that no slicing artifact
 // remains.
 func (p *ProjectArchive) writeMembers(replace map[string][]byte, remove map[string]bool, allowSliced bool) ([]byte, error) {
+	if err := p.validateMemberReplacements(replace, allowSliced); err != nil {
+		return nil, err
+	}
+	return p.writeValidatedMembers(replace, remove)
+}
+
+func (p *ProjectArchive) validateMemberReplacements(replace map[string][]byte, allowSliced bool) error {
 	if p.Sliced && !allowSliced {
-		return nil, fmt.Errorf("editing a sliced 3MF is unsupported; choose the source project")
+		return fmt.Errorf("editing a sliced 3MF is unsupported; choose the source project")
 	}
 	for name, data := range replace {
 		if p.members[name] == nil || len(data) > 8<<20 {
-			return nil, fmt.Errorf("invalid replacement member")
+			return fmt.Errorf("invalid replacement member")
 		}
 	}
 	for member := range p.members {
 		if strings.HasPrefix(strings.ToLower(member), "_xmlsignatures/") {
-			return nil, fmt.Errorf("editing signed packages is unsupported")
+			return fmt.Errorf("editing signed packages is unsupported")
 		}
 	}
+	return nil
+}
+
+func (p *ProjectArchive) writeValidatedMembers(replace map[string][]byte, remove map[string]bool) ([]byte, error) {
 	var out bytes.Buffer
 	w := zip.NewWriter(&out)
 	if err := w.SetComment(p.zip.Comment); err != nil {
@@ -235,66 +262,77 @@ type settingRule struct {
 	min, max float64
 	integer  bool
 	choices  string
+	object   bool
 }
 
 var processRules = map[string]settingRule{
-	"raft_layers":                      {min: 0, max: 100, integer: true},
-	"raft_expansion":                   {unit: "mm", min: 0, max: math.MaxFloat64},
-	"raft_contact_distance":            {unit: "mm", min: 0, max: math.MaxFloat64},
-	"raft_first_layer_density":         {unit: "%", min: 10, max: 100},
-	"raft_first_layer_expansion":       {unit: "mm", min: -1, max: math.MaxFloat64},
-	"support_remove_small_overhang":    {unit: "bool"},
-	"support_expansion":                {unit: "mm", min: -math.MaxFloat64, max: math.MaxFloat64},
-	"support_critical_regions_only":    {unit: "bool"},
-	"support_interface_not_for_body":   {unit: "bool"},
-	"support_object_first_layer_gap":   {unit: "mm", min: 0, max: 10},
-	"support_interface_loop_pattern":   {unit: "bool"},
-	"layer_height":                     {unit: "mm", min: .05, max: .64},
-	"initial_layer_print_height":       {unit: "mm", min: .05, max: .64},
-	"wall_loops":                       {min: 0, max: 20, integer: true},
-	"top_shell_layers":                 {min: 0, max: 50, integer: true},
-	"bottom_shell_layers":              {min: 0, max: 50, integer: true},
-	"sparse_infill_density":            {unit: "%", min: 0, max: 100},
-	"sparse_infill_pattern":            {choices: "concentric zig-zag grid line cubic triangles tri-hexagon gyroid honeycomb adaptivecubic alignedrectilinear 3dhoneycomb hilbertcurve archimedeanchords octagramspiral supportcubic lightning crosshatch zigzag crosszag lockedzag 2dlattice"},
-	"internal_solid_infill_pattern":    {choices: "concentric zig-zag monotonic monotonicline alignedrectilinear hilbertcurve archimedeanchords octagramspiral"},
-	"infill_wall_overlap":              {unit: "%", min: 0, max: 100},
-	"support_base_pattern_spacing":     {unit: "mm", min: 0, max: 10},
-	"bridge_speed":                     {unit: "mm/s", min: 1, max: 500},
-	"overhang_1_4_speed":               {unit: "mm/s", min: 0, max: 500},
-	"overhang_2_4_speed":               {unit: "mm/s", min: 0, max: 500},
-	"overhang_3_4_speed":               {unit: "mm/s", min: 0, max: 500},
-	"overhang_4_4_speed":               {unit: "mm/s", min: 0, max: 500},
-	"overhang_totally_speed":           {unit: "mm/s", min: 0, max: 500},
-	"seam_position":                    {choices: "nearest aligned back random"},
-	"initial_layer_speed":              {unit: "mm/s", min: 1, max: 500},
-	"default_acceleration":             {unit: "mm/s²", min: 1, max: 20000},
-	"brim_width":                       {unit: "mm", min: 0, max: 30},
-	"brim_type":                        {choices: "auto_brim brim_ears no_brim outer_only inner_only outer_and_inner"},
-	"enable_support":                   {unit: "bool"},
-	"enable_prime_tower":               {unit: "bool"},
-	"support_top_z_distance":           {unit: "mm", min: 0, max: 2},
-	"support_type":                     {choices: "normal(auto) tree(auto) normal(manual) tree(manual)"},
-	"support_style":                    {choices: "default grid snug tree_slim tree_strong tree_hybrid tree_organic"},
-	"support_threshold_angle":          {unit: "°", min: 1, max: 90, integer: true},
-	"support_object_xy_distance":       {unit: "mm", min: 0, max: 10},
-	"support_bottom_z_distance":        {unit: "mm", min: 0, max: 2},
-	"support_on_build_plate_only":      {unit: "bool"},
-	"support_interface_top_layers":     {min: 0, max: 20, integer: true},
-	"support_interface_bottom_layers":  {min: -1, max: 20, integer: true},
-	"support_interface_spacing":        {unit: "mm", min: 0, max: 10},
-	"support_bottom_interface_spacing": {unit: "mm", min: 0, max: 10},
-	"support_interface_pattern":        {choices: "auto rectilinear concentric rectilinear_interlaced grid"},
-	"brim_object_gap":                  {unit: "mm", min: 0, max: 2},
-	"initial_layer_infill_speed":       {unit: "mm/s", min: 1, max: 500},
-	"outer_wall_speed":                 {unit: "mm/s", min: 1, max: 500},
-	"inner_wall_speed":                 {unit: "mm/s", min: 1, max: 500},
-	"sparse_infill_speed":              {unit: "mm/s", min: 1, max: 500},
-	"internal_solid_infill_speed":      {unit: "mm/s", min: 1, max: 500},
-	"top_surface_speed":                {unit: "mm/s", min: 1, max: 500},
-	"support_speed":                    {unit: "mm/s", min: 1, max: 500},
-	"support_interface_speed":          {unit: "mm/s", min: 1, max: 500},
-	"initial_layer_acceleration":       {unit: "mm/s²", min: 1, max: 20000},
-	"outer_wall_acceleration":          {unit: "mm/s²", min: 1, max: 20000},
+	"raft_layers":                        {min: 0, max: 100, integer: true},
+	"raft_expansion":                     {unit: "mm", min: 0, max: math.MaxFloat64},
+	"raft_contact_distance":              {unit: "mm", min: 0, max: math.MaxFloat64},
+	"raft_first_layer_density":           {unit: "%", min: 10, max: 100},
+	"raft_first_layer_expansion":         {unit: "mm", min: -1, max: math.MaxFloat64},
+	"support_remove_small_overhang":      {unit: "bool", object: true},
+	"support_expansion":                  {unit: "mm", min: -math.MaxFloat64, max: math.MaxFloat64, object: true},
+	"support_critical_regions_only":      {unit: "bool", object: true},
+	"support_interface_not_for_body":     {unit: "bool"},
+	"support_object_first_layer_gap":     {unit: "mm", min: 0, max: 10, object: true},
+	"support_interface_loop_pattern":     {unit: "bool"},
+	"layer_height":                       {unit: "mm", min: .05, max: .64},
+	"initial_layer_print_height":         {unit: "mm", min: .05, max: .64},
+	"wall_loops":                         {min: 0, max: 20, integer: true},
+	"top_shell_layers":                   {min: 0, max: 50, integer: true},
+	"bottom_shell_layers":                {min: 0, max: 50, integer: true},
+	"sparse_infill_density":              {unit: "%", min: 0, max: 100},
+	"sparse_infill_pattern":              {choices: "concentric zig-zag grid line cubic triangles tri-hexagon gyroid honeycomb adaptivecubic alignedrectilinear 3dhoneycomb hilbertcurve archimedeanchords octagramspiral supportcubic lightning crosshatch zigzag crosszag lockedzag 2dlattice"},
+	"internal_solid_infill_pattern":      {choices: "concentric zig-zag monotonic monotonicline alignedrectilinear hilbertcurve archimedeanchords octagramspiral"},
+	"infill_wall_overlap":                {unit: "%", min: 0, max: 100},
+	"support_base_pattern_spacing":       {unit: "mm", min: 0, max: 10, object: true},
+	"support_base_pattern":               {choices: "default rectilinear rectilinear-grid honeycomb lightning hollow", object: true},
+	"support_line_width":                 {unit: "mm", min: 0, max: 10, object: true},
+	"support_filament":                   {min: 0, max: math.MaxInt32, integer: true, object: true},
+	"support_interface_filament":         {min: 0, max: math.MaxInt32, integer: true, object: true},
+	"tree_support_branch_diameter":       {unit: "mm", min: 1, max: 10, object: true},
+	"tree_support_wall_count":            {min: -1, max: 2, integer: true, object: true},
+	"tree_support_branch_angle":          {unit: "degrees", min: 0, max: 60, object: true},
+	"tree_support_branch_diameter_angle": {unit: "degrees", min: 0, max: 15, object: true},
+	"tree_support_branch_distance":       {unit: "mm", min: 1, max: 10, object: true},
+	"tree_support_tip_diameter":          {unit: "mm", min: .1, max: 10, object: true},
+	"bridge_speed":                       {unit: "mm/s", min: 1, max: 500},
+	"overhang_1_4_speed":                 {unit: "mm/s", min: 0, max: 500},
+	"overhang_2_4_speed":                 {unit: "mm/s", min: 0, max: 500},
+	"overhang_3_4_speed":                 {unit: "mm/s", min: 0, max: 500},
+	"overhang_4_4_speed":                 {unit: "mm/s", min: 0, max: 500},
+	"overhang_totally_speed":             {unit: "mm/s", min: 0, max: 500},
+	"seam_position":                      {choices: "nearest aligned back random"},
+	"initial_layer_speed":                {unit: "mm/s", min: 1, max: 500},
+	"default_acceleration":               {unit: "mm/s²", min: 1, max: 20000},
+	"brim_width":                         {unit: "mm", min: 0, max: 30},
+	"brim_type":                          {choices: "auto_brim brim_ears no_brim outer_only inner_only outer_and_inner"},
+	"enable_support":                     {unit: "bool", object: true},
+	"enable_prime_tower":                 {unit: "bool"},
+	"support_top_z_distance":             {unit: "mm", min: 0, max: 2, object: true},
+	"support_type":                       {choices: "normal(auto) tree(auto) normal(manual) tree(manual)", object: true},
+	"support_style":                      {choices: "default grid snug tree_slim tree_strong tree_hybrid tree_organic", object: true},
+	"support_threshold_angle":            {unit: "°", min: 1, max: 90, integer: true, object: true},
+	"support_object_xy_distance":         {unit: "mm", min: 0, max: 10, object: true},
+	"support_bottom_z_distance":          {unit: "mm", min: 0, max: 2, object: true},
+	"support_on_build_plate_only":        {unit: "bool", object: true},
+	"support_interface_top_layers":       {min: 0, max: 20, integer: true, object: true},
+	"support_interface_bottom_layers":    {min: -1, max: 20, integer: true, object: true},
+	"support_interface_spacing":          {unit: "mm", min: 0, max: 10, object: true},
+	"support_bottom_interface_spacing":   {unit: "mm", min: 0, max: 10, object: true},
+	"support_interface_pattern":          {choices: "auto rectilinear concentric rectilinear_interlaced grid", object: true},
+	"brim_object_gap":                    {unit: "mm", min: 0, max: 2},
+	"initial_layer_infill_speed":         {unit: "mm/s", min: 1, max: 500},
+	"outer_wall_speed":                   {unit: "mm/s", min: 1, max: 500},
+	"inner_wall_speed":                   {unit: "mm/s", min: 1, max: 500},
+	"sparse_infill_speed":                {unit: "mm/s", min: 1, max: 500},
+	"internal_solid_infill_speed":        {unit: "mm/s", min: 1, max: 500},
+	"top_surface_speed":                  {unit: "mm/s", min: 1, max: 500},
+	"support_speed":                      {unit: "mm/s", min: 1, max: 500, object: true},
+	"support_interface_speed":            {unit: "mm/s", min: 1, max: 500, object: true},
+	"initial_layer_acceleration":         {unit: "mm/s²", min: 1, max: 20000},
+	"outer_wall_acceleration":            {unit: "mm/s²", min: 1, max: 20000},
 }
 
 // ProjectSettingValue preserves legacy scalar encodings and the Bambu Studio
@@ -330,6 +368,14 @@ func ProjectSettingValue(key, value string, before json.RawMessage) (json.RawMes
 func EncodeProcessSetting(key string, raw json.RawMessage) (string, error) {
 	r, ok := processRules[key]
 	if !ok {
+		switch key {
+		case "tree_support_auto_brim":
+			return "", fmt.Errorf("%s is not a Bambu Studio 02.09.01.70 configuration key; support brim is slicer-generated", key)
+		case "tree_support_brim_width":
+			return "", fmt.Errorf("%s is obsolete and ignored by Bambu Studio 02.09.01.70; no supported independent support-brim width", key)
+		case "brim_filament":
+			return "", fmt.Errorf("%s is not supported by Bambu Studio 02.09.01.70; inspect actual Brim feature tools instead", key)
+		}
 		if IsFilamentSetting(key) {
 			return "", fmt.Errorf("%s is filament-scoped; use filament_changes with a filament position", key)
 		}

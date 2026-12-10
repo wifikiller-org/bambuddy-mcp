@@ -16,9 +16,10 @@ import (
 )
 
 type ProjectChanges struct {
-	ID              int                       `json:"id" jsonschema:"Library 3MF ID; writes require an unsliced project"`
-	Changes         map[string]any            `json:"changes,omitempty" jsonschema:"Allowlisted global process settings including raft and support. raft_layers: integer 0-100 (0 disables); raft_first_layer_density: percentage points 10-100; raft_first_layer_expansion: mm >= -1 (-1 auto); switches: JSON booleans; distances: mm."`
-	FilamentChanges []analysis.FilamentChange `json:"filament_changes,omitempty" jsonschema:"Project-specific filament settings per one-based filament position (temperatures, cooling, flow, volumetric speed). Profiles and spools stay unchanged."`
+	ID              int                           `json:"id" jsonschema:"Library 3MF ID; writes require an unsliced project"`
+	Changes         map[string]any                `json:"changes,omitempty" jsonschema:"Up to 64 typed global process/support/tree settings. Switches are JSON booleans; distances are mm. tree_support_wall_count=-1 means auto; support_filament/support_interface_filament=0 means automatic, positive integers select one-based project filament positions. Global changes never remove object overrides; use explicit model_changes."`
+	FilamentChanges []analysis.FilamentChange     `json:"filament_changes,omitempty" jsonschema:"Project-specific filament settings per one-based filament position (temperatures, cooling, flow, volumetric speed). Profiles and spools stay unchanged."`
+	ModelChanges    []analysis.ModelSettingChange `json:"model_changes,omitempty" jsonschema:"Explicit object/part/plate changes or removals by exact IDs; existing overrides are otherwise preserved. Support and tree settings are object-only. Up to 128."`
 }
 
 type ProjectWrite struct {
@@ -31,16 +32,20 @@ type ProjectWrite struct {
 func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 
 type settingsPlan struct {
-	Process  []analysis.SettingChange         `json:"process_changes"`
-	Filament []analysis.FilamentSettingChange `json:"filament_changes"`
-	Warnings []string                         `json:"warnings,omitempty"`
+	Process    []analysis.SettingChange         `json:"process_changes"`
+	Filament   []analysis.FilamentSettingChange `json:"filament_changes"`
+	Warnings   []string                         `json:"warnings,omitempty"`
+	Model      []analysis.ModelSettingDelta     `json:"model_changes,omitempty"`
+	Resolution []analysis.ScopedSettingEvidence `json:"setting_provenance,omitempty"`
 }
 
-func (p settingsPlan) empty() bool { return len(p.Process) == 0 && len(p.Filament) == 0 }
+func (p settingsPlan) empty() bool {
+	return len(p.Process) == 0 && len(p.Filament) == 0 && len(p.Model) == 0
+}
 
 func prepareProjectChanges(data []byte, changes map[string]any) ([]analysis.SettingChange, []byte, error) {
-	if len(changes) == 0 || len(changes) > 32 {
-		return nil, nil, fmt.Errorf("provide 1–32 changes")
+	if len(changes) == 0 || len(changes) > 64 {
+		return nil, nil, fmt.Errorf("provide 1-64 changes")
 	}
 	plan, edited, err := prepareSettingsChanges(data, changes, nil, false)
 	return plan.Process, edited, err
@@ -49,10 +54,14 @@ func prepareProjectChanges(data []byte, changes map[string]any) ([]analysis.Sett
 // prepareSettingsChanges applies process settings globally and filament
 // settings to their filament position. Project-specific filament values stay
 // in this project; profiles and spool assignments are not touched.
-func prepareSettingsChanges(data []byte, changes map[string]any, filaments []analysis.FilamentChange, readOnly bool) (settingsPlan, []byte, error) {
+func prepareSettingsChanges(data []byte, changes map[string]any, filaments []analysis.FilamentChange, readOnly bool, modelChanges ...[]analysis.ModelSettingChange) (settingsPlan, []byte, error) {
 	plan := settingsPlan{Process: []analysis.SettingChange{}, Filament: []analysis.FilamentSettingChange{}}
-	if len(changes)+len(filaments) == 0 || len(changes) > 32 || len(filaments) > 64 {
-		return plan, nil, fmt.Errorf("provide 1–32 process changes and up to 64 filament changes")
+	var models []analysis.ModelSettingChange
+	if len(modelChanges) > 0 {
+		models = modelChanges[0]
+	}
+	if len(changes)+len(filaments)+len(models) == 0 || len(changes) > 64 || len(filaments) > 64 {
+		return plan, nil, fmt.Errorf("provide up to 64 process changes, 64 filament changes and 128 model changes; at least one required")
 	}
 	p, err := analysis.OpenProjectArchive(data)
 	if err != nil {
@@ -93,6 +102,9 @@ func prepareSettingsChanges(data []byte, changes map[string]any, filaments []ana
 		if err != nil {
 			return plan, nil, err
 		}
+		if err := analysis.ValidateSupportFilament(key, value, cfg); err != nil {
+			return plan, nil, err
+		}
 		if (key == "layer_height" || key == "initial_layer_print_height") && !analysis.LayerHeightCompatible(cfg, value) {
 			return plan, nil, fmt.Errorf("%s cannot be verified against the embedded nozzle diameter", key)
 		}
@@ -113,12 +125,26 @@ func prepareSettingsChanges(data []byte, changes map[string]any, filaments []ana
 	}
 	if p.Sliced && readOnly {
 		plan.Warnings = append(plan.Warnings, "Source has slice artifacts; reconstruct an editable copy before applying these changes.")
+		if len(models) > 0 {
+			return plan, nil, fmt.Errorf("model_changes on a sliced source require preview_editable_project")
+		}
 	}
 	if plan.Filament == nil {
 		plan.Filament = []analysis.FilamentSettingChange{}
 	}
-	if plan.empty() {
-		return plan, nil, nil
+	replacements := map[string][]byte{}
+	modelRaw, modelErr := p.Read(analysis.ModelSettingsMember)
+	if len(models) > 0 {
+		if modelErr != nil {
+			return plan, nil, modelErr
+		}
+		changed, deltas, err := analysis.ApplyModelSettingChanges(modelRaw, cfg, models)
+		if err != nil {
+			return plan, nil, err
+		}
+		plan.Model = deltas
+		replacements[analysis.ModelSettingsMember] = changed
+		modelRaw = changed
 	}
 	if changes["sparse_infill_density"] != nil || changes["sparse_infill_pattern"] != nil {
 		if err = validateSolidInfill(cfg); err != nil {
@@ -137,14 +163,37 @@ func prepareSettingsChanges(data []byte, changes map[string]any, filaments []ana
 			return plan, nil, err
 		}
 	}
-	if readOnly {
-		return plan, nil, nil
-	}
 	encoded, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return plan, nil, err
 	}
-	updated, err := p.Replace(analysis.ProjectSettingsMember, encoded)
+	replacements[analysis.ProjectSettingsMember] = encoded
+	if modelErr == nil {
+		model, err := analysis.ParseModelSettings(modelRaw)
+		if err != nil {
+			return plan, nil, err
+		}
+		plan.Resolution = analysis.ResolveModelSettings(model, cfg, nil, nil)
+		plan.Warnings = append(plan.Warnings, analysis.SupportConfigurationWarnings(model, cfg)...)
+		encodedChanges, err := sliceProcessOverrides(changes)
+		if err != nil {
+			return plan, nil, err
+		}
+		plan.Warnings = append(plan.Warnings, analysis.ModelOverrideWarnings(model, encodedChanges)...)
+	} else if p.Sliced {
+		return plan, nil, modelErr
+	} else {
+		plan.Warnings = append(plan.Warnings, "object override/conflict analysis unavailable: "+modelErr.Error())
+	}
+	if readOnly || plan.empty() {
+		if !p.Sliced {
+			if err := p.ValidateSettingsReplacements(replacements); err != nil {
+				return plan, nil, err
+			}
+		}
+		return plan, nil, nil
+	}
+	updated, err := p.ReplaceSettings(replacements)
 	return plan, updated, err
 }
 
@@ -193,20 +242,20 @@ func registerProjectSettings(s *mcp.Server, c *bambuddy.Client) {
 		}
 		return nil, Output{map[string]any{"sha256": digest(b), "slicing_artifacts": p.Sliced, "structure_valid": true}}, nil
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "preview_3mf_changes", Description: "Read-only dry run for allowlisted global process settings (changes) and project-specific filament settings per filament position (filament_changes) on a library 3MF. A sliced source needs reconstruction before writing. Reports original/new values and source hash. Does not change profiles, spool assignments or hardware.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in ProjectChanges) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "preview_3mf_changes", Description: "Read-only dry run for typed process/support/tree settings, per-position filament_changes and explicit scoped model_changes on a library 3MF. Reports original/new values, provenance, shadowing warnings and source hash. Object overrides are never automatically removed. A sliced source needs reconstruction before writing. No profile, spool or hardware changes.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in ProjectChanges) (*mcp.CallToolResult, Output, error) {
 		b, err := c.DownloadLimited(ctx, in.ID, analysis.ArchiveLimit())
 		if err != nil {
 			return nil, Output{}, err
 		}
-		plan, _, err := prepareSettingsChanges(b, in.Changes, in.FilamentChanges, true)
+		plan, _, err := prepareSettingsChanges(b, in.Changes, in.FilamentChanges, true, in.ModelChanges)
 		if err != nil {
 			return nil, Output{}, err
 		}
-		return nil, Output{map[string]any{"source_id": in.ID, "source_sha256": digest(b), "changes": plan.Process, "filament_changes": plan.Filament, "warnings": plan.Warnings,
-			"configuration_scope": "global_project_process; filament_changes are per filament position", "validation": "passed",
+		return nil, Output{map[string]any{"source_id": in.ID, "source_sha256": digest(b), "changes": plan.Process, "filament_changes": plan.Filament, "warnings": plan.Warnings, "model_changes": plan.Model, "setting_provenance": plan.Resolution,
+			"configuration_scope": "global_project_process; filament_changes per project position; model_changes at explicit exact targets", "validation": "passed",
 			"requires_slicing": true, "slicing_note": "Filament changes take effect when slicing with embedded project settings (slice_model with explicit filaments, no resolution)."}}, nil
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "patch_3mf_settings", Description: "Create a new library 3MF with previewed process and per-position filament values and verify exact bytes by readback. Requires unchanged preview source hash and Library upload rights. Existing files are preserved.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(bool)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in ProjectWrite) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "patch_3mf_settings", Description: "Create one new library 3MF with previewed process, per-position filament and explicit scoped model_changes; verify exact stored bytes by independent readback. Requires unchanged preview source hash, distinct filename and Library upload rights. Existing files and unrequested overrides are preserved.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(bool)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in ProjectWrite) (*mcp.CallToolResult, Output, error) {
 		b, err := c.DownloadLimited(ctx, in.ID, analysis.ArchiveLimit())
 		if err != nil {
 			return nil, Output{}, err
@@ -214,7 +263,7 @@ func registerProjectSettings(s *mcp.Server, c *bambuddy.Client) {
 		if digest(b) != in.SourceSHA {
 			return nil, Output{}, fmt.Errorf("source hash differs; preview again")
 		}
-		plan, edited, err := prepareSettingsChanges(b, in.Changes, in.FilamentChanges, false)
+		plan, edited, err := prepareSettingsChanges(b, in.Changes, in.FilamentChanges, false, in.ModelChanges)
 		if err != nil {
 			return nil, Output{}, err
 		}
@@ -309,8 +358,8 @@ func validateSolidInfill(cfg map[string]json.RawMessage) error {
 }
 
 func sliceProcessOverrides(changes map[string]any) (map[string]string, error) {
-	if len(changes) > 32 {
-		return nil, fmt.Errorf("provide up to 32 process_overrides")
+	if len(changes) > 64 {
+		return nil, fmt.Errorf("provide up to 64 process_overrides")
 	}
 	out := make(map[string]string, len(changes))
 	for key, value := range changes {

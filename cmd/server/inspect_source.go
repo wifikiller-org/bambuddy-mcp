@@ -100,6 +100,18 @@ func inspect3MF(ctx context.Context, data []byte, meta loadedSource, in InspectS
 	}
 	model, modelErr := analysis.ReadModelSettings(data)
 	out["model_settings"] = section(model, modelErr)
+	out["support_parameter_definition_version"] = analysis.SupportDefinitionVersion
+	for _, member := range members {
+		if member.Name == "Metadata/filament_sequence.json" {
+			sequence, err := p.Read(member.Name)
+			var value any
+			if err == nil {
+				err = json.Unmarshal(sequence, &value)
+			}
+			out["filament_sequence"] = section(value, err)
+			out["filament_sequence_editing"] = "read-only; preserved byte-for-byte by reconstruction without selection; sequence editing is not exposed"
+		}
+	}
 	layout, layoutErr := analysis.InspectProjectInstances(data, p)
 	if layoutErr != nil {
 		out["instances"] = notAvailable("model geometry or plate assignment could not be established: " + layoutErr.Error())
@@ -131,6 +143,9 @@ func inspect3MF(ctx context.Context, data []byte, meta loadedSource, in InspectS
 	out["painting"] = section(paint, err)
 	if p.Sliced {
 		report, err := analysis.Parse(data)
+		if err == nil {
+			report.AddLayerEvidence(ctx, data)
+		}
 		out["slice_report"] = section(report, err)
 		labels, err := analysis.SlicedObjectLabels(data)
 		out["sliced_object_labels"] = section(labels, err)

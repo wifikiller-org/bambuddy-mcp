@@ -40,7 +40,7 @@ type Slice struct {
 	Filaments        []Preset         `json:"filaments,omitempty"`
 	Resolution       *SpoolResolution `json:"resolution,omitempty"`
 	BedType          string           `json:"bed_type,omitempty" jsonschema:"Explicit desired BamBuddy build-plate type; never infers the physically installed plate"`
-	ProcessOverrides map[string]any   `json:"process_overrides,omitempty" jsonschema:"Explicit allowlisted process settings applied over the selected presets in spool-resolution mode"`
+	ProcessOverrides map[string]any   `json:"process_overrides,omitempty" jsonschema:"Typed process/support/tree settings over selected presets in spool-resolution mode. Object overrides are preserved and reported if shadowing. tree_support_wall_count=-1 is auto; support_filament/support_interface_filament=0 is automatic, positive integers are one-based project positions, never AMS IDs."`
 }
 type Compare struct {
 	Original int `json:"original"`
@@ -153,6 +153,11 @@ func newMCPServerWithCameras(c *bambuddy.Client, gate *sliceGate, cameras []came
 			}
 		}
 		expectation.EmbeddedSettings = embedded
+		if embedded {
+			if err := analysis.ValidateProjectSupportAssignments(expectation.Model, expectation.Settings); err != nil {
+				return nil, Output{}, err
+			}
+		}
 		payload := map[string]any{"plate": in.Plate, "printer_preset": in.Printer, "process_preset": in.Process, "use_embedded_settings": embedded, "export_3mf": true, "auto_arrange": false, "auto_orient": false}
 		embeddedBedType, err := projectSliceBedType(settings)
 		if err != nil {
@@ -214,6 +219,12 @@ func newMCPServerWithCameras(c *bambuddy.Client, gate *sliceGate, cameras []came
 				return nil, Output{}, err
 			}
 			plan.FilamentProfiles = readSliceFilamentProfiles(ctx, c, resolved)
+		}
+		plan.Warnings = append(plan.Warnings, analysis.ModelOverrideWarnings(expectation.Model, overrides)...)
+		if !embedded {
+			if err := validateSliceSupportFilaments(expectation, plan.ProcessProfile.Values, overrides, len(in.Filaments)); err != nil {
+				return nil, Output{}, err
+			}
 		}
 		v, e := gate.submitWithNaming(ctx, c, in.ID, payload, in.FolderID, sliceNaming{in.OutputFilename, in.OutputNaming, in.Plate}, plan)
 		if job, ok := v.(map[string]any); e == nil && ok && resolved != nil {

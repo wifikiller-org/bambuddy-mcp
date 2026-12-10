@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
+	"strconv"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/wifikiller-org/bambuddy-mcp/internal/analysis"
@@ -14,11 +16,12 @@ import (
 
 type EditableProjectInput struct {
 	SourceRef
-	Selection       *analysis.ProjectSelection `json:"selection,omitempty" jsonschema:"Optional exact instances or plates to keep, with layout and centering options; IDs are those of this source file"`
-	Changes         map[string]any             `json:"changes,omitempty" jsonschema:"Optional allowlisted global process settings, as in preview_3mf_changes"`
-	FilamentChanges []analysis.FilamentChange  `json:"filament_changes,omitempty" jsonschema:"Optional project-specific filament settings per filament position"`
-	Filename        string                     `json:"filename,omitempty" jsonschema:"Distinct unsliced .3mf filename; checked against the destination folder in preview"`
-	FolderID        int                        `json:"folder_id,omitempty" jsonschema:"Exact destination version folder ID"`
+	Selection       *analysis.ProjectSelection    `json:"selection,omitempty" jsonschema:"Optional exact instances or plates to keep, with layout and centering options; IDs are those of this source file"`
+	Changes         map[string]any                `json:"changes,omitempty" jsonschema:"Optional allowlisted global process settings, as in preview_3mf_changes"`
+	FilamentChanges []analysis.FilamentChange     `json:"filament_changes,omitempty" jsonschema:"Optional project-specific filament settings per filament position"`
+	ModelChanges    []analysis.ModelSettingChange `json:"model_changes,omitempty" jsonschema:"Explicit object/part/plate setting changes or removals by exact source IDs; never remove overrides automatically"`
+	Filename        string                        `json:"filename,omitempty" jsonschema:"Distinct unsliced .3mf filename; checked against the destination folder in preview"`
+	FolderID        int                           `json:"folder_id,omitempty" jsonschema:"Exact destination version folder ID"`
 }
 
 type EditableProjectWrite struct {
@@ -49,12 +52,38 @@ func settingsDifferences(a, b map[string]json.RawMessage) []string {
 	return out
 }
 
+func remapSelectedPlateChanges(changes []analysis.ModelSettingChange, selection *analysis.SelectionResult) ([]analysis.ModelSettingChange, error) {
+	if len(changes) == 0 || selection.Layout != "single_plate" {
+		return changes, nil // keep_plates retains plate metadata and IDs, even on empty plates.
+	}
+	sourcePlates := map[string]string{}
+	for _, kept := range selection.Kept {
+		sourcePlates[strconv.Itoa(kept.SourcePlate)] = strconv.Itoa(kept.ResultPlate)
+	}
+	result := slices.Clone(changes)
+	for i := range result {
+		target := &result[i].Target
+		if target.PlateID == "" {
+			continue
+		}
+		plate, ok := sourcePlates[target.PlateID]
+		if !ok {
+			return nil, fmt.Errorf("model_changes source plate %q is not retained by single_plate selection", target.PlateID)
+		}
+		if len(sourcePlates) != 1 {
+			return nil, fmt.Errorf("model_changes source plate %q cannot be edited when multiple source plates are merged into one", target.PlateID)
+		}
+		target.PlateID = plate
+	}
+	return result, nil
+}
+
 func buildEditableProject(data []byte, in EditableProjectInput) (map[string]any, []byte, error) {
 	reconstruction, current, err := analysis.ReconstructProject(data)
 	if err != nil {
 		return nil, nil, err
 	}
-	plan := map[string]any{"source_sha256": digest(data), "reconstruction": reconstruction, "configuration_scope": "global_project_process; filament_changes are per filament position", "validation": "passed"}
+	plan := map[string]any{"source_sha256": digest(data), "reconstruction": reconstruction, "configuration_scope": "global_project_process; filament_changes per project position; model_changes at explicit exact targets", "validation": "passed"}
 	if in.Selection != nil {
 		if in.Selection.Empty() {
 			return nil, nil, fmt.Errorf("selection is empty; omit it to keep every object")
@@ -67,10 +96,14 @@ func buildEditableProject(data []byte, in EditableProjectInput) (map[string]any,
 		if err != nil {
 			return nil, nil, err
 		}
+		in.ModelChanges, err = remapSelectedPlateChanges(in.ModelChanges, selection)
+		if err != nil {
+			return nil, nil, err
+		}
 		plan["selection"], current = selection, selected
 	}
-	if len(in.Changes)+len(in.FilamentChanges) > 0 {
-		settings, edited, err := prepareSettingsChanges(current, in.Changes, in.FilamentChanges, false)
+	if len(in.Changes)+len(in.FilamentChanges)+len(in.ModelChanges) > 0 {
+		settings, edited, err := prepareSettingsChanges(current, in.Changes, in.FilamentChanges, false, in.ModelChanges)
 		if err != nil {
 			return nil, nil, err
 		}

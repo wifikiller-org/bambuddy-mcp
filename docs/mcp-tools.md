@@ -1,6 +1,6 @@
 # MCP tools
 
-Version 0.24.0 registers 138 tools. `get_server_info` reports the exact
+Version 0.25.0 registers 138 tools. `get_server_info` reports the exact
 runtime list and count, local-preset read evidence and configured write mode.
 It does not log in or attempt writes; write permissions remain `unverified`.
 
@@ -205,6 +205,11 @@ bytes again using BamBuddy readback.
 
 ## Expanded process settings
 
+For tree/support keys, automatic values, object scope, explicit batch
+`model_changes`, filament positions and evidence limits, see the
+[complete support parameter contract](support-settings.md). These additions
+use the existing tools, not a separate parameter allowlist.
+
 Raft and extended support fields use the same global editor, reconstruction
 and slice-override allowlist, not new tools:
 
@@ -238,11 +243,13 @@ settings; `inspect_archive_3mf` includes them in its support group.
 no resolution; in spool-resolution mode pass `process_overrides` explicitly.
 `get_slice_status` compares source, result and each plate's G-code.
 
-The conservative object allowlist adds only `raft_layers`,
+The earlier raft-specific object allowlist adds `raft_layers`,
 `support_remove_small_overhang`, `support_expansion`,
 `support_critical_regions_only` and `support_object_first_layer_gap`.
 They are object options in the slicer's `PrintObjectConfig`, not part or plate
-overrides. Other new fields remain global in the MCP interface; object-level
+overrides. The tree and general support fields in the
+[support contract](support-settings.md) also have object scope. Other
+raft-specific additions remain global in the MCP interface; object-level
 raft is not independently proven by a global G-code configuration block.
 
 ### Configuration evidence and raft paths
