@@ -16,7 +16,8 @@ native projects, inventory and filament profiles.
   transforms. Arrange existing instances with conservative bounding boxes or
   nest parts by their projected contours, including maximum-copy searches.
 - Manage library files, native project records, spools and supported profiles.
-- Read printer status and print archives; reconstruct editable project copies.
+- Read printer status, current HMS faults and print archives; reconstruct editable project copies.
+  [Diagnostics limitations](docs/upstream-api.md#print-failure-diagnostics) explain incomplete history.
 - Read registered camera snapshots as native MCP images and analyze the same
   frame's ROI, histogram and image quality without controlling cameras.
   Optional `include_base64: true` adds the same full image to structured output

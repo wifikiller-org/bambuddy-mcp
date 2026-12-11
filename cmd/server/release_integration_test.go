@@ -134,7 +134,7 @@ func TestReleaseToolContractsAndVerifiedProjectWrite(t *testing.T) {
 	info := call("get_server_info", nil, false)
 	serverInfo := info.StructuredContent.(map[string]any)["data"].(map[string]any)
 	capabilities := serverInfo["library_management"].(map[string]any)
-	if serverInfo["tool_count"] != json.Number("138") || capabilities["empty_folder_delete"] != "unsupported" ||
+	if serverInfo["tool_count"] != json.Number("139") || capabilities["empty_folder_delete"] != "unsupported" ||
 		capabilities["empty_folder_cleanup_preview"] != "available" || capabilities["file_rename"] != "unverified" ||
 		capabilities["custom_slice_output_filename"] != "unavailable" {
 		t.Fatalf("unexpected library capability evidence: %v (tools %v)", capabilities, serverInfo["tool_count"])
