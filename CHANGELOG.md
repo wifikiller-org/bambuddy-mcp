@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Upgrade the MCP Go SDK to 1.9.1, preserving structured inventory and storage
+  error details and JSON text fallbacks. Update integration checks for exact
+  JSON number decoding; no configuration changes are required.
 - Prepare public distribution with an MIT license, invitation-only code
   contribution policy, public issue forms and private security-reporting guidance.
 - Replace private deployment observations with reserved documentation examples.

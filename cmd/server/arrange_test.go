@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -141,7 +142,7 @@ func TestMCPInstanceDuplication(t *testing.T) {
 				if preview["writable"] != false || len(preview["collisions"].([]any)) == 0 {
 					t.Fatalf("collision preview: %v", preview["collisions"])
 				}
-			} else if preview["writable"] != true || dup["new_instances"] != float64(3) || dup["total_instances"] != float64(4) || dup["existing_instances"] != float64(1) {
+			} else if preview["writable"] != true || dup["new_instances"] != json.Number("3") || dup["total_instances"] != json.Number("4") || dup["existing_instances"] != json.Number("1") {
 				t.Fatalf("preview: %v %v %v", preview["writable"], dup, preview["geometry_validation"])
 			}
 			args["expected_source_sha256"], args["expected_plan_sha256"] = preview["source_sha256"], preview["plan_sha256"]
@@ -163,7 +164,7 @@ func TestMCPInstanceDuplication(t *testing.T) {
 				t.Fatalf("patch: %s", errorText(failed))
 			}
 			readback := result["readback"].(map[string]any)
-			if readback["source_sha256_unchanged"] != true || readback["planned_instances_verified"] != float64(3) || readback["instances"] != float64(4) {
+			if readback["source_sha256_unchanged"] != true || readback["planned_instances_verified"] != json.Number("3") || readback["instances"] != json.Number("4") {
 				t.Fatalf("readback %v", readback)
 			}
 			stored := mock.stored.Load().([]byte)
@@ -199,8 +200,12 @@ func TestMCPAutoArrange(t *testing.T) {
 			image = true
 		}
 	}
-	count := preview["instance_count"].(float64)
-	if !image || preview["writable"] != true || count < 12 || preview["additional_copies"] != count-1 || preview["optimality"] != "heuristic" ||
+	count := preview["instance_count"].(json.Number)
+	n, err := count.Int64()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !image || preview["writable"] != true || n < 12 || preview["additional_copies"] != json.Number(strconv.FormatInt(n-1, 10)) || preview["optimality"] != "heuristic" ||
 		preview["abort_reason"] != "completed" || preview["printer_profile"] != "Bambu Lab A1 0.4 nozzle" {
 		t.Fatalf("preview: image=%v %v", image, preview)
 	}
@@ -287,7 +292,7 @@ func TestMCPAutoArrangeReportsPlateTotal(t *testing.T) {
 	client := reviewMCPSession(t, newMCPServer(bambuddy.New(server.URL, "test")))
 	args := map[string]any{"id": 73, "plate_id": 1, "mode": "fixed_count", "object_id": 2, "instance_id": 0, "count": 3, "resolution_mm": 0.5, "include_top_view": false}
 	preview, failed := callData(t, client, "preview_auto_arrange", args)
-	if preview == nil || preview["instance_count"] != float64(3) || preview["writable"] != true {
+	if preview == nil || preview["instance_count"] != json.Number("3") || preview["writable"] != true {
 		t.Fatalf("preview: %v %s", preview, errorText(failed))
 	}
 	args["expected_source_sha256"], args["expected_plan_sha256"] = preview["source_sha256"], preview["plan_sha256"]
@@ -297,7 +302,7 @@ func TestMCPAutoArrangeReportsPlateTotal(t *testing.T) {
 		t.Fatalf("patch: %s", errorText(failed))
 	}
 	readback := result["readback"].(map[string]any)
-	if result["instance_count"] != float64(3) || readback["instance_count_on_plate"] != float64(3) || readback["planned_instances_verified"] != float64(2) {
+	if result["instance_count"] != json.Number("3") || readback["instance_count_on_plate"] != json.Number("3") || readback["planned_instances_verified"] != json.Number("2") {
 		t.Fatalf("patch counts: %v", result)
 	}
 }

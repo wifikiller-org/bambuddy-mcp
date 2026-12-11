@@ -36,9 +36,9 @@ func printerStorageResult(value any, err error) (*mcp.CallToolResult, Output, er
 	if !errors.As(err, &storageErr) {
 		storageErr = &printerstorage.Error{Code: "internal_storage_error"}
 	}
-	return &mcp.CallToolResult{
+	return structuredToolResult(&mcp.CallToolResult{
 		IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: storageErr.Error()}},
-	}, Output{map[string]any{"error": storageErr}}, nil
+	}, map[string]any{"error": storageErr})
 }
 
 func registerPrinterStorage(s *mcp.Server, c *bambuddy.Client) {

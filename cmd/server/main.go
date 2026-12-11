@@ -54,6 +54,22 @@ type Output struct {
 	Data any `json:"data"`
 }
 
+func structuredToolResult(result *mcp.CallToolResult, value any) (*mcp.CallToolResult, Output, error) {
+	output := Output{value}
+	// The SDK skips typed output marshaling for error results.
+	if result.IsError {
+		raw, err := json.Marshal(output)
+		if err != nil {
+			return nil, Output{}, fmt.Errorf("marshal structured tool error: %w", err)
+		}
+		result.StructuredContent = json.RawMessage(raw)
+		if len(result.Content) == 0 {
+			result.Content = []mcp.Content{&mcp.TextContent{Text: string(raw)}}
+		}
+	}
+	return result, output, nil
+}
+
 func validPreset(p Preset) bool { return (p.Source == "standard" || p.Source == "local") && p.ID != "" }
 func main() {
 	if err := limits.Validate(); err != nil {

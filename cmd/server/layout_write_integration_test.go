@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -133,7 +134,7 @@ func TestMCPPlateCopyVerifiesBytesAndSerializesDestination(t *testing.T) {
 	if posts != 1 || metadataReads != 1 || downloads != 1 {
 		t.Fatalf("uploads=%d, metadata readbacks=%d, downloads=%d", posts, metadataReads, downloads)
 	}
-	if verified["file_id"] != float64(2) || verified["folder_id"] != float64(7) ||
+	if verified["file_id"] != json.Number("2") || verified["folder_id"] != json.Number("7") ||
 		verified["sha256"] != digest(uploaded) || verified["verified"] != true {
 		t.Fatalf("invalid verified copy: %v", verified)
 	}

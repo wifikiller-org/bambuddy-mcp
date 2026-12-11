@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -110,7 +112,7 @@ func TestMCPExportAndResourceVisibility(t *testing.T) {
 		}
 		size := resourceMax + id - 1
 		data := result.StructuredContent.(map[string]any)["data"].(map[string]any)
-		if data["size"] != float64(size) || data["sha256"] != fmt.Sprintf("%x", sha256.Sum256(payload[:size])) {
+		if data["size"] != json.Number(strconv.Itoa(size)) || data["sha256"] != fmt.Sprintf("%x", sha256.Sum256(payload[:size])) {
 			t.Fatalf("metadata mismatch: %v", data)
 		}
 		linked, fallback := false, false

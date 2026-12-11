@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/wifikiller-org/bambuddy-mcp/internal/bambuddy"
@@ -266,12 +267,16 @@ func testMCPLayoutWrite(t *testing.T, previewTool, patchTool string, input map[s
 			if success {
 				payload := result.StructuredContent.(map[string]any)["data"].(map[string]any)
 				copy := payload["copy"].(map[string]any)
-				if copy["verified"] != true || copy["sha256"] != digest(stored.Load().([]byte)) || copy["file_id"] != float64(2) || copy["folder_id"] != float64(7) {
+				if copy["verified"] != true || copy["sha256"] != digest(stored.Load().([]byte)) || copy["file_id"] != json.Number("2") || copy["folder_id"] != json.Number("7") {
 					t.Fatalf("copy: %v", copy)
 				}
 				if previewTool == "preview_instance_transform" {
 					change := payload["change"].(map[string]any)
-					if change["mirrored"] != true || change["linear_unchanged"] != true || change["determinant"].(float64) >= 0 {
+					determinant, err := change["determinant"].(json.Number).Float64()
+					if err != nil {
+						t.Fatal(err)
+					}
+					if change["mirrored"] != true || change["linear_unchanged"] != true || determinant >= 0 {
 						t.Fatalf("change: %v", change)
 					}
 					raw, err := analysis.Member(stored.Load().([]byte), "3D/3dmodel.model", 1<<20)

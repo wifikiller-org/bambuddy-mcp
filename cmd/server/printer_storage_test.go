@@ -58,6 +58,9 @@ func TestPrinterStorageMCPWorkflow(t *testing.T) {
 		if err != nil || out.IsError != wantError {
 			t.Fatalf("%s: %+v %v", name, out, err)
 		}
+		if wantError && !strings.Contains(errorText(out), "printer storage:") {
+			t.Fatalf("%s missing text error: %+v", name, out)
+		}
 		data, ok := out.StructuredContent.(map[string]any)
 		if !ok {
 			t.Fatalf("%s missing structured result: %+v", name, out)

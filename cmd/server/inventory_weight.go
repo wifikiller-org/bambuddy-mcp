@@ -283,13 +283,13 @@ func registerInventoryWeights(s *mcp.Server, c inventoryClient, writes *sync.Mut
 			writes.Lock()
 			defer writes.Unlock()
 			result, err := updateInventoryWeight(ctx, c, in)
-			return &mcp.CallToolResult{IsError: err != nil}, Output{result}, nil
+			return structuredToolResult(&mcp.CallToolResult{IsError: err != nil}, result)
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "update_spool_weights_batch", Description: "Preflight 1 to 32 distinct active spool measurements, then record and verify each in order. Stops on first error; supports batch dry-run."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in SpoolWeightsBatchInput) (*mcp.CallToolResult, Output, error) {
 			writes.Lock()
 			defer writes.Unlock()
 			result, err := updateInventoryWeightsBatch(ctx, c, in)
-			return &mcp.CallToolResult{IsError: err != nil}, Output{result}, nil
+			return structuredToolResult(&mcp.CallToolResult{IsError: err != nil}, result)
 		})
 }
