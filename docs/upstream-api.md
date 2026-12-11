@@ -169,4 +169,3 @@ through these APIs. A configured read-only, narrowly filtered log source could
 be considered upstream, but safe authentication, sensitive-data filtering,
 rotation, time bounds and reliable run correlation require a separate design.
 This server does not read local logs, execute shell commands or access Docker.
-
