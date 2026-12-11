@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/wifikiller-org/bambuddy-mcp/internal/bambuddy"
 )
 
@@ -115,6 +116,44 @@ func TestPrintErrors(t *testing.T) {
 	_, err = getPrintErrors(context.Background(), c, in)
 	if err == nil || !strings.Contains(err.Error(), "denied") || strings.Contains(err.Error(), "sensitive") {
 		t.Fatalf("permission error: %v", err)
+	}
+}
+
+func TestPrintErrorsMCP(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/printers/1/status":
+			fmt.Fprint(w, `{"id":1,"connected":true,"hms_errors":[{"code":"0x4000","full_code":"03004000","severity":1,"description":"Z axis homing failed."}]}`)
+		case "/api/v1/notifications/logs":
+			fmt.Fprint(w, `[]`)
+		default:
+			t.Errorf("unexpected route %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer backend.Close()
+	ctx := context.Background()
+	server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	registerPrintErrors(server, bambuddy.New(backend.URL, "test"))
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := server.Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	cs, err := client.Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	result, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "get_print_errors", Arguments: map[string]any{"printer_id": 1}})
+	if err != nil || result.IsError {
+		t.Fatalf("tool call: %v %v", result, err)
+	}
+	raw, err := json.Marshal(result.StructuredContent)
+	if err != nil || !strings.Contains(string(raw), "03004000") || !strings.Contains(string(raw), "Z axis homing failed.") || !strings.Contains(string(raw), "historical_hms") {
+		t.Fatalf("tool output: %s %v", raw, err)
 	}
 }
 

@@ -131,7 +131,8 @@ Embedded mode instead asks BamBuddy to retain project settings and is not a
 printer retargeting mode. There is no equivalent explicit per-slot
 temperature override in the spool-mode request; check material temperatures
 from recorded output rather than changing a shared profile.
-# Print failure diagnostics
+
+## Print failure diagnostics
 
 `get_print_errors` is read-only. Supply `printer_id`, optionally `archive_id`
 and an exact `run_id` within that archive. The returned run timestamps and
