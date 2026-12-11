@@ -293,20 +293,34 @@ func TestInventoryWeightMCPResults(t *testing.T) {
 	}
 	data := single.StructuredContent.(map[string]any)["data"].(map[string]any)
 	for k, want := range map[string]any{
-		"id": 1.0, "status": "dry_run", "brand": "Fixture", "material": "PETG", "color_name": "Orange",
-		"previous_remaining_weight": 600.0, "new_remaining_weight": 448.0, "core_weight": 190.0, "gross_weight": 650.5,
-		"accessory_weight": 12.5, "difference": -152.0, "readback_verified": false, "weight_locked_before": false,
+		"id": json.Number("1"), "status": "dry_run", "brand": "Fixture", "material": "PETG", "color_name": "Orange",
+		"previous_remaining_weight": json.Number("600"), "new_remaining_weight": json.Number("448"), "core_weight": json.Number("190"), "gross_weight": json.Number("650.5"),
+		"accessory_weight": json.Number("12.5"), "difference": json.Number("-152"), "readback_verified": false, "weight_locked_before": false,
 		"weight_locked_after": nil, "write_attempted": false,
 	} {
 		if got, ok := data[k]; !ok || got != want {
 			t.Errorf("dry-run %s = %v, want %v", k, got, want)
 		}
 	}
+	failed, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "update_spool_weight", Arguments: map[string]any{
+		"id": 2, "remaining_weight": 400,
+	}})
+	if err != nil || !failed.IsError {
+		t.Fatalf("single error: %v %v", failed, err)
+	}
+	data = failed.StructuredContent.(map[string]any)["data"].(map[string]any)
+	if data["id"] != json.Number("2") || data["status"] != "error" ||
+		!strings.Contains(data["error"].(string), "archived") || !strings.Contains(errorText(failed), "archived") {
+		t.Fatalf("missing single failure details: %+v", data)
+	}
 	batch, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "update_spool_weights_batch", Arguments: map[string]any{
 		"spools": []map[string]any{{"id": 1, "remaining_weight": 400}, {"id": 2, "remaining_weight": 500}},
 	}})
 	if err != nil || !batch.IsError {
 		t.Fatalf("batch error: %v %v", batch, err)
+	}
+	if !strings.Contains(errorText(batch), "not_processed") || !strings.Contains(errorText(batch), "archived") {
+		t.Fatalf("missing text batch failure: %s", errorText(batch))
 	}
 	data = batch.StructuredContent.(map[string]any)["data"].(map[string]any)
 	items := data["spools"].([]any)

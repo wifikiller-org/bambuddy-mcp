@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -87,7 +89,7 @@ func TestProductionToolAllowlist(t *testing.T) {
 		t.Fatalf("get_server_info: %v %v", err, info)
 	}
 	count := info.StructuredContent.(map[string]any)["data"].(map[string]any)["tool_count"]
-	if count != float64(len(want)) {
+	if count != json.Number(strconv.Itoa(len(want))) {
 		t.Fatalf("get_server_info reports %v tools, %d registered", count, len(want))
 	}
 	storage := info.StructuredContent.(map[string]any)["data"].(map[string]any)["printer_storage"].(map[string]any)

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -79,7 +80,11 @@ func TestExportReimportWithSourceEvidence(t *testing.T) {
 		t.Fatalf("resource: %+v %v", resource, err)
 	}
 	transfer = resource.Contents[0].Blob
-	size := int(meta["size"].(float64))
+	byteCount, err := meta["size"].(json.Number).Int64()
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := int(byteCount)
 	in := ImportInput{
 		File: OpenAIFile{DownloadURL: "https://sdmntprdenmarkeast.oaiusercontent.com/synthetic", FileID: "test"},
 		Name: "copy.3mf", ExpectedSize: &size,

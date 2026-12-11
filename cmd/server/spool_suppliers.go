@@ -403,7 +403,7 @@ func registerSpoolSuppliers(s *mcp.Server, c inventoryClient, writes *sync.Mutex
 		if out.Status == "error" {
 			item.Status, item.Error = "error", out.Error
 		}
-		return &mcp.CallToolResult{IsError: out.Status == "error"}, Output{item}, nil
+		return structuredToolResult(&mcp.CallToolResult{IsError: out.Status == "error"}, item)
 	}
 	mcp.AddTool(s, &mcp.Tool{Name: "assign_spool_supplier", Description: "Add or update one supplier link on an exact active spool, preserving other links. Optionally record a confirmed gross EUR purchase price."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in SpoolSupplierInput) (*mcp.CallToolResult, Output, error) {
@@ -422,6 +422,6 @@ func registerSpoolSuppliers(s *mcp.Server, c inventoryClient, writes *sync.Mutex
 			writes.Lock()
 			defer writes.Unlock()
 			out := runSpoolSuppliers(ctx, c, in, "assign")
-			return &mcp.CallToolResult{IsError: out.Status == "error"}, Output{out}, nil
+			return structuredToolResult(&mcp.CallToolResult{IsError: out.Status == "error"}, out)
 		})
 }

@@ -260,7 +260,7 @@ func TestSupplierMasters(t *testing.T) {
 	if got := call("list_suppliers", nil, "").([]any); len(got) != 3 {
 		t.Fatalf("catalog: %v", got)
 	}
-	if got := call("get_supplier", id(3), "").(map[string]any); got["spool_count"] != 1.0 {
+	if got := call("get_supplier", id(3), "").(map[string]any); got["spool_count"] != json.Number("1") {
 		t.Fatalf("archive reference missing from supplier count: %v", got)
 	}
 	call("create_supplier", map[string]any{"name": "  fixture SHOP "}, "already exists (ID 1)")
@@ -272,11 +272,11 @@ func TestSupplierMasters(t *testing.T) {
 	}
 	f.assertWrites(t)
 	created := call("create_supplier", map[string]any{"name": "  New Shop ", "website": "https://shop.example", "customer_number": "fixture-only"}, "").(map[string]any)
-	if created["readback_verified"] != true || created["supplier"].(map[string]any)["id"] != 4.0 {
+	if created["readback_verified"] != true || created["supplier"].(map[string]any)["id"] != json.Number("4") {
 		t.Fatalf("create not verified: %v", created)
 	}
 	updated := call("update_supplier", map[string]any{"id": 2, "name": "Renamed Shop", "note": "new supplier note"}, "").(map[string]any)["supplier"].(map[string]any)
-	if updated["name"] != "Renamed Shop" || updated["spool_count"] != 1.0 {
+	if updated["name"] != "Renamed Shop" || updated["spool_count"] != json.Number("1") {
 		t.Fatalf("rename lost reference: %v", updated)
 	}
 	cleared := call("update_supplier", map[string]any{"id": 4, "website": ""}, "").(map[string]any)["supplier"].(map[string]any)
@@ -299,7 +299,7 @@ func TestSpoolSuppliersLifecycle(t *testing.T) {
 	call("update_spool_supplier", map[string]any{"spool_id": 1, "supplier_id": 3}, "not assigned")
 	args := map[string]any{"spool_id": 1, "supplier_id": 1, "is_purchase_source": true, "gross_purchase_price_eur": "11.19", "supplier_article_number": "item-42"}
 	first := call("assign_spool_supplier", args, "").(map[string]any)
-	if first["cost_per_kg"] != 11.19 || first["previous_cost_per_kg"] != 9.0 || first["readback_verified"] != true ||
+	if first["cost_per_kg"] != json.Number("11.19") || first["previous_cost_per_kg"] != json.Number("9") || first["readback_verified"] != true ||
 		first["supplier"].(map[string]any)["supplier_article_number"] != "item-42" {
 		t.Fatalf("unexpected assignment: %v", first)
 	}
@@ -313,8 +313,8 @@ func TestSpoolSuppliersLifecycle(t *testing.T) {
 	call("remove_spool_supplier", map[string]any{"spool_id": 1, "supplier_id": 1}, "")
 	rows := call("list_spool_suppliers", map[string]any{"id": 1}, "").([]any)
 	alternate := rows[0].(map[string]any)
-	if len(rows) != 1 || alternate["supplier_id"] != 2.0 || alternate["supplier_article_number"] != "alternate-sku" ||
-		alternate["quoted_price_per_kg"] != 12.0 || alternate["is_purchase_source"] != false {
+	if len(rows) != 1 || alternate["supplier_id"] != json.Number("2") || alternate["supplier_article_number"] != "alternate-sku" ||
+		alternate["quoted_price_per_kg"] != json.Number("12") || alternate["is_purchase_source"] != false {
 		t.Fatalf("other links changed: %v", rows)
 	}
 	call("remove_spool_supplier", map[string]any{"spool_id": 1, "supplier_id": 2}, "")
@@ -346,7 +346,7 @@ func TestSpoolSuppliersZeroNominalWeight(t *testing.T) {
 	}, "positive nominal fill weight")
 	f.assertWrites(t)
 	link := call("assign_spool_supplier", map[string]any{"spool_id": 3, "supplier_id": 1}, "").(map[string]any)
-	if link["label_weight"] != 0.0 || link["cost_per_kg"] != 9.0 || link["readback_verified"] != true {
+	if link["label_weight"] != json.Number("0") || link["cost_per_kg"] != json.Number("9") || link["readback_verified"] != true {
 		t.Fatalf("zero-weight link assignment: %v", link)
 	}
 	call("update_spool_supplier", map[string]any{"spool_id": 3, "supplier_id": 1, "supplier_article_number": "fixture-item"}, "")
@@ -401,7 +401,7 @@ func TestSpoolSuppliersBatch(t *testing.T) {
 				}
 			}
 			row := rows[1].(map[string]any)
-			if tc.wantError == "" && (row["cost_per_kg"] != 18.74 || row["label_weight"] != 800.0) {
+			if tc.wantError == "" && (row["cost_per_kg"] != json.Number("18.74") || row["label_weight"] != json.Number("800")) {
 				t.Fatalf("wrong price per kg: %v", row)
 			}
 			if tc.dryRun {

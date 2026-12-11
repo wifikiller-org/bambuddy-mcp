@@ -152,7 +152,7 @@ func TestCameraMCPNativeImageAndSameFrameMetrics(t *testing.T) {
 		t.Fatalf("status: %v %v", status, err)
 	}
 	measured := status.StructuredContent.(map[string]any)["data"].(map[string]any)["measured"].(map[string]any)
-	if measured["reachable"] != true || measured["width"] != float64(12) || measured["height"] != float64(6) || measured["fps"] != nil || measured["codec"] != nil || measured["source_timestamp"] != nil || measured["first_frame_latency_ms"] == nil || measured["received_at"] == nil || measured["received_at"] == "" {
+	if measured["reachable"] != true || measured["width"] != json.Number("12") || measured["height"] != json.Number("6") || measured["fps"] != nil || measured["codec"] != nil || measured["source_timestamp"] != nil || measured["first_frame_latency_ms"] == nil || measured["received_at"] == nil || measured["received_at"] == "" {
 		t.Fatalf("invented or missing measurements: %v", measured)
 	}
 	snapshot, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "get_camera_snapshot", Arguments: map[string]any{"camera_id": "bambuddy:7:external", "format": "png"}})
@@ -416,7 +416,7 @@ func TestCameraStatusDoesNotEncodeDeliveryImage(t *testing.T) {
 	}
 	out := result.StructuredContent.(map[string]any)["data"].(map[string]any)
 	measured := out["measured"].(map[string]any)
-	if measured["reachable"] != true || measured["width"] != float64(1920) || measured["height"] != float64(1080) || out["error"] != "" {
+	if measured["reachable"] != true || measured["width"] != json.Number("1920") || measured["height"] != json.Number("1080") || out["error"] != "" {
 		t.Fatalf("delivery PNG limit marked valid native capture unreachable: %v", out)
 	}
 }

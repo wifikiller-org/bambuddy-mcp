@@ -194,7 +194,7 @@ func TestModelPatchMCPVerifiedCopyAndWriteGuards(t *testing.T) {
 				return
 			}
 			copy := result.StructuredContent.(map[string]any)["data"].(map[string]any)
-			if copy["file_id"] != float64(2) || copy["source_id"] != float64(1) || copy["verified"] != true || copy["sha256"] != digest(uploaded.Load().([]byte)) {
+			if copy["file_id"] != json.Number("2") || copy["source_id"] != json.Number("1") || copy["verified"] != true || copy["sha256"] != digest(uploaded.Load().([]byte)) {
 				t.Fatalf("invalid verified result: %v", copy)
 			}
 		})
