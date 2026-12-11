@@ -34,8 +34,10 @@ func safeDiagnosticText(s string) any {
 }
 
 func diagnosticTime(s string) any {
-	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
-		return t.Format(time.RFC3339Nano)
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999999"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.Format(time.RFC3339Nano)
+		}
 	}
 	return nil
 }

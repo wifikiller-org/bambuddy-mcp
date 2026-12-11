@@ -25,7 +25,7 @@ func TestPrintErrors(t *testing.T) {
 		case "/api/v1/archives/14":
 			fmt.Fprint(w, `{"id":14}`)
 		case "/api/v1/archives/14/runs":
-			fmt.Fprint(w, `{"items":[{"id":90,"archive_id":14,"printer_id":1,"status":"failed","started_at":"2026-12-10T10:00:00Z"},{"id":91,"archive_id":14,"printer_id":1,"status":"failed","started_at":"2026-12-10T11:00:00Z","failure_reason":null}],"total":2}`)
+			fmt.Fprint(w, `{"items":[{"id":90,"archive_id":14,"printer_id":1,"status":"failed","started_at":"2026-12-10T10:00:00","completed_at":"2026-12-10T10:01:00.123456"},{"id":91,"archive_id":14,"printer_id":1,"status":"failed","started_at":"2026-12-10T11:00:00Z","failure_reason":null}],"total":2}`)
 		case "/api/v1/printers/1/status":
 			if printerStatus != 200 {
 				http.Error(w, "sensitive details", printerStatus)
@@ -40,7 +40,7 @@ func TestPrintErrors(t *testing.T) {
 			if logStatus != 200 {
 				http.Error(w, "******", logStatus)
 			} else if q.Get("offset") == "0" {
-				fmt.Fprint(w, `[{"id":1,"event_type":"printer_error","printer_id":1,"created_at":"2026-12-10T10:01:00Z","message":"token=secret"},{"id":2,"event_type":"printer_error","printer_id":2,"created_at":"2026-12-10T10:02:00Z"}]`)
+				fmt.Fprint(w, `[{"id":1,"event_type":"printer_error","printer_id":1,"created_at":"2026-12-10T10:01:00.123456","message":"token=secret"},{"id":2,"event_type":"printer_error","printer_id":2,"created_at":"2026-12-10T10:02:00"}]`)
 			} else {
 				fmt.Fprint(w, `[{"id":3,"event_type":"printer_error","printer_id":1,"created_at":"2026-12-10T11:01:00Z"}]`)
 			}
@@ -60,6 +60,10 @@ func TestPrintErrors(t *testing.T) {
 	if len(out["runs"].([]any)) != 2 {
 		t.Fatalf("runs: %v", out["runs"])
 	}
+	run := out["runs"].([]any)[0].(map[string]any)
+	if run["started_at"] != "2026-12-10T10:00:00Z" || run["completed_at"] != "2026-12-10T10:01:00.123456Z" {
+		t.Fatalf("run timestamps: %v", run)
+	}
 	active := out["active"].(map[string]any)
 	faults := active["errors"].([]any)
 	first := faults[0].(map[string]any)
@@ -69,6 +73,9 @@ func TestPrintErrors(t *testing.T) {
 	history := out["notification_history"].(map[string]any)
 	if history["state"] != "available" || len(history["events"].([]any)) != 1 || history["next_offset"] != 2 {
 		t.Fatalf("history: %v", history)
+	}
+	if event := history["events"].([]any)[0].(map[string]any); event["timestamp"] != "2026-12-10T10:01:00.123456Z" {
+		t.Fatalf("notification timestamp: %v", event)
 	}
 	raw, _ := json.Marshal(out)
 	if strings.Contains(string(raw), "secret") || strings.Contains(string(raw), "private.example") {
@@ -116,6 +123,29 @@ func TestPrintErrors(t *testing.T) {
 	_, err = getPrintErrors(context.Background(), c, in)
 	if err == nil || !strings.Contains(err.Error(), "denied") || strings.Contains(err.Error(), "sensitive") {
 		t.Fatalf("permission error: %v", err)
+	}
+}
+
+func TestDiagnosticTime(t *testing.T) {
+	for _, tt := range []struct {
+		input string
+		want  any
+	}{
+		{input: "2026-12-10T10:01:00", want: "2026-12-10T10:01:00Z"},
+		{input: "2026-12-10T10:01:00.123456", want: "2026-12-10T10:01:00.123456Z"},
+		{input: "2026-12-10T10:01:00Z", want: "2026-12-10T10:01:00Z"},
+		{input: "2026-12-10T10:01:00.123456789Z", want: "2026-12-10T10:01:00.123456789Z"},
+		{input: "2026-12-10T10:01:00.123456+02:00", want: "2026-12-10T10:01:00.123456+02:00"},
+		{input: ""},
+		{input: "not a timestamp"},
+		{input: "2026-12-10"},
+		{input: "2026-13-10T10:01:00"},
+	} {
+		t.Run(tt.input, func(t *testing.T) {
+			if got := diagnosticTime(tt.input); got != tt.want {
+				t.Fatalf("diagnosticTime(%q) = %v, want %v", tt.input, got, tt.want)
+			}
+		})
 	}
 }
 

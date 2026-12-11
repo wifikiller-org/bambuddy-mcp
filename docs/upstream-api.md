@@ -139,6 +139,9 @@ and an exact `run_id` within that archive. The returned run timestamps and
 statuses are context, not proof that a notification or current fault caused a
 run to fail. Runs without the requested printer ID are not returned; select an
 exact run to check it. More than 100 matching runs requires an exact run ID.
+Notification and run timestamps accept RFC3339 and BamBuddy's timezone-less
+UTC format, including fractional seconds. Timezone-less values are returned
+with an explicit `Z` suffix; invalid or missing run timestamps remain null.
 
 | Backend evidence | Availability |
 | --- | --- |
