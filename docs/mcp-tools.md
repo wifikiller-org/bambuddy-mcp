@@ -516,6 +516,7 @@ See [archive access, reconstruction and reprint workflow](archive-reprint.md).
 | `list_archives` | Search and page print archives by text, printer, project, dates, status and material. |
 | `get_archive` | All archive metadata, planned vs recorded values, plates, filaments and SHA-256-identical library files. |
 | `get_archive_print_runs` | Every recorded run of an archive. |
+| `get_print_errors` | Current printer HMS faults and incomplete paginated notification evidence, optionally with exact archive/run context. See [diagnostic limitations](upstream-api.md#print-failure-diagnostics). |
 | `get_archive_image` | Archive thumbnail, plate thumbnail or finish photo. |
 | `inspect_archive_3mf` | Settings, profiles, objects, parts, modifiers, plates, transforms, painting, slice report and layer summary for `library`, `archive` or `archive_source`. |
 | `preview_editable_project` | Read-only rebuild of a re-sliceable project, with optional object/plate selection, centering and settings changes. |

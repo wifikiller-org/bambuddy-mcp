@@ -131,3 +131,44 @@ Embedded mode instead asks BamBuddy to retain project settings and is not a
 printer retargeting mode. There is no equivalent explicit per-slot
 temperature override in the spool-mode request; check material temperatures
 from recorded output rather than changing a shared profile.
+
+## Print failure diagnostics
+
+`get_print_errors` is read-only. Supply `printer_id`, optionally `archive_id`
+and an exact `run_id` within that archive. The returned run timestamps and
+statuses are context, not proof that a notification or current fault caused a
+run to fail. Runs without the requested printer ID are not returned; select an
+exact run to check it. More than 100 matching runs requires an exact run ID.
+Notification and run timestamps accept RFC3339 and BamBuddy's timezone-less
+UTC format, including fractional seconds. Timezone-less values are returned
+with an explicit `Z` suffix; invalid or missing run timestamps remain null.
+
+| Backend evidence | Availability |
+| --- | --- |
+| BamBuddy 1.3.2 `GET /printers/{id}/status` | Current `hms_errors`, with short and canonical codes, severity and optional catalogue description; no fault timestamp. Eight-character canonical codes represent `print_error` faults. Offline or missing fields are unavailable, not empty. Requires printer read and printer scope. |
+| BamBuddy 1.3.2 `GET /notifications/logs` | Indirect `printer_error` notifications, not a structured HMS history. Requires notification read and printer scope. |
+| BamBuddy 1.3.2 `GET /archives/{id}/runs` | Run IDs, status and timestamps; no structured historical HMS code. Requires archive read and printer scope. |
+| Other backend versions | Not verified; missing routes, fields, permission failures and malformed responses are reported as unavailable, denied, unverified or errors, not as empty history. |
+
+Source: upstream [printer status and schema](https://github.com/maziggy/bambuddy/blob/v1.3.2/backend/app/schemas/printer.py),
+[notification logs](https://github.com/maziggy/bambuddy/blob/v1.3.2/backend/app/api/routes/notifications.py),
+and [archive runs](https://github.com/maziggy/bambuddy/blob/v1.3.2/backend/app/api/routes/archives.py).
+Check the installed backend version with `get_server_info`; no live backend was
+used to verify these contracts.
+
+Notification history depends on configured providers, may suppress unmapped
+faults, may contain duplicates and may have been deleted. An empty page does
+not mean no error occurred. `days` is 1–90 (default 7), `limit` 1–100
+(default 25), and `offset` is a global upstream offset **before** filtering
+by printer. Follow `next_offset` even when a filtered page is empty.
+Notification messages, destinations and provider details are intentionally
+omitted because they are user-configurable and may contain secrets. HMS
+descriptions are conservatively filtered and can be null even when upstream
+supplies text. Codes are retained even without a description. No conclusion
+about transfer success follows from missing errors.
+
+Historical raw HMS codes appearing only in backend logs are inaccessible
+through these APIs. A configured read-only, narrowly filtered log source could
+be considered upstream, but safe authentication, sensitive-data filtering,
+rotation, time bounds and reliable run correlation require a separate design.
+This server does not read local logs, execute shell commands or access Docker.

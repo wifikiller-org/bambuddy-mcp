@@ -67,7 +67,7 @@ func TestProductionToolAllowlist(t *testing.T) {
  list_project_bom add_project_bom_item update_project_bom_item delete_project_bom_item
  list_project_templates create_project_template create_project_from_template get_project_timeline
  export_project import_project import_project_file
- list_archives get_archive get_archive_print_runs get_archive_image inspect_archive_3mf
+ list_archives get_archive get_archive_print_runs get_archive_image inspect_archive_3mf get_print_errors
  preview_editable_project create_editable_project
  list_process_profiles get_process_profile compare_process_profiles save_local_process_profile delete_local_process_profile`)
 	var got []string

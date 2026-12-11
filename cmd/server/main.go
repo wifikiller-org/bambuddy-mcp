@@ -301,6 +301,7 @@ func newMCPServerWithCameras(c *bambuddy.Client, gate *sliceGate, cameras []came
 	registerAMSPreview(s, c)
 	registerFilamentAttachment(s, c)
 	registerArchives(s, c)
+	registerPrintErrors(s, c)
 	registerEditableProjects(s, c)
 	registerArrange(s, c)
 	registerProcessProfiles(s, c, &inventoryWrites)
