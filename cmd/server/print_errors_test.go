@@ -1,0 +1,128 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/wifikiller-org/bambuddy-mcp/internal/bambuddy"
+)
+
+func TestPrintErrors(t *testing.T) {
+	logStatus := 200
+	printerStatus := 200
+	statusBody := `{"id":1,"connected":true,"hms_errors":[{"code":"0x4000","full_code":"03004000","severity":1,"description":null},{"code":"0x1","full_code":"0300010000000001","severity":2,"description":"****** at https://private.example"}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.Header.Get("X-API-Key") != "test-key" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		switch r.URL.Path {
+		case "/api/v1/archives/14":
+			fmt.Fprint(w, `{"id":14}`)
+		case "/api/v1/archives/14/runs":
+			fmt.Fprint(w, `{"items":[{"id":90,"archive_id":14,"printer_id":1,"status":"failed","started_at":"2026-12-10T10:00:00Z"},{"id":91,"archive_id":14,"printer_id":1,"status":"failed","started_at":"2026-12-10T11:00:00Z","failure_reason":null}],"total":2}`)
+		case "/api/v1/printers/1/status":
+			if printerStatus != 200 {
+				http.Error(w, "sensitive details", printerStatus)
+				return
+			}
+			fmt.Fprint(w, statusBody)
+		case "/api/v1/notifications/logs":
+			q := r.URL.Query()
+			if q.Get("event_type") != "printer_error" || q.Get("limit") != "2" || q.Get("days") != "7" {
+				t.Errorf("unexpected query %s", r.URL.RawQuery)
+			}
+			if logStatus != 200 {
+				http.Error(w, "******", logStatus)
+			} else if q.Get("offset") == "0" {
+				fmt.Fprint(w, `[{"id":1,"event_type":"printer_error","printer_id":1,"created_at":"2026-12-10T10:01:00Z","message":"token=secret"},{"id":2,"event_type":"printer_error","printer_id":2,"created_at":"2026-12-10T10:02:00Z"}]`)
+			} else {
+				fmt.Fprint(w, `[{"id":3,"event_type":"printer_error","printer_id":1,"created_at":"2026-12-10T11:01:00Z"}]`)
+			}
+		default:
+			t.Errorf("unexpected route %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := bambuddy.New(srv.URL, "test-key")
+	in := PrintErrorsInput{PrinterID: 1, ArchiveID: 14, Limit: 2}
+	result, err := getPrintErrors(context.Background(), c, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := result.(map[string]any)
+	if len(out["runs"].([]any)) != 2 {
+		t.Fatalf("runs: %v", out["runs"])
+	}
+	active := out["active"].(map[string]any)
+	faults := active["errors"].([]any)
+	first := faults[0].(map[string]any)
+	if first["full_code"] != "03004000" || first["description"] != nil || first["print_error"] != "03004000" {
+		t.Fatalf("fault: %v", first)
+	}
+	history := out["notification_history"].(map[string]any)
+	if history["state"] != "available" || len(history["events"].([]any)) != 1 || history["next_offset"] != 2 {
+		t.Fatalf("history: %v", history)
+	}
+	raw, _ := json.Marshal(out)
+	if strings.Contains(string(raw), "secret") || strings.Contains(string(raw), "private.example") {
+		t.Fatalf("sensitive content leaked: %s", raw)
+	}
+	in.Offset, in.RunID = 2, 91
+	result, err = getPrintErrors(context.Background(), c, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out = result.(map[string]any)
+	history = out["notification_history"].(map[string]any)
+	if len(out["runs"].([]any)) != 1 || len(history["events"].([]any)) != 1 || history["next_offset"] != nil {
+		t.Fatalf("second page: %v", out)
+	}
+	in.RunID = 92
+	if _, err := getPrintErrors(context.Background(), c, in); err == nil {
+		t.Fatal("missing run accepted")
+	}
+	in.RunID = 0
+	for code, want := range map[int]string{403: "denied", 404: "unavailable", 500: "unverified"} {
+		logStatus = code
+		result, err = getPrintErrors(context.Background(), c, in)
+		if err != nil || result.(map[string]any)["notification_history"].(map[string]any)["state"] != want {
+			t.Fatalf("status %d: %v %v", code, result, err)
+		}
+	}
+	logStatus = 200
+	statusBody = `{"id":1,"connected":false,"hms_errors":[]}`
+	result, err = getPrintErrors(context.Background(), c, in)
+	if err != nil || result.(map[string]any)["active"].(map[string]any)["state"] != "unavailable" {
+		t.Fatalf("offline: %v %v", result, err)
+	}
+	statusBody = `{"id":1,"connected":true}`
+	result, err = getPrintErrors(context.Background(), c, in)
+	if err != nil || result.(map[string]any)["active"].(map[string]any)["state"] != "unavailable" {
+		t.Fatalf("missing field: %v %v", result, err)
+	}
+	statusBody = `{"id":1,"connected":true,"hms_errors":[]}`
+	result, err = getPrintErrors(context.Background(), c, in)
+	if err != nil || len(result.(map[string]any)["active"].(map[string]any)["errors"].([]any)) != 0 {
+		t.Fatalf("empty current errors: %v %v", result, err)
+	}
+	printerStatus = 403
+	_, err = getPrintErrors(context.Background(), c, in)
+	if err == nil || !strings.Contains(err.Error(), "denied") || strings.Contains(err.Error(), "sensitive") {
+		t.Fatalf("permission error: %v", err)
+	}
+}
+
+func TestPrintErrorsValidation(t *testing.T) {
+	c := bambuddy.New("http://localhost", "test")
+	for _, in := range []PrintErrorsInput{{}, {PrinterID: 1, RunID: 2}, {PrinterID: 1, Days: 91}, {PrinterID: 1, Limit: 101}, {PrinterID: 1, Offset: -1}} {
+		if _, err := getPrintErrors(context.Background(), c, in); err == nil {
+			t.Fatalf("accepted invalid input: %+v", in)
+		}
+	}
+}
