@@ -1,0 +1,17 @@
+name: Feature request
+description: Suggest an improvement within the project's preparation and monitoring scope.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Everyone may suggest improvements. Code contributions require a maintainer
+        invitation. Do not include private deployment data or credentials.
+        Printer start/stop/cancel/pause/resume, print queues, filament load/unload
+        and calibration are outside scope.
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Problem and proposed improvement
+      description: Describe your use case, expected benefit and alternatives.
+    validations:
+      required: true

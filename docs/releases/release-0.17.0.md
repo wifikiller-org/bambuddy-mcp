@@ -1,7 +1,5 @@
 # BamBuddy MCP 0.17.0
 
-> Sanitized historical example: deployment identifiers and network values have been replaced with documentation-only examples. Historical infrastructure observations are not live acceptance evidence.
-
 ## Changes
 
 - Add `MCP_MAX_CONCURRENT_REQUESTS` (default 2, range 1–16) so local LAN
@@ -48,24 +46,21 @@ credentials):
 5. Startup stopped for a read-only state directory and for
    `MCP_MAX_CONCURRENT_REQUESTS=0`.
 
-Read-only infrastructure checks run from a LAN client on 2026-12-02:
+Historical development checks also included read-only observations of a
+private deployment. Its addresses, domain names, topology and port scan
+results are intentionally omitted from the public notes; they are not
+acceptance evidence for another installation.
 
-1. NAS ports: 8001, 443 and 3000 open; 8002 closed (free).
-2. AdGuard (`192.0.2.10`) resolves `bambuddy-mcp.example.com` to
-   `192.0.2.10` via its wildcard rewrite; public DNS returns no record.
-   The FRITZ!Box resolver does not resolve the name.
-3. Traefik serves a Let's Encrypt certificate for `traefik.example.com`
-   and only its default certificate for `bambuddy-mcp.example.com`.
-4. `go test -race ./...`, `go vet ./...` and `docker build` succeeded on the
-   release branch.
+`go test -race ./...`, `go vet ./...` and `docker build` succeeded on the
+release branch.
 
 Required on the NAS (not run here):
 
-1. Create the `deployment-config` change (not yet created), confirm port 8002 is
+1. Prepare the deployment-configuration change, confirm port 8002 is
    still free and no slice job is outstanding; deploy the SHA image with the
    Compose changes.
 2. `get_server_info` reports 0.17.0 and 122 tools via the tunnel and via
-   `http://192.0.2.10:8002/mcp`; tool names match.
+   the configured LAN endpoint; tool names match.
 3. Authentication, `Origin`, LAN/WireGuard and no-public-access checks from
    [the acceptance list](../local-lan-access.md#acceptance-checks).
 4. Read-only tool checks from Codex, VS Code and Claude Code while the

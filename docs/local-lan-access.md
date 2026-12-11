@@ -1,13 +1,15 @@
 # Local LAN access
 
-> Sanitized historical example: deployment identifiers and network values have been replaced with documentation-only examples. Historical infrastructure observations are not live acceptance evidence.
-
 [Back to the project](../README.md) · [Deployment](deployment.md)
 
 Local MCP clients (OpenAI Codex CLI and desktop app, VS Code with GitHub
-Copilot, Claude Code and other Streamable HTTP clients) can use the existing
-BamBuddy MCP instance directly from the home network. The ChatGPT tunnel
-continues to use the same instance unchanged.
+Copilot, Claude Code and other Streamable HTTP clients) can share one
+BamBuddy MCP instance with an optional ChatGPT tunnel.
+
+All deployment values below are examples, not observations of a real
+installation. `192.0.2.10`, `192.0.2.0/24` and `example.com` are reserved
+documentation values. Replace them with your own host, network and domain;
+never copy private deployment details or credentials into public issues.
 
 Status markers in this document:
 
@@ -16,7 +18,7 @@ Status markers in this document:
   binary with a mock BamBuddy (see the
   [0.17.0 release notes](releases/release-0.17.0.md#acceptance)).
 - **Prepared** means configuration is documented but has not been applied or
-  run against the NAS. Live LAN, HTTPS, client and tunnel checks are listed in
+  run against your deployment. Live LAN, HTTPS, client and tunnel checks are listed in
   the [acceptance checks](#acceptance-checks) and still have to be run.
 
 ## Architecture
@@ -32,7 +34,7 @@ ChatGPT ─ OpenAI tunnel ─ bambuddy-tunnel ── http://bambuddy-mcp:8080/mc
                                                   bambuddy:8000 ── bambu-studio-api:3000
 ```
 
-There is exactly one MCP container in the existing `3dprint` Portainer stack.
+This example uses one MCP container in an existing Compose/Portainer stack.
 All access paths share its tool catalog, BamBuddy API key, slice guard,
 library write lock and persistent slice journal. No second container, stack,
 BamBuddy installation, API key or slicer is required.
@@ -52,7 +54,7 @@ Security review of the Go server (0.17.0):
 | Token comparison | `crypto/subtle.ConstantTimeCompare`. Startup requires at least 32 characters. |
 | Secrets in logs | Neither the token nor the API key is logged. Import logs record only stages, host names and sizes. |
 | Origin / DNS rebinding | Any request with an `Origin` header returns `403`. Native clients (Codex, VS Code, Claude Code, the tunnel) do not send one. A missing `Origin` is accepted, as the MCP specification allows. A browser page cannot read or send the bearer token. |
-| Host validation | No Host allowlist. The bearer token and the Origin rejection already block DNS rebinding. The SDK's own Host check covers only loopback connections. Host names therefore differ per path without configuration: `bambuddy-mcp:8080`, `192.0.2.10:8002` and the HTTPS name. |
+| Host validation | No Host allowlist. The bearer token and the Origin rejection already block DNS rebinding. The SDK's own Host check covers only loopback connections. Host names therefore differ per path without configuration: `bambuddy-mcp:8080`, the LAN address and the HTTPS name. |
 | CORS | No CORS headers are sent; preflight requests fail authentication. |
 | Proxy headers | `X-Forwarded-*` headers are not evaluated by the server. Network restrictions are enforced by the port binding and Traefik. |
 | Request size | `/mcp` and other bodies: 1 MiB. `POST /files`: 64 MiB (`413` above). Downloads: 64 MiB. |
@@ -64,16 +66,15 @@ Security review of the Go server (0.17.0):
 
 ## Phase 1: direct LAN endpoint
 
-Endpoint: `http://192.0.2.10:8002/mcp`. Status: prepared, not yet
-deployed.
+Example endpoint: `http://192.0.2.10:8002/mcp`. This is a configuration
+template, not an already deployed endpoint.
 
-Port 8002 is not referenced anywhere in `example/deployment-config`, and a TCP probe
-from a LAN client on 2026-12-02 found it closed (8001, 443 and 3000 open).
-Confirm on the NAS itself that nothing listens on it immediately before
-deploying (`ss -ltn | grep ':8002 '` must print nothing).
+Check your Compose configuration and confirm on the host that port 8002 is
+unused immediately before deploying (`ss -ltn | grep ':8002 '` must print
+nothing). A closed port from a remote client alone does not establish this.
 
-Changes to `3dprint/docker-compose.yml` in `example/deployment-config`, service
-`bambuddy-mcp` only (other settings remain unchanged):
+Apply to your deployment's Compose file, service `bambuddy-mcp` only
+(other settings remain unchanged):
 
 ```yaml
   bambuddy-mcp:
@@ -94,9 +95,9 @@ volumes:
   bambuddy-mcp-state:
 ```
 
-- The existing Portainer variable `NAS_LAN_IP` (`192.0.2.10`) is reused,
-  as for BamBuddy on port 8001. The port is not bound to `0.0.0.0`.
-- The `3dprint-internal` network, the tunnel service, BamBuddy and slicer
+- Set `NAS_LAN_IP` to your host's actual LAN address. The port is not bound
+  to `0.0.0.0`.
+- Your internal network, the tunnel service, BamBuddy and slicer
   ports, existing volumes and secrets are unchanged.
 - The 0.17.0 image creates `/state` owned by UID/GID 65532, so a new named
   volume is writable without manual `chown`.
@@ -106,15 +107,15 @@ volumes:
 ### Who can reach port 8002
 
 Docker publishes ports through its own `nat`/`DOCKER` chains, which bypass
-host firewall rules in the `INPUT` chain (including the UGOS firewall). The
+host firewall rules in the `INPUT` chain. The
 restriction therefore relies on:
 
-1. The binding to `192.0.2.10`: only packets addressed to the LAN address
+1. The binding to the host's LAN address: only packets addressed to that address
    are forwarded.
-2. No router port forwarding (FRITZ!Box): the address is not reachable from
+2. No router port forwarding: the address is not reachable from
    the internet.
-3. Optional host hardening (manual, not persistent across UGOS updates unless
-   added to a boot script), applied after the WireGuard range is verified.
+3. Optional host hardening (make persistence appropriate to your host),
+   applied after the LAN and WireGuard ranges are verified.
    `DOCKER-USER` sees packets after DNAT, so the rules match the original
    destination. Reply packets carry the same conntrack original destination
    but come from the container's bridge address, and `DOCKER-USER` runs
@@ -124,6 +125,7 @@ restriction therefore relies on:
    afterwards; they then precede the `DROP`:
 
    ```sh
+   # Replace the documentation address and subnet before running.
    M="-p tcp -m conntrack --ctdir ORIGINAL --ctorigdst 192.0.2.10 --ctorigdstport 8002"
    sudo iptables -I DOCKER-USER $M -j DROP
    sudo iptables -I DOCKER-USER $M -s 192.0.2.0/24 -j ACCEPT
@@ -135,45 +137,28 @@ restriction therefore relies on:
    sudo iptables -L DOCKER-USER -n --line-numbers   # ACCEPT lines above DROP
    ```
 
-Allowed networks derived from the existing infrastructure:
+Determine allowed networks from your own infrastructure:
 
-- `192.0.2.0/24` – FRITZ!Box LAN containing the NAS (`192.0.2.10`).
-- WireGuard: the Traefik allowlist in `proxy/docker-compose.yml` lists
-  `198.51.100.0/24`, but its own comment marks it as a value to be checked. It is
-  **not** adopted here. Look up the address that FRITZ!Box assigns to a
-  WireGuard client (Internet → Permit Access → VPN (WireGuard)). Add that
-  range only if it lies outside `192.0.2.0/24`.
+- The verified LAN subnet containing your host.
+- The range actually assigned to WireGuard clients, only if outside that
+  LAN subnet. Do not copy an unverified range from an example or comment.
 
 ## Phase 2: local HTTPS endpoint (prepared)
 
-Target: `https://bambuddy-mcp.example.com/mcp`, reachable only from LAN
-and VPN, with a trusted Let's Encrypt certificate.
+Example target: `https://bambuddy-mcp.example.com/mcp`, reachable only from
+LAN and VPN, with a trusted certificate for a domain you control.
 
-Existing building blocks:
+Required building blocks to configure and verify in your deployment:
 
-- Traefik v3 in the `proxy` stack with the certificate resolver `cloudflare`
-  (Let's Encrypt, DNS-01 via the Cloudflare API). DNS-01 issues certificates
-  without a public A/CNAME record, so the host name does not have to exist
-  publicly. Verified on 2026-12-02: `traefik.example.com` on
-  `192.0.2.10:443` serves a Let's Encrypt certificate, while
-  `bambuddy-mcp.example.com` currently gets Traefik's default certificate
-  (no router yet).
-- AdGuard Home rewrites `*.example.com` names to the NAS for LAN clients.
-  Verified on 2026-12-02: `dig @192.0.2.10 bambuddy-mcp.example.com`
-  returns `192.0.2.10` (wildcard rewrite), and public DNS (`1.1.1.1`)
-  returns no record.
-- Client DNS: the FRITZ!Box resolver (`192.0.2.1`) does **not** resolve
-  `bambuddy-mcp.example.com`; a Mac listing it first fails name
-  resolution. Clients must resolve through AdGuard (FRITZ!Box: Home Network →
-  Network → Network Settings → IPv4 → Local DNS server `192.0.2.10`, or
-  set AdGuard as upstream DNS) or use a local hosts entry
-  `192.0.2.10 bambuddy-mcp.example.com`. Check with
-  `dscacheutil -q host -a name bambuddy-mcp.example.com`.
-- `websecure` has unlimited read/write timeouts. Traefik forwards responses
-  without buffering unless a buffering middleware is configured; none is used.
-  The server returns plain JSON responses (no SSE stream).
-- `serversTransport.forwardingTimeouts.responseHeaderTimeout` is 120 s, the
-  same as the server's write timeout.
+- Traefik with a DNS-01 certificate resolver (named `cloudflare` in this
+  example). DNS-01 does not require a public A/CNAME record. Keep DNS API
+  credentials private and never commit them.
+- Local DNS resolving your chosen name to your host's LAN address. Clients
+  must use that resolver; check with `dig` or macOS
+  `dscacheutil -q host -a name bambuddy-mcp.example.com` after substituting
+  your name. Verify public DNS does not expose a route to the service.
+- Proxy timeouts that allow the server's 120 s write timeout and no response
+  buffering middleware. The server returns JSON responses, not SSE.
 
 Proposed dynamic configuration (`proxy/traefik/dynamic.yml`, merged into the
 existing `http:` section; keep the existing `hsts` middleware):
@@ -202,7 +187,7 @@ http:
           - url: http://192.0.2.10:8002
 ```
 
-The route uses the phase 1 port, so the `3dprint` stack keeps its networks
+The route uses the phase 1 port, so the application stack keeps its networks
 and does not join `proxy`. `ipAllowList` evaluates the TCP peer address; no
 `ipStrategy` is configured, so a forged `X-Forwarded-For` does not bypass it.
 Requests reaching Traefik through `cloudflared` come from the `proxy` bridge
@@ -216,15 +201,14 @@ verify it after phase 1 with
 
 Manual steps (not performed automatically):
 
-1. AdGuard Home: no change needed while the existing `*.example.com`
-   rewrite stays in place (verified above). Make sure clients use AdGuard for
-   DNS (see Client DNS above).
+1. Configure your local DNS rewrite and make sure clients use that resolver.
+   Verify the result instead of assuming a wildcard or hosts entry exists.
 2. Cloudflare: do **not** create a DNS record or tunnel public hostname for
    `bambuddy-mcp`. If a wildcard tunnel hostname exists, the allowlist above
    still rejects tunnel traffic; check this with the public test below.
 3. Apply the `dynamic.yml` change in the `proxy` stack checkout on the NAS
-   and restart the `traefik` container. The file is bind-mounted as a single
-   file; Git updates replace the file, which a running container may not see.
+   and reload Traefik as required by your deployment. A bind-mounted single
+   file replaced by Git may require a container restart to become visible.
 4. Wait for the certificate, then run the HTTPS checks below.
 
 After HTTPS works, switch clients to the HTTPS URL. Keep port 8002 because
@@ -238,8 +222,8 @@ by Cloudflare, not by local clients.
 
 ## Client configuration
 
-Replace `http://192.0.2.10:8002/mcp` with
-`https://bambuddy-mcp.example.com/mcp` once HTTPS is verified. Do not put
+Replace the example `http://192.0.2.10:8002/mcp` with
+your own verified HTTPS URL. Do not put
 the real token in examples, repositories or shared configuration.
 
 ### Storing the token on macOS
@@ -282,7 +266,7 @@ Recommended for CLI and desktop (`~/.codex/config.toml`):
 
 ```toml
 [mcp_servers.bambuddy]
-url = "http://192.0.2.10:8002/mcp"
+url = "https://bambuddy-mcp.example.com/mcp"
 http_headers_helper = "/Users/<macOS user>/.config/bambuddy-mcp/auth-headers.sh"
 enabled = true
 startup_timeout_sec = 20
@@ -293,7 +277,7 @@ Alternative for terminal-only use, as originally specified:
 
 ```toml
 [mcp_servers.bambuddy]
-url = "http://192.0.2.10:8002/mcp"
+url = "https://bambuddy-mcp.example.com/mcp"
 bearer_token_env_var = "BAMBUDDY_MCP_TOKEN"
 enabled = true
 tool_timeout_sec = 300
@@ -342,7 +326,7 @@ not a repository `.vscode/mcp.json`:
   "servers": {
     "bambuddy": {
       "type": "http",
-      "url": "http://192.0.2.10:8002/mcp",
+      "url": "https://bambuddy-mcp.example.com/mcp",
       "headers": {
         "Authorization": "Bearer ${input:bambuddy-token}"
       }
@@ -366,7 +350,7 @@ the helper instead (user scope):
 ```sh
 claude mcp add-json --scope user bambuddy '{
   "type": "http",
-  "url": "http://192.0.2.10:8002/mcp",
+  "url": "https://bambuddy-mcp.example.com/mcp",
   "headersHelper": "/Users/<macOS user>/.config/bambuddy-mcp/auth-headers.sh",
   "timeout": 300000
 }'
@@ -416,7 +400,7 @@ Prepare a private header file once per shell session, so the token is not
 passed in process arguments:
 
 ```sh
-MCP="http://192.0.2.10:8002"
+MCP="https://bambuddy-mcp.example.com"
 HDR="$(mktemp)"   # created with mode 0600
 ~/.config/bambuddy-mcp/auth-headers.sh \
   | python3 -c 'import json,sys;print("Authorization: "+json.load(sys.stdin)["Authorization"])' > "$HDR"
@@ -490,7 +474,7 @@ and `docker logs --tail 50 bambuddy-tunnel`.
 | Symptom | Cause |
 | --- | --- |
 | Connection refused / timeout | Port not published, wrong `NAS_LAN_IP`, client outside LAN/VPN, or `DOCKER-USER` rule |
-| HTTPS: host name not found | Client resolves through the FRITZ!Box instead of AdGuard; see Client DNS |
+| HTTPS: host name not found | Client is not using the configured local DNS resolver |
 | `401` in the desktop app only | Token from shell environment not visible to GUI app; use the helper |
 | `403 browser origin not allowed` | Client sends `Origin`; not supported |
 | `403` from Traefik | Source not in `ipAllowList` (check WireGuard range) |
@@ -506,7 +490,7 @@ approval; do not modify existing projects, profiles, spools or files.
 Network and authentication: LAN reachability; HTTPS reachability; `401`
 without and with a wrong token; success with the token; `403` with `Origin`;
 access from WireGuard; no reachability from the internet (mobile network
-without VPN, also `https://bambuddy-mcp.example.com` via public DNS); the
+without VPN, also your configured HTTPS name via public DNS); the
 ChatGPT tunnel still lists and calls tools.
 
 Protocol: `initialize`, `tools/list`, `tools/call get_server_info`; the
@@ -532,7 +516,7 @@ a Compose update. Order:
    workflow publishes `ghcr.io/wifikiller-org/bambuddy-mcp:<commit SHA>` and
    `:latest`.
 2. Apply the [phase 1 Compose changes](#phase-1-direct-lan-endpoint) in a
-   `deployment-config` pull request that pins the published SHA tag, then review and
+   deployment-configuration pull request that pins the published SHA tag, then review and
    merge it. Do not deploy the `/state` volume and `MCP_SLICE_STATE_FILE`
    with an older image: before 0.17.0 the directory is root-owned and every
    slice submission fails.
@@ -540,20 +524,20 @@ a Compose update. Order:
    running slice job in BamBuddy, no active client sessions, and the tunnel
    idle. Note the current image digest
    (`docker inspect bambuddy-mcp --format '{{.Image}}'`).
-4. Portainer → Stacks → `3dprint` → Pull and redeploy (same stack, same
+4. Portainer → Stacks → your application stack → Pull and redeploy (same stack, same
    environment variables). Volumes and secrets are kept.
 5. Verify: container running, `/state` writable (no restart loop),
    `get_server_info` reports 0.17.0 and 122 tools via tunnel and LAN, port
-   binding `192.0.2.10:8002`.
+   binding restricted to your host's LAN address.
 6. Configure the clients, then phase 2 (AdGuard, Traefik) separately.
 
 ## Rollback
 
 1. Ensure no slice job is outstanding.
-2. Revert the `deployment-config` change (remove the `ports`, `volumes`,
+2. Revert the deployment-configuration change (remove the `ports`, `volumes`,
    `MCP_SLICE_STATE_FILE` and `MCP_MAX_CONCURRENT_REQUESTS` entries and the
    `bambuddy-mcp-state` volume definition, restore the previous image tag and
-   `mem_limit`) and redeploy the `3dprint` stack. The ChatGPT tunnel uses the
+   `mem_limit`) and redeploy your application stack. The ChatGPT tunnel uses the
    internal network and keeps working.
 3. Remove the Traefik router from `dynamic.yml`, restart Traefik, and delete
    any AdGuard rewrite that was added only for this name.

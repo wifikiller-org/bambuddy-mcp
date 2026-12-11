@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Prepare public distribution with an MIT license, invitation-only code
+  contribution policy, public issue forms and private security-reporting guidance.
+- Replace private deployment observations with reserved documentation examples.
+- Require patched Go 1.27.5 in development, CI and container builds; check
+  reachable vulnerabilities and source formatting in CI, with weekly dependency
+  updates. Runtime tool behavior and the print-control boundary are unchanged.
+
 ## 0.25.0
 
 [Release notes and support acceptance](docs/releases/release-0.25.0.md).

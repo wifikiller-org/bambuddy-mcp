@@ -1,0 +1,28 @@
+name: Bug report
+description: Report a reproducible problem using synthetic, non-sensitive data.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For vulnerabilities, use Security > Advisories > Report a vulnerability,
+        not a public issue. Never include credentials, private hostnames, LAN
+        addresses, personal information or proprietary models in text or attachments.
+  - type: input
+    id: versions
+    attributes:
+      label: Versions and client
+      description: MCP version, BamBuddy version and MCP client.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Minimal steps with synthetic data; include expected and actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Sanitized evidence
+      description: Optional redacted logs or screenshots. Inspect every attachment first.

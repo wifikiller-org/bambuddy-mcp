@@ -1,4 +1,4 @@
-# Initial integration (draft)
+# Deployment
 
 Run inside the 3dprint network with BAMBUDDY_URL=http://bambuddy:8000,
 BAMBUDDY_API_KEY (library:read_own and library:upload; use library:read_all only if access to existing other-owned files is required), MCP_TOKEN (random at least
@@ -24,7 +24,8 @@ actual library 3MF before relying on the selected profiles.
 Recorded warnings are not an exhaustive validation guarantee.
 First-layer estimates outside (0,total] are null.
 
-Before deployment: generate and commit go.sum (go mod tidy), format source,
+Before deployment: verify the committed dependency lock (`go mod tidy` must
+leave `go.mod` and `go.sum` unchanged), format source,
 review auth, test actual API with restricted key, verify preset discovery,
 job concurrency across restarts and file transfer compatibility. The guard admits one outstanding MCP slice job. For restart recovery, configure the persistent slice journal described below.
 No automated Portainer deploy until these checks pass.

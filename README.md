@@ -81,3 +81,14 @@ See the [changelog](CHANGELOG.md) for version summaries and the
 procedures.
 
 For bounded large-project processing and the Magic GiftBox regression workflow, see [large 3MF projects](docs/large-3mf-projects.md).
+
+## Project policy
+
+Licensed under [MIT](LICENSE). Public visibility and the license do not grant
+write or merge access: maintainers explicitly choose collaborators.
+Bug reports and feature requests are welcome from anyone with a GitHub
+account. Code contributions are by invitation; see
+[CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities privately as
+described in [SECURITY.md](SECURITY.md), not in a public issue.
+Maintainers can follow the [publication checklist](docs/publication.md)
+to configure access and verify the disclosure boundary before changing visibility.
