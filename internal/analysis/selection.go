@@ -10,7 +10,6 @@ import (
 	"path"
 	"reflect"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -45,6 +44,7 @@ type SelectionResult struct {
 	RemovedObjects    []int              `json:"removed_objects"`
 	RemovedMembers    []string           `json:"removed_members"`
 	RemovedReferences []PackageReference `json:"removed_references"`
+	RemovedPositions  map[string][]int   `json:"removed_object_metadata_positions,omitempty"`
 	SourcePlates      int                `json:"source_plates"`
 	ResultPlates      int                `json:"result_plates"`
 	Validation        LayoutValidation   `json:"result_geometry"`
@@ -108,7 +108,8 @@ func SelectProjectInstances(data []byte, archive *ProjectArchive, sel ProjectSel
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := checkPositionalObjectFiles(archive, rootRaw, removedObjects); err != nil {
+	positional, removedPositions, err := selectPositionalObjectFiles(archive, layout, plan.keep)
+	if err != nil {
 		return nil, nil, err
 	}
 	if rootRaw, err = removeBuildAndResources(rootRaw, plan.keep, removedObjects); err != nil {
@@ -123,6 +124,9 @@ func SelectProjectInstances(data []byte, archive *ProjectArchive, sel ProjectSel
 		return nil, nil, err
 	}
 	replacements := map[string][]byte{root: rootRaw, ModelSettingsMember: settingsRaw}
+	for name, raw := range positional {
+		replacements[name] = raw
+	}
 	if plan.single && len(layout.Plates) > 1 {
 		project, err := archive.Read(ProjectSettingsMember)
 		if err != nil {
@@ -156,7 +160,7 @@ func SelectProjectInstances(data []byte, archive *ProjectArchive, sel ProjectSel
 		extra[name] = true
 	}
 	result := &SelectionResult{Layout: "keep_plates", Kept: []SelectedInstance{}, Removed: []InstanceIdentity{}, RemovedObjects: removedObjects,
-		RemovedMembers: orphanMembers, RemovedReferences: []PackageReference{}, SourcePlates: len(layout.Plates), Checks: map[string]string{}}
+		RemovedMembers: orphanMembers, RemovedReferences: []PackageReference{}, RemovedPositions: removedPositions, SourcePlates: len(layout.Plates), Checks: map[string]string{}}
 	if plan.single {
 		result.Layout = "single_plate"
 	}
@@ -170,89 +174,38 @@ func SelectProjectInstances(data []byte, archive *ProjectArchive, sel ProjectSel
 	return result, edited, nil
 }
 
-// Bambu Studio stores these per-object side files by the 1-based position of
-// the object in the root model (bbs_3mf.cpp, object_id=%d| and <object id>).
-// Removing an object shifts every later position, so entries at or after the
-// first removed position would attach to the wrong object.
-var positionalObjectFiles = []string{"Metadata/layer_heights_profile.txt", "Metadata/layer_config_ranges.xml", "Metadata/brim_ear_points.txt", "Metadata/cut_information.xml"}
+// Bambu Studio indexes these by the first occurrence of each object in the
+// build list (_create_object_instance in bbs_3mf.cpp), not by its resource ID.
+var positionalObjectFiles = []string{"Metadata/layer_heights_profile.txt", "Metadata/layer_config_ranges.xml", brimMember, cutMember}
 
 var positionalTextEntry = regexp.MustCompile(`^object_id=([0-9]+)\|`)
 
-// positionalObjectIDs returns the 1-based object positions referenced by a
-// positional side file. Unreadable files and invalid IDs are errors.
-func positionalObjectIDs(name string, raw []byte) ([]int, error) {
-	var out []int
-	if !strings.HasSuffix(name, ".xml") {
-		for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
-			text := strings.TrimSpace(string(line))
-			if text == "" {
-				continue
-			}
-			match := positionalTextEntry.FindStringSubmatch(text)
-			if match == nil {
-				return nil, fmt.Errorf("%s has an unrecognised entry", name)
-			}
-			id, err := parseCanonicalInt(match[1], 1)
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", name, err)
-			}
-			out = append(out, id)
-		}
-		return out, nil
+func selectPositionalObjectFiles(archive *ProjectArchive, layout InstanceLayout, keep map[int]bool) (map[string][]byte, map[string][]int, error) {
+	_, originalCount := buildObjectPositions(layout, nil, 0)
+	mapping, size := buildObjectPositions(layout, keep, 0)
+	if size == originalCount {
+		return nil, nil, nil
 	}
-	d := xml.NewDecoder(bytes.NewReader(raw))
-	for {
-		token, err := d.Token()
-		if err == io.EOF {
-			return out, nil
-		}
-		if err != nil {
-			return nil, fmt.Errorf("%s is unreadable: %w", name, err)
-		}
-		if e, ok := token.(xml.StartElement); ok && e.Name.Local == "object" {
-			id, err := parseCanonicalInt(attribute(e, "id"), 1)
-			if err != nil {
-				return nil, fmt.Errorf("%s: object %w", name, err)
-			}
-			out = append(out, id)
-		}
-	}
-}
-
-func checkPositionalObjectFiles(archive *ProjectArchive, root []byte, removed []int) error {
-	if len(removed) == 0 {
-		return nil
-	}
-	var model meshModel
-	if err := xml.Unmarshal(root, &model); err != nil {
-		return err
-	}
-	first := 0
-	for i, object := range model.Objects {
-		if slices.Contains(removed, object.ID) {
-			first = i + 1
-			break
-		}
-	}
+	replacements := map[string][]byte{}
+	exclusions := map[string][]int{}
 	for _, name := range positionalObjectFiles {
 		if archive.members[name] == nil {
 			continue
 		}
 		raw, err := archive.Read(name)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
-		positions, err := positionalObjectIDs(name, raw)
+		header, rows, dropped, err := remapPositionEntries(name, raw, mapping, originalCount, nil)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
-		for _, position := range positions {
-			if first == 0 || position >= first {
-				return fmt.Errorf("%s stores per-object data by object position; removing object(s) %v would reassign it. Keep those objects or remove the variable layer height, height range, brim ear or cut data first", name, removed)
-			}
+		if len(dropped) != 0 {
+			exclusions[name] = dropped
 		}
+		replacements[name] = positionDocument(name, header, rows)
 	}
-	return nil
+	return replacements, exclusions, nil
 }
 
 func planSelection(layout InstanceLayout, archive *ProjectArchive, sel ProjectSelection) (*selectionPlan, error) {

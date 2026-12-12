@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.26.0
+
+[Release notes and acceptance](docs/releases/release-0.26.0.md).
+
+- Preview and save deterministic, editable 3MF merges from Library files,
+  print archives and attached archive sources. Select exact plates, objects
+  or instances; keep plates separate by default. Reject unresolved settings
+  conflicts and unsupported metadata rather than guessing.
+- Reindex supported positional layer, range, brim and cut metadata when
+  retaining selected objects. Verify saved bytes, name and folder before
+  optionally associating a result and successful archives with a project.
 - Upgrade the MCP Go SDK to 1.9.1, preserving structured inventory and storage
   error details and JSON text fallbacks. Update integration checks for exact
   JSON number decoding; no configuration changes are required.
