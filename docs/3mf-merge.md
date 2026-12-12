@@ -44,6 +44,8 @@ global values are not automatically localized. Compatible filament tables
 can be reordered when complete recorded rows match unambiguously. Equal
 material names or colors alone are not a match. Distinct, disjoint or
 unequal-width filament tables are not synthesized.
+Global support and support-interface assignments must still refer to the
+same filament after reordering; position `0` remains automatic.
 
 For supported process keys only, `process_resolutions` accepts entries of the
 form `{"key":"wall_loops","source":1}`. This deliberately applies the selected

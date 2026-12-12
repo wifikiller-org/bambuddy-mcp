@@ -123,6 +123,10 @@ func mergeConfigs(cfgs []map[string]json.RawMessage, plan *MergePlan, resolution
 		if mergeFilamentColumn(key) || key == "wipe_tower_x" || key == "wipe_tower_y" {
 			continue
 		}
+		if key == "support_filament" || key == "support_interface_filament" {
+			mergeGlobalFilamentReference(cfgs, plan, key)
+			continue
+		}
 		choice := choices[key]
 		different := false
 		for i, cfg := range cfgs[1:] {
@@ -154,6 +158,45 @@ func mergeConfigs(cfgs []map[string]json.RawMessage, plan *MergePlan, resolution
 		return nil, fmt.Errorf("process resolution refers to an absent or non-resolvable key")
 	}
 	return out, nil
+}
+
+func mergeGlobalFilamentReference(cfgs []map[string]json.RawMessage, plan *MergePlan, key string) {
+	var baseline string
+	validBaseline, compatible := true, true
+	for i, cfg := range cfgs {
+		mapping := plan.Sources[i].Filaments
+		if len(mapping) == 0 {
+			compatible = false
+			continue
+		}
+		raw := cfg[key]
+		position := ""
+		if raw != nil {
+			var text string
+			if json.Unmarshal(raw, &text) != nil {
+				text = string(bytes.TrimSpace(raw))
+			}
+			var err error
+			position, err = mergeFilamentID(text, append([]int{0}, mapping...))
+			if err != nil {
+				plan.Conflicts = append(plan.Conflicts, MergeConflict{i + 1, key, cfgs[0][key], raw, err.Error()})
+				if i == 0 {
+					validBaseline = false
+				}
+				compatible = false
+				continue
+			}
+		}
+		if i == 0 {
+			baseline = position
+		} else if validBaseline && position != baseline {
+			plan.Conflicts = append(plan.Conflicts, MergeConflict{i + 1, key, cfgs[0][key], raw, "global support filament differs after mapping to result positions"})
+			compatible = false
+		}
+	}
+	if compatible {
+		plan.IdenticalSettings = append(plan.IdenticalSettings, key)
+	}
 }
 
 func identityFilaments(mapping []int) bool {

@@ -183,7 +183,14 @@ var positionalTextEntry = regexp.MustCompile(`^object_id=([0-9]+)\|`)
 func selectPositionalObjectFiles(archive *ProjectArchive, layout InstanceLayout, keep map[int]bool) (map[string][]byte, map[string][]int, error) {
 	_, originalCount := buildObjectPositions(layout, nil, 0)
 	mapping, size := buildObjectPositions(layout, keep, 0)
-	if size == originalCount {
+	unchanged := size == originalCount
+	for from, to := range mapping {
+		if from != to {
+			unchanged = false
+			break
+		}
+	}
+	if unchanged {
 		return nil, nil, nil
 	}
 	replacements := map[string][]byte{}

@@ -167,6 +167,36 @@ func TestMergeFilamentPermutationPreservesPaintingAndSequences(t *testing.T) {
 	}
 }
 
+func TestMergeGlobalSupportFilamentsFollowProfilePermutation(t *testing.T) {
+	for _, key := range []string{"support_filament", "support_interface_filament"} {
+		t.Run(key, func(t *testing.T) {
+			a, b := twoFilamentFixture(t, false), twoFilamentFixture(t, true)
+			mergeTestSettings(t, a, map[string]any{key: "1"})
+			mergeTestSettings(t, b, map[string]any{key: "1"})
+			inputs := []MergeInput{{Data: testfixtures.Zip(a)}, {Data: testfixtures.Zip(b)}}
+			plan, result, err := BuildMergedProject(inputs, nil, nil)
+			if err != nil || result != nil || len(plan.Conflicts) != 1 || plan.Conflicts[0].Key != key {
+				t.Fatalf("same position refers to different materials: %+v, %v", plan, err)
+			}
+
+			mergeTestSettings(t, b, map[string]any{key: 2})
+			inputs[1].Data = testfixtures.Zip(b)
+			_, output := requireMerged(t, inputs, nil, nil)
+			settings, err := Member(output, ProjectSettingsMember, 1<<20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := readJSONObject(settings)
+			if err != nil || string(cfg[key]) != `"1"` {
+				t.Fatalf("result changed the baseline reference: %s, %v", cfg[key], err)
+			}
+			mergeTestSettings(t, a, map[string]any{key: "0"})
+			mergeTestSettings(t, b, map[string]any{key: "0"})
+			requireMerged(t, []MergeInput{{Data: testfixtures.Zip(a)}, {Data: testfixtures.Zip(b)}}, nil, nil)
+		})
+	}
+}
+
 func TestMergeRejectsUnsupportedOrIncompatibleSources(t *testing.T) {
 	cases := []struct {
 		name, key string

@@ -335,6 +335,42 @@ func TestSelectRemapsPositionalObjectData(t *testing.T) {
 	}
 }
 
+func TestSelectRemapsPositionsWhenAllObjectsRemain(t *testing.T) {
+	members := testfixtures.Unsliced()
+	items := strings.Split(testfixtures.RootModel, "\n")
+	for i, line := range items {
+		if strings.Contains(line, `<item objectid="2"`) {
+			items[i], items[i+1] = items[i+1], items[i]
+			break
+		}
+	}
+	members[mergeRoot] = strings.Join(items, "\n")
+	for name, sidecar := range map[string][2]string{
+		"Metadata/layer_heights_profile.txt": {"object_id=1|0;0.2;40;0.1\nobject_id=2|0;0.1;20;0.2\n", "object_id=2|0;0.2;40;0.1"},
+		"Metadata/layer_config_ranges.xml":   {`<objects><object id="1"><range min_z="0" max_z="5"/></object></objects>`, `<object id="2"><range`},
+		brimMember:                           {"brim_points_format_version=1\nobject_id=1|1 2 3 4 0\n", "object_id=2|1 2 3 4 0"},
+		cutMember:                            {`<objects><object id="1"><cut_id id="7" check_sum="55" connectors_cnt="0"/></object></objects>`, `<object id="2"><cut_id id="7"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			members[name] = sidecar[0]
+			defer delete(members, name)
+			data := testfixtures.Zip(members)
+			p, err := OpenProjectArchive(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, edited, err := SelectProjectInstances(data, p, ProjectSelection{Instances: []InstanceIdentity{{2, 0}, {4, 1}, {6, 0}}})
+			if err != nil || len(result.RemovedObjects) != 0 || len(result.RemovedPositions) != 0 {
+				t.Fatalf("only one instance should be removed: %+v, %v", result, err)
+			}
+			got, err := Member(edited, name, 1<<20)
+			if err != nil || !bytes.Contains(got, []byte(sidecar[1])) {
+				t.Fatalf("want %q, got %q: %v", sidecar[1], got, err)
+			}
+		})
+	}
+}
+
 func TestSelectKeepsTransitiveResourcesAndVolumeAssembleItems(t *testing.T) {
 	members := testfixtures.Unsliced()
 	// Kept object 4 reaches object_3.model through root-local object 8, which
