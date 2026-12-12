@@ -3,6 +3,7 @@ package analysis
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -194,6 +195,50 @@ func TestMergeGlobalSupportFilamentsFollowProfilePermutation(t *testing.T) {
 			mergeTestSettings(t, b, map[string]any{key: "0"})
 			requireMerged(t, []MergeInput{{Data: testfixtures.Zip(a)}, {Data: testfixtures.Zip(b)}}, nil, nil)
 		})
+	}
+}
+
+func TestMergeSetsImplicitFilamentInsideSelfClosingObject(t *testing.T) {
+	a, b := twoFilamentFixture(t, false), twoFilamentFixture(t, true)
+	settings := b[ModelSettingsMember]
+	start := strings.Index(settings, `<object id="2">`)
+	end := start + strings.Index(settings[start:], `</object>`) + len(`</object>`)
+	b[ModelSettingsMember] = settings[:start] + `<object id="2"/>` + settings[end:]
+	plan, output := requireMerged(t, []MergeInput{{Data: testfixtures.Zip(a)}, {Data: testfixtures.Zip(b)}}, nil, nil)
+	raw, err := Member(output, ModelSettingsMember, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf(`<object id="%d"><metadata key="extruder" value="2"/></object>`, plan.Sources[1].Instances[0].Result.ObjectID)
+	if !bytes.Contains(raw, []byte(want)) {
+		t.Fatalf("missing remapped filament inside object: %s", want)
+	}
+}
+
+func TestMergeNamespacesNativePartUUIDs(t *testing.T) {
+	m := mergeFixture(false)
+	const uuid = "5097c336-92d1-4a84-953f-ce01dc6fe517"
+	m[ModelSettingsMember] = strings.Replace(m[ModelSettingsMember], `<part id="11"`, `<part uuid="`+uuid+`" id="11"`, 1)
+	data := testfixtures.Zip(m)
+	_, output := requireMerged(t, []MergeInput{{Data: data}, {Data: data}}, nil, nil)
+	raw, err := Member(output, ModelSettingsMember, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := mergeXML(raw, 3, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, object := range doc.children {
+		for _, part := range object.children {
+			if id := part.attr("uuid"); part.Name.Local == "part" && id != "" {
+				ids = append(ids, id)
+			}
+		}
+	}
+	if len(ids) != 2 || ids[0] == ids[1] || ids[0] == uuid || ids[1] == uuid {
+		t.Fatalf("expected two distinct remapped part UUIDs, got %v", ids)
 	}
 }
 

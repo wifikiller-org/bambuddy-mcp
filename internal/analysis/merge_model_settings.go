@@ -37,7 +37,13 @@ func remapScopedSettings(raw []byte, node *mergeElement, filaments []int, edits 
 		}
 	}
 	if node.Name.Local == "object" && meta["extruder"] == nil && filaments[1] != 1 {
-		*edits = append(*edits, layoutEdit{xmlSpan{node.closeAt, node.closeAt}, fmt.Appendf(nil, `<metadata key="extruder" value="%d"/>`, filaments[1])})
+		metadata := fmt.Appendf(nil, `<metadata key="extruder" value="%d"/>`, filaments[1])
+		if node.closeAt == node.end {
+			expanded := append(append([]byte{'>'}, metadata...), "</object>"...)
+			*edits = append(*edits, layoutEdit{xmlSpan{node.openEnd - 2, node.openEnd}, expanded})
+		} else {
+			*edits = append(*edits, layoutEdit{xmlSpan{node.closeAt, node.closeAt}, metadata})
+		}
 	} else if node.Name.Local == "object" && meta["extruder"] != nil && meta["extruder"].attr("value") == "0" && filaments[1] != 1 {
 		return fmt.Errorf("cannot remap implicit object filament 0")
 	}
@@ -93,11 +99,11 @@ func mergeObjectSettings(raw []byte, node *mergeElement, source, id int, n *merg
 			return nil, nil, err
 		}
 		for _, a := range p.Attr {
-			if a.Name.Space != "" || !slices.Contains([]string{"id", "subtype", "part_guid"}, a.Name.Local) {
+			if a.Name.Space != "" || !slices.Contains([]string{"id", "subtype", "uuid", "part_guid"}, a.Name.Local) {
 				return nil, nil, fmt.Errorf("unsupported part attribute %s", a.Name.Local)
 			}
-			if a.Name.Local == "part_guid" && a.Value != "" {
-				if err := appendXMLPatch(&edits, raw, p, "part_guid", mergeUUID(source, "part_guid", a.Value)); err != nil {
+			if (a.Name.Local == "uuid" || a.Name.Local == "part_guid") && a.Value != "" {
+				if err := appendXMLPatch(&edits, raw, p, a.Name.Local, mergeUUID(source, "part_guid", a.Value)); err != nil {
 					return nil, nil, err
 				}
 			}
