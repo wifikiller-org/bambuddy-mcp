@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.27.0
+
+[Release notes and acceptance](docs/releases/release-0.27.0.md).
+
+- Add `preview_reconstruct_3mf_project` and `reconstruct_3mf_project` to
+  combine editable geometry with the verbatim stored settings of a historical
+  G-code 3MF, with source and result hash preconditions and readback.
+- Add `compare_sliced_gcode` for a semantic historical-versus-re-slice
+  comparison (byte identical, semantically equivalent, deviating, not fully
+  verifiable).
+- Merge and reconstruction now fail instead of silently falling back to
+  filament 1 when a used filament has no mapping. The catalog has 144 tools.
+
 ## 0.26.0
 
 [Release notes and acceptance](docs/releases/release-0.26.0.md).

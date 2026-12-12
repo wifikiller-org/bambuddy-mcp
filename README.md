@@ -6,6 +6,9 @@ native projects, inventory and filament profiles.
 ## Scope
 
 - Prepare and validate versioned 3MF copies, slice them and verify results.
+- [Reconstruct a project](docs/3mf-reconstruction.md) from an editable
+  geometry 3MF and the stored settings of a historical G-code 3MF, and
+  compare re-sliced G-code semantically.
 - [Merge compatible 3MF projects](docs/3mf-merge.md) into a new editable
   multi-plate copy with a read-only preview and hash-verified save.
 - Edit raft and extended support settings with three-way configuration

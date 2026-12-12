@@ -36,6 +36,9 @@ func remapScopedSettings(raw []byte, node *mergeElement, filaments []int, edits 
 			}
 		}
 	}
+	if node.Name.Local == "object" && meta["extruder"] == nil && len(filaments) > 1 && filaments[1] <= 0 {
+		return fmt.Errorf("object without an explicit extruder uses unmapped default filament 1")
+	}
 	if node.Name.Local == "object" && meta["extruder"] == nil && filaments[1] != 1 {
 		metadata := fmt.Appendf(nil, `<metadata key="extruder" value="%d"/>`, filaments[1])
 		if node.closeAt == node.end {
