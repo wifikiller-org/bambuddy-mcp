@@ -418,6 +418,10 @@ func ReadProjectConfig(p *ProjectArchive) (map[string]json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
+	return readJSONObject(raw)
+}
+
+func readJSONObject(raw []byte) (map[string]json.RawMessage, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	first, err := decoder.Token()
 	if err != nil || first != json.Delim('{') {

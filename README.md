@@ -6,6 +6,8 @@ native projects, inventory and filament profiles.
 ## Scope
 
 - Prepare and validate versioned 3MF copies, slice them and verify results.
+- [Merge compatible 3MF projects](docs/3mf-merge.md) into a new editable
+  multi-plate copy with a read-only preview and hash-verified save.
 - Edit raft and extended support settings with three-way configuration
   evidence and G-code path analysis. See [raft workflows](docs/3mf-workflows.md#raft-and-support).
 - Set tree parameters, automatic or explicit support filament positions and
@@ -71,6 +73,7 @@ is off by default; all other workflows keep using the existing API key.
 | Spools, weighing and suppliers | [Inventory](docs/inventory.md) |
 | Filament presets, spool resolution and AMS checks | [Filament management](docs/filament-management.md) |
 | Archives and editable reconstruction | [Archive workflows](docs/archive-reprint.md) |
+| Multi-source editable 3MF merges | [3MF merge workflow](docs/3mf-merge.md) |
 | Camera snapshots, configuration and same-frame quality analysis | [Read-only cameras](docs/cameras.md) |
 | Printer SD storage inspection and cleanup limitations | [Printer storage](docs/printer-storage.md) |
 | API limitations and required upstream changes | [Upstream API](docs/upstream-api.md) |

@@ -296,31 +296,76 @@ func TestSelectAfterReconstructionOfSlicedProject(t *testing.T) {
 	}
 }
 
-func TestSelectRefusesPositionalObjectData(t *testing.T) {
+func TestSelectRemapsPositionalObjectData(t *testing.T) {
 	for name, tc := range map[string]struct {
 		member, data string
 		keep         InstanceIdentity
-		want         string
+		want, output string
 	}{
-		"later layer heights":  {"Metadata/layer_heights_profile.txt", "object_id=3|0;0.2;40;0.1\n", InstanceIdentity{4, 0}, "by object position"},
-		"first removed":        {"Metadata/layer_heights_profile.txt", "object_id=2|0;0.2;40;0.1\n", InstanceIdentity{4, 0}, "by object position"},
-		"before first removal": {"Metadata/layer_heights_profile.txt", "object_id=1|0;0.2;40;0.1\n", InstanceIdentity{2, 0}, ""},
-		"untouched ranges":     {"Metadata/layer_config_ranges.xml", `<objects><object id="1"><range min_z="0" max_z="5"/></object></objects>`, InstanceIdentity{2, 0}, ""},
-		"height ranges":        {"Metadata/layer_config_ranges.xml", `<objects><object id="3"><range min_z="0" max_z="5"/></object></objects>`, InstanceIdentity{2, 0}, "by object position"},
-		"single quotes":        {"Metadata/layer_config_ranges.xml", `<objects><object id='3'><range/></object></objects>`, InstanceIdentity{2, 0}, "by object position"},
-		"attribute order":      {"Metadata/cut_information.xml", `<objects><object vendor="x" id="3"><cut_id id="1"/></object></objects>`, InstanceIdentity{2, 0}, "by object position"},
-		"unreadable xml":       {"Metadata/cut_information.xml", `<objects><object id="1">`, InstanceIdentity{2, 0}, "unreadable"},
-		"invalid id":           {"Metadata/cut_information.xml", `<objects><object id="01"/></objects>`, InstanceIdentity{2, 0}, "invalid ID"},
-		"unknown text line":    {"Metadata/brim_ear_points.txt", "object_id=1|1 2\nsomething else\n", InstanceIdentity{2, 0}, "unrecognised"},
+		"later layer heights":  {"Metadata/layer_heights_profile.txt", "object_id=3|0;0.2;40;0.1\n", InstanceIdentity{4, 0}, "", ""},
+		"first removed":        {"Metadata/layer_heights_profile.txt", "object_id=2|0;0.2;40;0.1\n", InstanceIdentity{4, 0}, "", "object_id=1|0;0.2;40;0.1"},
+		"before first removal": {"Metadata/layer_heights_profile.txt", "object_id=1|0;0.2;40;0.1\n", InstanceIdentity{2, 0}, "", "object_id=1|0;0.2;40;0.1"},
+		"untouched ranges":     {"Metadata/layer_config_ranges.xml", `<objects><object id="1"><range min_z="0" max_z="5"/></object></objects>`, InstanceIdentity{2, 0}, "", `<object id="1"><range`},
+		"height ranges":        {"Metadata/layer_config_ranges.xml", `<objects><object id="3"><range min_z="0" max_z="5"/></object></objects>`, InstanceIdentity{6, 0}, "", `<object id="1"><range`},
+		"single quotes":        {"Metadata/layer_config_ranges.xml", `<objects><object id='3'><range min_z="0" max_z="5"/></object></objects>`, InstanceIdentity{6, 0}, "", `<object id='1'><range`},
+		"attribute order":      {"Metadata/cut_information.xml", `<objects><object vendor="x" id="3"><cut_id id="7" check_sum="55" connectors_cnt="0"/></object></objects>`, InstanceIdentity{6, 0}, "", `<object vendor="x" id="1"><cut_id id="7"`},
+		"unreadable xml":       {"Metadata/cut_information.xml", `<objects><object id="1">`, InstanceIdentity{2, 0}, "unreadable", ""},
+		"invalid id":           {"Metadata/cut_information.xml", `<objects><object id="01"/></objects>`, InstanceIdentity{2, 0}, "invalid ID", ""},
+		"unknown text line":    {"Metadata/brim_ear_points.txt", "object_id=1|1 2 3 4\nsomething else\n", InstanceIdentity{2, 0}, "unrecognised", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			members := testfixtures.Unsliced()
 			members[tc.member] = tc.data
 			data := testfixtures.Zip(members)
 			p, _ := OpenProjectArchive(data)
-			_, _, err := SelectProjectInstances(data, p, ProjectSelection{Instances: []InstanceIdentity{tc.keep}})
+			result, edited, err := SelectProjectInstances(data, p, ProjectSelection{Instances: []InstanceIdentity{tc.keep}})
 			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+			if tc.want == "" {
+				if tc.output == "" {
+					if len(result.RemovedPositions[tc.member]) != 1 {
+						t.Fatalf("missing excluded positions: %+v", result)
+					}
+				} else if got, err := Member(edited, tc.member, 1<<20); err != nil || !bytes.Contains(got, []byte(tc.output)) {
+					t.Fatalf("want retained %q, got %q: %v", tc.output, got, err)
+				}
+			}
+		})
+	}
+}
+
+func TestSelectRemapsPositionsWhenAllObjectsRemain(t *testing.T) {
+	members := testfixtures.Unsliced()
+	items := strings.Split(testfixtures.RootModel, "\n")
+	for i, line := range items {
+		if strings.Contains(line, `<item objectid="2"`) {
+			items[i], items[i+1] = items[i+1], items[i]
+			break
+		}
+	}
+	members[mergeRoot] = strings.Join(items, "\n")
+	for name, sidecar := range map[string][2]string{
+		"Metadata/layer_heights_profile.txt": {"object_id=1|0;0.2;40;0.1\nobject_id=2|0;0.1;20;0.2\n", "object_id=2|0;0.2;40;0.1"},
+		"Metadata/layer_config_ranges.xml":   {`<objects><object id="1"><range min_z="0" max_z="5"/></object></objects>`, `<object id="2"><range`},
+		brimMember:                           {"brim_points_format_version=1\nobject_id=1|1 2 3 4 0\n", "object_id=2|1 2 3 4 0"},
+		cutMember:                            {`<objects><object id="1"><cut_id id="7" check_sum="55" connectors_cnt="0"/></object></objects>`, `<object id="2"><cut_id id="7"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			members[name] = sidecar[0]
+			defer delete(members, name)
+			data := testfixtures.Zip(members)
+			p, err := OpenProjectArchive(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, edited, err := SelectProjectInstances(data, p, ProjectSelection{Instances: []InstanceIdentity{{2, 0}, {4, 1}, {6, 0}}})
+			if err != nil || len(result.RemovedObjects) != 0 || len(result.RemovedPositions) != 0 {
+				t.Fatalf("only one instance should be removed: %+v, %v", result, err)
+			}
+			got, err := Member(edited, name, 1<<20)
+			if err != nil || !bytes.Contains(got, []byte(sidecar[1])) {
+				t.Fatalf("want %q, got %q: %v", sidecar[1], got, err)
 			}
 		})
 	}

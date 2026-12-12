@@ -22,6 +22,25 @@ const ModelRels = `<?xml version="1.0" encoding="UTF-8"?>
 const GcodeRels = `<?xml version="1.0" encoding="UTF-8"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/Metadata/plate_1.gcode" Id="rel-1" Type="http://schemas.bambulab.com/package/2021/gcode"/><Relationship Target="/Metadata/plate_2.gcode" Id="rel-2" Type="http://schemas.bambulab.com/package/2021/gcode"/></Relationships>`
 
+// UseUniqueMeshIDs makes the fixture compatible with Bambu's cross-member mesh cache.
+func UseUniqueMeshIDs(m map[string]string) {
+	const root, settings = "3D/3dmodel.model", "Metadata/model_settings.config"
+	for file, ids := range map[string][]int{"object_1": {11}, "object_2": {21, 22}, "object_3": {31}} {
+		member := "3D/Objects/" + file + ".model"
+		for i, id := range ids {
+			old, next := strconv.Itoa(i+1), strconv.Itoa(id)
+			m[member] = strings.ReplaceAll(m[member], `<object id="`+old+`"`, `<object id="`+next+`"`)
+			m[root] = strings.ReplaceAll(m[root], `p:path="/`+member+`" objectid="`+old+`"`, `p:path="/`+member+`" objectid="`+next+`"`)
+		}
+	}
+	m[settings] = strings.NewReplacer(
+		`<part id="1" subtype="normal_part"><metadata key="name" value="Laptop`, `<part id="11" subtype="normal_part"><metadata key="name" value="Laptop`,
+		`<part id="1" subtype="normal_part"><metadata key="name" value="Waterbottle`, `<part id="21" subtype="normal_part"><metadata key="name" value="Waterbottle`,
+		`<part id="2" subtype="modifier_part"`, `<part id="22" subtype="modifier_part"`,
+		`<part id="1" subtype="normal_part"><metadata key="name" value="Cable`, `<part id="31" subtype="normal_part"><metadata key="name" value="Cable`,
+	).Replace(m[settings])
+}
+
 // Root objects 2 (stand), 4 (holder, two instances, normal part and
 // modifier) and 6 (clip). Plate 1 holds 2/0 and 4/0, plate 2 holds 4/1 and
 // 6/0. Plate 2 starts at X=307.2 mm for a 256 mm bed with two plates.

@@ -1,0 +1,213 @@
+package analysis
+
+import (
+	"bytes"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+)
+
+const (
+	core3MF = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
+	prod3MF = "http://schemas.microsoft.com/3dmanufacturing/production/2015/06"
+)
+
+type mergeElement struct {
+	xml.StartElement
+	start, openEnd, closeAt, end int
+	children                     []*mergeElement
+}
+
+// Keep byte spans rather than serializing XML with encoding/xml, which loses
+// the prefix bindings used by 3MF's requiredextensions and metadata names.
+func mergeXML(raw []byte, levels int, visit func([]*mergeElement, xml.StartElement, int, int) error) (*mergeElement, error) {
+	d := xml.NewDecoder(bytes.NewReader(raw))
+	var root *mergeElement
+	var stack []*mergeElement
+	for {
+		start := int(d.InputOffset())
+		t, err := d.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		end := int(d.InputOffset())
+		switch e := t.(type) {
+		case xml.StartElement:
+			if len(stack) >= 64 || len(stack) == 0 && root != nil {
+				return nil, fmt.Errorf("invalid XML nesting or multiple roots")
+			}
+			if visit != nil {
+				if err := visit(stack, e, start, end); err != nil {
+					return nil, err
+				}
+			}
+			if len(stack) < levels {
+				n := &mergeElement{StartElement: xml.CopyToken(e).(xml.StartElement), start: start, openEnd: end}
+				if len(stack) == 0 {
+					root = n
+				} else {
+					p := stack[len(stack)-1]
+					p.children = append(p.children, n)
+				}
+				stack = append(stack, n)
+			} else {
+				stack = append(stack, nil)
+			}
+		case xml.EndElement:
+			n := stack[len(stack)-1]
+			if n != nil {
+				n.closeAt, n.end = start, end
+			}
+			stack = stack[:len(stack)-1]
+		case xml.Directive:
+			return nil, fmt.Errorf("XML directives are unsupported")
+		case xml.CharData:
+			if len(stack) == 0 && len(bytes.TrimSpace(e)) != 0 {
+				return nil, fmt.Errorf("text outside XML root")
+			}
+		}
+	}
+	if root == nil {
+		return nil, fmt.Errorf("missing XML root")
+	}
+	return root, nil
+}
+
+func xmlValue(raw []byte, start, end int, key, value string) (layoutEdit, error) {
+	a, b, err := layoutAttributeRange(raw[start:end], key)
+	if err != nil || a < 0 {
+		return layoutEdit{}, fmt.Errorf("missing or ambiguous XML attribute %s", key)
+	}
+	var escaped bytes.Buffer
+	if err := xml.EscapeText(&escaped, []byte(value)); err != nil {
+		return layoutEdit{}, err
+	}
+	return layoutEdit{xmlSpan{start + a, start + b}, escaped.Bytes()}, nil
+}
+
+func (n *mergeElement) patch(raw []byte, key, value string) (layoutEdit, error) {
+	return xmlValue(raw, n.start, n.openEnd, key, value)
+}
+
+func (n *mergeElement) span() xmlSpan { return xmlSpan{n.start, n.end} }
+
+func (n *mergeElement) attr(key string) string { return attribute(n.StartElement, key) }
+
+func (n *mergeElement) metadata() (map[string]*mergeElement, error) {
+	m := map[string]*mergeElement{}
+	for _, c := range n.children {
+		if c.Name == (xml.Name{Local: "metadata"}) {
+			k := c.attr("key")
+			if k == "" || m[k] != nil {
+				return nil, fmt.Errorf("missing or duplicate metadata key %q", k)
+			}
+			m[k] = c
+		}
+	}
+	return m, nil
+}
+
+func metadataValue(m map[string]*mergeElement, key string) string {
+	if n := m[key]; n != nil {
+		return n.attr("value")
+	}
+	return ""
+}
+
+func appendXMLPatch(edits *[]layoutEdit, raw []byte, n *mergeElement, key, value string) error {
+	e, err := n.patch(raw, key, value)
+	if err == nil {
+		*edits = append(*edits, e)
+	}
+	return err
+}
+
+func editFragment(raw []byte, span xmlSpan, edits []layoutEdit) ([]byte, error) {
+	for i := range edits {
+		edits[i].start -= span.start
+		edits[i].end -= span.start
+	}
+	return applyLayoutEdits(raw[span.start:span.end], edits)
+}
+
+// Bambu's color paint is a reversed hexadecimal subdivision tree. Leaf
+// states are one-based filament positions; split and non-color paint are
+// independent of the filament table.
+func remapColorPaint(value string, filaments []int) (string, error) {
+	const hex = "0123456789ABCDEF"
+	at := len(value)
+	next := func() (int, error) {
+		if at > 0 {
+			at--
+			if n := strings.IndexByte(hex, value[at]); n >= 0 {
+				return n, nil
+			}
+		}
+		return 0, fmt.Errorf("invalid color paint stream")
+	}
+	var out []byte
+	pending := 1
+	for pending > 0 {
+		pending--
+		n, err := next()
+		if err != nil {
+			return "", err
+		}
+		if sides := n & 3; sides != 0 {
+			if n>>2 == 3 {
+				return "", fmt.Errorf("invalid color paint split")
+			}
+			pending += sides + 1
+			out = append(out, hex[n])
+			continue
+		}
+		state := n >> 2
+		if state == 3 {
+			for {
+				ext, err := next()
+				if err != nil {
+					return "", err
+				}
+				state += ext
+				if ext != 15 {
+					break
+				}
+			}
+		}
+		if state >= len(filaments) {
+			return "", fmt.Errorf("color paint references unknown filament %d", state)
+		}
+		state = filaments[state]
+		if state < 3 {
+			out = append(out, hex[state<<2])
+		} else {
+			out = append(out, 'C')
+			state -= 3
+			for state >= 15 {
+				out = append(out, 'F')
+				state -= 15
+			}
+			out = append(out, hex[state])
+		}
+	}
+	if at != 0 {
+		return "", fmt.Errorf("trailing color paint data")
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return string(out), nil
+}
+
+func mergeFilamentID(raw string, mapping []int) (string, error) {
+	n, err := parseCanonicalInt(raw, 0)
+	if err != nil || n >= len(mapping) {
+		return "", fmt.Errorf("invalid filament reference %q", raw)
+	}
+	return strconv.Itoa(mapping[n]), nil
+}

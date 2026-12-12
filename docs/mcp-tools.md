@@ -1,6 +1,6 @@
 # MCP tools
 
-Version 0.25.0 registers 138 tools. `get_server_info` reports the exact
+Version 0.26.0 registers 141 tools. `get_server_info` reports the exact
 runtime list and count, local-preset read evidence and configured write mode.
 It does not log in or attempt writes; write permissions remain `unverified`.
 
@@ -520,6 +520,8 @@ See [archive access, reconstruction and reprint workflow](archive-reprint.md).
 | `get_archive_image` | Archive thumbnail, plate thumbnail or finish photo. |
 | `inspect_archive_3mf` | Settings, profiles, objects, parts, modifiers, plates, transforms, painting, slice report and layer summary for `library`, `archive` or `archive_source`. |
 | `preview_editable_project` | Read-only rebuild of a re-sliceable project, with optional object/plate selection, centering and settings changes. |
+| `preview_merge_3mf_projects` | Read-only merge of 2–8 explicit sources; returns selections, ID and filament mappings, conflicts, bounds, destination checks and deterministic result hash when ready. |
+| `merge_3mf_projects` | Save the previewed merge to a new Library file using ordered source and result hashes. Verify stored bytes, file name and folder before optional native project associations. See [inputs and limits](3mf-merge.md). |
 | `create_editable_project` | Hash-checked, collision-checked, verified write of that project to a version folder. |
 | `list_process_profiles` | Process profiles filtered by printer, nozzle and material name. |
 | `get_process_profile` | Resolved process values and compatibility checks. |

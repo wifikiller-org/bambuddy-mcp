@@ -215,11 +215,20 @@ func scopedLibraryFile(ctx context.Context, c *bambuddy.Client, name string, fol
 func uploadVerified(ctx context.Context, c *bambuddy.Client, sourceID int, name string, data []byte, folder *int) (map[string]any, error) {
 	libraryWrites.Lock()
 	defer libraryWrites.Unlock()
+	return uploadVerifiedLocked(ctx, c, map[int]bool{sourceID: true}, name, data, folder, nil)
+}
+
+func uploadVerifiedLocked(ctx context.Context, c *bambuddy.Client, sourceIDs map[int]bool, name string, data []byte, folder *int, beforePost func() error) (map[string]any, error) {
 	if err := writableTarget(ctx, c, folder); err != nil {
 		return nil, err
 	}
 	if err := checkFilename(ctx, c, name, folder, 0); err != nil {
 		return nil, err
+	}
+	if beforePost != nil {
+		if err := beforePost(); err != nil {
+			return nil, err
+		}
 	}
 	v, err := c.UploadToFolder(ctx, name, data, folder)
 	if err != nil {
@@ -230,7 +239,7 @@ func uploadVerified(ctx context.Context, c *bambuddy.Client, sourceID int, name 
 		return nil, fmt.Errorf("invalid upload result; inspect the library before retrying")
 	}
 	n, ok := result["id"].(float64)
-	if !ok || n < 1 || n > 2147483647 || n != float64(int(n)) || int(n) == sourceID {
+	if !ok || n < 1 || n > 2147483647 || n != float64(int(n)) || sourceIDs[int(n)] {
 		return nil, fmt.Errorf("upload returned no distinct valid file ID; inspect the library before retrying")
 	}
 	id := int(n)
