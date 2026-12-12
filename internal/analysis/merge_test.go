@@ -151,7 +151,7 @@ func TestMergeFilamentPermutationPreservesPaintingAndSequences(t *testing.T) {
 	a, b := twoFilamentFixture(t, false), twoFilamentFixture(t, true)
 	b["3D/Objects/object_2.model"] = strings.Replace(b["3D/Objects/object_2.model"], `paint_supports="4" paint_seam="8"`, `paint_supports="4" paint_seam="8" paint_color="481"`, 1)
 	b[filamentSequenceMember] = `{"plate_1":{"sequence":[1,2],"nozzle_sequence":[0,0]},"plate_2":{"sequence":[2,1],"nozzle_sequence":[0,0]}}`
-	b[ModelSettingsMember] = strings.Replace(b[ModelSettingsMember], `<metadata key="locked" value="false"/>`, `<metadata key="locked" value="false"/><metadata key="first_layer_print_sequence" value="1 2"/>`, 1)
+	b[ModelSettingsMember] = strings.Replace(b[ModelSettingsMember], `<metadata key="locked" value="false"/>`, `<metadata key="locked" value="false"/><metadata key="first_layer_print_sequence" value="1 2"/><metadata key="other_layers_print_sequence" value="2 100 1 2"/><metadata key="other_layers_print_sequence_nums" value="1"/>`, 1)
 	plan, out := requireMerged(t, []MergeInput{{Data: testfixtures.Zip(a)}, {Data: testfixtures.Zip(b)}}, nil, nil)
 	if got := plan.Sources[1].Filaments; len(got) != 2 || got[0] != 2 || got[1] != 1 {
 		t.Fatalf("filament mapping %v", got)
@@ -159,7 +159,7 @@ func TestMergeFilamentPermutationPreservesPaintingAndSequences(t *testing.T) {
 	for member, want := range map[string]string{
 		"3D/Objects/source_2/object_2.model": `paint_supports="4" paint_seam="8" paint_color="841"`,
 		filamentSequenceMember:               `"plate_3":{"nozzle_sequence":[0,0],"sequence":[2,1]}`,
-		ModelSettingsMember:                  `key="first_layer_print_sequence" value="2 1"`,
+		ModelSettingsMember:                  `key="other_layers_print_sequence" value="2 100 2 1"`,
 	} {
 		got, err := Member(out, member, 1<<20)
 		if err != nil || !bytes.Contains(got, []byte(want)) {
@@ -169,7 +169,7 @@ func TestMergeFilamentPermutationPreservesPaintingAndSequences(t *testing.T) {
 }
 
 func TestMergeGlobalSupportFilamentsFollowProfilePermutation(t *testing.T) {
-	for _, key := range []string{"support_filament", "support_interface_filament"} {
+	for _, key := range []string{"support_filament", "support_interface_filament", "wall_filament", "sparse_infill_filament", "solid_infill_filament"} {
 		t.Run(key, func(t *testing.T) {
 			a, b := twoFilamentFixture(t, false), twoFilamentFixture(t, true)
 			mergeTestSettings(t, a, map[string]any{key: "1"})

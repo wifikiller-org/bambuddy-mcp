@@ -177,7 +177,23 @@ func mergePlateSettings(raw []byte, node *mergeElement, old, dest int, name stri
 		case slices.Contains([]string{"locked", "bed_type", "print_sequence", "other_layers_print_sequence_nums", "spiral_mode", "filament_map_mode"}, key):
 		case key == "first_layer_print_sequence" || key == "other_layers_print_sequence":
 			fields := strings.Fields(value)
+			// Each other-layers group starts with two layer bounds, which are
+			// not filament references.
+			stride, skip := 0, 0
+			if key == "other_layers_print_sequence" && len(fields) > 0 {
+				groups := 0
+				if nums := meta["other_layers_print_sequence_nums"]; nums != nil {
+					groups, _ = parseCanonicalInt(nums.attr("value"), 0)
+				}
+				if groups <= 0 || len(fields)%groups != 0 || len(fields)/groups < 3 {
+					return nil, nil, fmt.Errorf("%s: cannot partition groups", key)
+				}
+				stride, skip = len(fields)/groups, 2
+			}
 			for i, field := range fields {
+				if stride != 0 && i%stride < skip {
+					continue
+				}
 				fields[i], err = mergeFilamentID(field, filaments)
 				if err != nil {
 					return nil, nil, fmt.Errorf("%s: %w", key, err)

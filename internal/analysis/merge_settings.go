@@ -123,7 +123,7 @@ func mergeConfigs(cfgs []map[string]json.RawMessage, plan *MergePlan, resolution
 		if mergeFilamentColumn(key) || key == "wipe_tower_x" || key == "wipe_tower_y" {
 			continue
 		}
-		if key == "support_filament" || key == "support_interface_filament" {
+		if slices.Contains([]string{"support_filament", "support_interface_filament", "wall_filament", "sparse_infill_filament", "solid_infill_filament"}, key) {
 			mergeGlobalFilamentReference(cfgs, plan, key)
 			continue
 		}
