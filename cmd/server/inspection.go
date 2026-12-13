@@ -42,12 +42,12 @@ func registerInspection(s *mcp.Server, c *bambuddy.Client) {
 		v := PreviewData{"image/png", base64.StdEncoding.EncodeToString(p), cfg.Width, cfg.Height}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.ImageContent{Data: p, MIMEType: "image/png"}}}, v, nil
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "inspect_model_settings", Description: "Read explicit Bambu object/part metadata and plates plus recorded project/object/part setting provenance and shadowing. Profile defaults and per-object effective slicer values stay unknown without independent evidence."}, func(ctx context.Context, _ *mcp.CallToolRequest, in ID) (*mcp.CallToolResult, analysis.ModelSettings, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "inspect_model_settings", Description: "Read explicit Bambu object/part metadata and plates plus recorded setting provenance. For sliced exports without model objects, return read-only historical identity evidence from model, slice-report, plate JSON and G-code markers. Profile defaults and per-object effective slicer values stay unknown without independent evidence."}, func(ctx context.Context, _ *mcp.CallToolRequest, in ID) (*mcp.CallToolResult, analysis.ModelSettings, error) {
 		b, e := c.Download(ctx, in.ID)
 		if e != nil {
 			return nil, analysis.ModelSettings{}, e
 		}
-		v, e := analysis.ReadModelSettings(b)
+		v, e := analysis.ReadInspectableModelSettings(b)
 		return nil, v, e
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "compare_model_settings", Description: "Compare explicit object/part settings and plates by exact IDs, with original/result recorded setting provenance. Not a geometry or per-object effective slice comparison."}, func(ctx context.Context, _ *mcp.CallToolRequest, in Compare) (*mcp.CallToolResult, analysis.ModelComparison, error) {

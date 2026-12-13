@@ -103,7 +103,12 @@ func (n *mergeElement) metadata() (map[string]*mergeElement, error) {
 	for _, c := range n.children {
 		if c.Name == (xml.Name{Local: "metadata"}) {
 			k := c.attr("key")
-			if k == "" || m[k] != nil {
+			// Some Bambu projects retain unnamed metadata nodes. They carry no
+			// reference and are preserved byte-for-byte by the merge.
+			if k == "" {
+				continue
+			}
+			if m[k] != nil {
 				return nil, fmt.Errorf("missing or duplicate metadata key %q", k)
 			}
 			m[k] = c

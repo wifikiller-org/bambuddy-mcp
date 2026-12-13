@@ -14,7 +14,7 @@ type reconstructInput struct {
 	Geometry      mergeProjectSource              `json:"geometry_source" jsonschema:"Editable 3MF that is authoritative for meshes, paint, instances, modifiers and sidecars"`
 	Settings      SourceRef                       `json:"settings_source" jsonschema:"Historical G-code 3MF or print archive whose stored global settings are taken verbatim"`
 	Filaments     []int                           `json:"filament_mapping,omitempty" jsonschema:"Per geometry filament position the historical filament position (0 = unused); required unless full profiles match uniquely"`
-	Objects       []analysis.ObjectMapping        `json:"object_mapping,omitempty" jsonschema:"Explicit historical to geometry object pairs; names and numeric IDs are never matched implicitly"`
+	Objects       []analysis.ObjectMapping        `json:"object_mapping,omitempty" jsonschema:"Explicit historical identify/object ID to geometry object pairs; automatic mapping requires corroborated slice_info, G-code and plate JSON evidence plus one unique selected geometry name"`
 	AcceptObjects bool                            `json:"accept_untransferred_object_overrides,omitempty" jsonschema:"Acknowledge that historical object-level overrides are not transferred"`
 	Plates        []analysis.MergePlateAssignment `json:"target_plates,omitempty"`
 	Filename      string                          `json:"filename" jsonschema:"Distinct unsliced .3mf filename"`

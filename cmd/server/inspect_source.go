@@ -98,7 +98,7 @@ func inspect3MF(ctx context.Context, data []byte, meta loadedSource, in InspectS
 	} else {
 		out["settings"] = notAvailable(cfgErr.Error())
 	}
-	model, modelErr := analysis.ReadModelSettings(data)
+	model, modelErr := analysis.ReadInspectableModelSettings(data)
 	out["model_settings"] = section(model, modelErr)
 	out["support_parameter_definition_version"] = analysis.SupportDefinitionVersion
 	for _, member := range members {

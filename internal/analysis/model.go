@@ -33,11 +33,12 @@ type ModelPlate struct {
 	} `xml:"model_instance" json:"instances"`
 }
 type ModelSettings struct {
-	Objects               []ModelObject           `xml:"object" json:"objects"`
-	Plates                []ModelPlate            `xml:"plate" json:"plates"`
-	SettingProvenance     []ScopedSettingEvidence `xml:"-" json:"setting_provenance,omitempty"`
-	ResolutionState       string                  `xml:"-" json:"resolution_state,omitempty"`
-	ConfigurationWarnings []string                `xml:"-" json:"configuration_warnings,omitempty"`
+	Objects               []ModelObject               `xml:"object" json:"objects"`
+	Plates                []ModelPlate                `xml:"plate" json:"plates"`
+	SettingProvenance     []ScopedSettingEvidence     `xml:"-" json:"setting_provenance,omitempty"`
+	ResolutionState       string                      `xml:"-" json:"resolution_state,omitempty"`
+	ConfigurationWarnings []string                    `xml:"-" json:"configuration_warnings,omitempty"`
+	HistoricalMetadata    *HistoricalMetadataEvidence `xml:"-" json:"historical_metadata,omitempty"`
 }
 
 func metadataMap(m []Metadata) map[string]string {

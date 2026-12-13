@@ -136,6 +136,113 @@ func TestReconstructRejectsIncompleteOrCorruptSettingsSource(t *testing.T) {
 	}
 }
 
+func TestReconstructClassifiesNameAsMetadata(t *testing.T) {
+	geometry, hist := twoPositionFilaments(t)
+	mergeTestSettings(t, geometry, map[string]any{"name": "GameChanger Mini V5"})
+	mergeTestSettings(t, hist, map[string]any{"name": "GameChanger Mini V5"})
+	geometry[ModelSettingsMember] = strings.Replace(geometry[ModelSettingsMember], `<object id="2">`, `<object id="2"><metadata key="" value="vendor extension"/>`, 1)
+	req := reconstructRequest(geometry, hist)
+	req.Geometry.Selection.Objects = []int{2}
+	req.AcceptObject = false
+	plan, out, _ := ReconstructProjectWithSettings(req)
+	if out == nil {
+		t.Fatalf("name metadata must not block reconstruction: %+v", plan.Blockers)
+	}
+	found := false
+	for _, entry := range plan.Settings.ModelSettingEntries {
+		if entry.Key == "name" && entry.ObjectID == "2" && entry.Classification == "metadata" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("name classification missing: %+v", plan.Settings.ModelSettingEntries)
+	}
+	if !strings.Contains(string(mustMember(t, out, "Metadata/model_settings.config")), `key="" value="vendor extension"`) {
+		t.Error("unnamed metadata was not preserved byte-for-byte")
+	}
+}
+
+func TestHistoricalIdentityEvidenceWithoutBuildStructure(t *testing.T) {
+	geometry, hist := twoPositionFilaments(t)
+	hist[ModelSettingsMember] = `<config><plate><metadata key="plater_id" value="1"/><metadata key="plater_name" value="Plate A"/></plate></config>`
+	hist["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/><object identify_id="201" name="Laptop Stand Base.stl" skipped="false"/></plate></config>`
+	hist["Metadata/plate_1.json"] = `{"bbox_objects":[{"id":320,"name":"Laptop Stand Base.stl","bbox":[1,2,3,4]}],"version":2}`
+	hist["Metadata/plate_1.gcode"] = "; OBJECT_ID: 201\n" + hist["Metadata/plate_1.gcode"]
+	req := reconstructRequest(geometry, hist)
+	req.Geometry.Selection.Objects = []int{2}
+	req.AcceptObject = false
+	plan, out, _ := ReconstructProjectWithSettings(req)
+	if out == nil {
+		t.Fatalf("corroborated historical identity must be usable without a build: %+v", plan.Blockers)
+	}
+	ev := plan.Settings.HistoricalMetadata
+	if ev == nil || len(ev.Objects) != 1 {
+		t.Fatalf("historical object evidence missing: %+v", ev)
+	}
+	object := ev.Objects[0]
+	if object.Classification != "verified" || object.IdentifyID != "201" || object.RuntimeObjectID != 320 || object.MappedGeometryObject != 2 {
+		t.Errorf("unexpected identity evidence: %+v", object)
+	}
+	inspected, err := ReadInspectableModelSettings(testfixtures.Zip(hist))
+	if err != nil || inspected.HistoricalMetadata == nil || len(inspected.Objects) != 0 {
+		t.Fatalf("inspection must expose historical evidence without inventing model objects: %+v %v", inspected, err)
+	}
+}
+
+func TestHistoricalObjectPrintOverridesRemainUnverifiable(t *testing.T) {
+	geometry, hist := twoPositionFilaments(t)
+	hist[ModelSettingsMember] = `<config><plate><metadata key="plater_id" value="1"/></plate></config>`
+	hist["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/><object identify_id="201" name="Waterbottle Holder.stl" skipped="false"/></plate></config>`
+	hist["Metadata/plate_1.json"] = `{"bbox_objects":[{"id":320,"name":"Waterbottle Holder.stl"}]}`
+	hist["Metadata/plate_1.gcode"] = "; OBJECT_ID: 201\n" + hist["Metadata/plate_1.gcode"]
+	req := reconstructRequest(geometry, hist)
+	req.Geometry.Selection.Objects = []int{4}
+	req.AcceptObject = false
+	plan, out, _ := ReconstructProjectWithSettings(req)
+	if out != nil || !strings.Contains(strings.Join(plan.Blockers, ";"), "print overrides cannot be verified") {
+		t.Fatalf("unrecoverable historical overrides must block: %+v", plan.Blockers)
+	}
+}
+
+func TestStoredSettingsNormalizationIsConservative(t *testing.T) {
+	geometry, hist := twoPositionFilaments(t)
+	mergeTestSettings(t, hist, map[string]any{
+		"machine_start_gcode":              "G28\nG1 X0 ; note=\"quoted\"",
+		"independent_support_layer_height": true,
+		"enable_prime_tower":               false,
+	})
+	cfg, _ := readJSONObject([]byte(hist[ProjectSettingsMember]))
+	var gcode strings.Builder
+	gcode.WriteString("; CONFIG_BLOCK_START\n")
+	for key, raw := range cfg {
+		value := configText(raw)
+		switch key {
+		case "machine_start_gcode":
+			value = `G28\nG1 X0 ; note=\"quoted\"\n`
+		case "outer_wall_speed":
+			value = "200"
+		}
+		gcode.WriteString("; " + key + " = " + value + "\n")
+	}
+	gcode.WriteString("; CONFIG_BLOCK_END\nG1 X1 E1\n")
+	hist["Metadata/plate_1.gcode"] = gcode.String()
+	plan, out, _ := ReconstructProjectWithSettings(reconstructRequest(geometry, hist))
+	if out == nil || plan.Settings.Classification != "stored_settings_confirmed_by_gcode" {
+		t.Fatalf("equivalent template serialization was rejected: %+v", plan.Settings)
+	}
+	if !strings.Contains(strings.Join(plan.Settings.GCodeNormalizations, ","), "machine_start_gcode:escaped_newlines_in_gcode_template") {
+		t.Errorf("normalization evidence missing: %+v", plan.Settings.GCodeNormalizations)
+	}
+	if !strings.Contains(strings.Join(plan.Settings.GCodeNormalizations, ","), "outer_wall_speed:single_element_list_and_scalar") {
+		t.Errorf("list normalization evidence missing: %+v", plan.Settings.GCodeNormalizations)
+	}
+	hist["Metadata/plate_1.gcode"] = strings.Replace(hist["Metadata/plate_1.gcode"], "; enable_prime_tower = false\n", "; enable_prime_tower = true\n", 1)
+	plan, _, _ = ReconstructProjectWithSettings(reconstructRequest(geometry, hist))
+	if !strings.Contains(strings.Join(plan.Settings.ManualChangeCandidate, ","), "enable_prime_tower") {
+		t.Errorf("real boolean deviation was normalized: %+v", plan.Settings)
+	}
+}
+
 func TestReconstructReportsGCodeDeviationAsManualChangeCandidate(t *testing.T) {
 	geometry := twoFilamentFixture(t, false)
 	hist := historicalSource(t, twoFilamentFixture(t, true), nil, map[string]string{"sparse_infill_density": "35%"})

@@ -498,7 +498,43 @@ func SameConfigValue(a, b string) bool {
 
 // Percentage points without a suffix are equivalent only for percentage settings.
 func SameProcessConfigValue(key, a, b string) bool {
-	return sameConfigValue(a, b, processRules[key].unit == "%")
+	equal, _ := sameEvidenceConfigValue(key, a, b)
+	return equal
+}
+
+func sameEvidenceConfigValue(key, a, b string) (bool, string) {
+	if sameConfigValue(a, b, processRules[key].unit == "%") {
+		xa, aList := configValueList(a)
+		yb, bList := configValueList(b)
+		switch {
+		case aList != bList && (len(xa) == 1 || len(yb) == 1):
+			return true, "single_element_list_and_scalar"
+		case aList && bList && len(xa) == len(yb) &&
+			strings.HasPrefix(strings.TrimSpace(a), "[") != strings.HasPrefix(strings.TrimSpace(b), "["):
+			return true, "json_array_and_delimited_list"
+		}
+		return true, ""
+	}
+	if strings.HasSuffix(key, "_gcode") && normalizeGCodeTemplate(a) == normalizeGCodeTemplate(b) {
+		return true, "escaped_newlines_in_gcode_template"
+	}
+	return false, ""
+}
+
+func normalizeGCodeTemplate(value string) string {
+	trimmed := strings.TrimSpace(value)
+	var decoded string
+	if json.Unmarshal([]byte(trimmed), &decoded) == nil {
+		trimmed = decoded
+	} else if len(trimmed) >= 2 && strings.HasPrefix(trimmed, `"`) && strings.HasSuffix(trimmed, `"`) {
+		trimmed = trimmed[1 : len(trimmed)-1]
+	}
+	trimmed = strings.ReplaceAll(trimmed, `\r\n`, "\n")
+	trimmed = strings.ReplaceAll(trimmed, `\n`, "\n")
+	trimmed = strings.ReplaceAll(trimmed, `\r`, "\n")
+	trimmed = strings.ReplaceAll(trimmed, `\"`, `"`)
+	trimmed = strings.ReplaceAll(trimmed, "\r\n", "\n")
+	return strings.TrimRight(trimmed, " \t\r\n")
 }
 
 func sameConfigValue(a, b string, percentage bool) bool {
