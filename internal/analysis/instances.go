@@ -107,17 +107,10 @@ func inspectProjectInstances(ctx context.Context, data []byte, archive *ProjectA
 	if err != nil {
 		return layout, err
 	}
-	raw, _, err = filterLayoutXML(raw, func(stack []xml.Name, elem xml.StartElement) bool {
-		return len(stack) > 0 && elem.Name.Space != ""
-	})
-	if err != nil {
-		return layout, err
-	}
 	var doc struct {
-		XMLName xml.Name     `xml:"config"`
-		Plates  []ModelPlate `xml:"plate"`
+		Plates []ModelPlate `xml:"plate"`
 	}
-	if err = xml.Unmarshal(raw, &doc); err != nil {
+	if err = decodeEvidenceXML(raw, "config", &doc); err != nil {
 		return layout, err
 	}
 	plates := map[int]bool{}

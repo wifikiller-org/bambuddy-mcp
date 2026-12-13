@@ -55,6 +55,9 @@ func locateModelNode(raw []byte, target ModelTarget) (scopedNode, error) {
 		case xml.Directive:
 			return scopedNode{}, fmt.Errorf("XML directives are unsupported")
 		case xml.StartElement:
+			if err := validateUniqueXMLAttributes(t); err != nil {
+				return scopedNode{}, err
+			}
 			if len(stack) == 0 {
 				roots++
 				if t.Name.Space != "" || t.Name.Local != "config" {

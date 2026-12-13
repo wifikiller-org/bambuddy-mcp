@@ -108,12 +108,10 @@ func scanMergeModel(name string, model *mergeModel, visit func([]*mergeElement, 
 		if !allowed {
 			return fmt.Errorf("unsupported model XML element %s at depth %d", local, depth)
 		}
-		seen := map[xml.Name]bool{}
+		if err := validateUniqueXMLAttributes(e); err != nil {
+			return err
+		}
 		for _, a := range e.Attr {
-			if seen[a.Name] {
-				return fmt.Errorf("duplicate XML attribute %s", a.Name.Local)
-			}
-			seen[a.Name] = true
 			if !mergeModelAttribute(local, a.Name) {
 				return fmt.Errorf("unsupported XML attribute %s on %s", a.Name.Local, local)
 			}

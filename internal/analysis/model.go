@@ -2,7 +2,7 @@ package analysis
 
 import (
 	"encoding/json"
-	"encoding/xml"
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -33,22 +33,35 @@ type ModelPlate struct {
 	} `xml:"model_instance" json:"instances"`
 }
 type ModelSettings struct {
-	Objects               []ModelObject           `xml:"object" json:"objects"`
-	Plates                []ModelPlate            `xml:"plate" json:"plates"`
-	SettingProvenance     []ScopedSettingEvidence `xml:"-" json:"setting_provenance,omitempty"`
-	ResolutionState       string                  `xml:"-" json:"resolution_state,omitempty"`
-	ConfigurationWarnings []string                `xml:"-" json:"configuration_warnings,omitempty"`
+	Objects               []ModelObject               `xml:"object" json:"objects"`
+	Plates                []ModelPlate                `xml:"plate" json:"plates"`
+	SettingProvenance     []ScopedSettingEvidence     `xml:"-" json:"setting_provenance,omitempty"`
+	ResolutionState       string                      `xml:"-" json:"resolution_state,omitempty"`
+	ConfigurationWarnings []string                    `xml:"-" json:"configuration_warnings,omitempty"`
+	HistoricalMetadata    *HistoricalMetadataEvidence `xml:"-" json:"historical_metadata,omitempty"`
 }
 
-func metadataMap(m []Metadata) map[string]string {
-	out := map[string]string{}
-	for _, v := range m {
-		if v.Key != "" {
-			out[v.Key] = v.Value
+var errNoModelObjects = errors.New("no model objects")
+
+func unambiguousMetadata(entries []Metadata) (map[string]string, []string) {
+	values := make(map[string]string, len(entries))
+	duplicates := map[string]bool{}
+	var keys []string
+	for _, entry := range entries {
+		if entry.Key == "" || duplicates[entry.Key] {
+			continue
+		}
+		if _, seen := values[entry.Key]; seen {
+			delete(values, entry.Key)
+			duplicates[entry.Key] = true
+			keys = append(keys, entry.Key)
+		} else {
+			values[entry.Key] = entry.Value
 		}
 	}
-	return out
+	return values, keys
 }
+
 func ReadModelSettings(data []byte) (ModelSettings, error) {
 	b, err := Member(data, ModelSettingsMember, 8<<20)
 	if err != nil {
@@ -74,12 +87,23 @@ func ReadModelSettings(data []byte) (ModelSettings, error) {
 }
 
 func ParseModelSettings(data []byte) (ModelSettings, error) {
-	var d ModelSettings
-	if err := xml.Unmarshal(data, &d); err != nil {
+	d, err := parseModelSettings(data)
+	if err != nil {
 		return d, err
 	}
 	if len(d.Objects) == 0 {
-		return d, fmt.Errorf("no model objects")
+		return d, errNoModelObjects
+	}
+	if issues := auditModelPlateMetadata(&d); len(issues) != 0 {
+		return d, errors.New(strings.Join(issues, "; "))
+	}
+	return d, nil
+}
+
+func parseModelSettings(data []byte) (ModelSettings, error) {
+	var d ModelSettings
+	if err := decodeEvidenceXML(data, "config", &d); err != nil {
+		return ModelSettings{}, err
 	}
 	seen := map[string]bool{}
 	for i := range d.Objects {
@@ -88,41 +112,42 @@ func ParseModelSettings(data []byte) (ModelSettings, error) {
 			return d, fmt.Errorf("%s /config/object[@id=%q]: missing or duplicate object ID", ModelSettingsMember, o.ID)
 		}
 		seen[o.ID] = true
-		o.Settings = metadataMap(o.Metadata)
-		if err := validateSettingMetadata(o.Metadata); err != nil {
-			return d, fmt.Errorf("object %s: %w", o.ID, err)
+		settings, duplicates := unambiguousMetadata(o.Metadata)
+		if len(duplicates) != 0 {
+			return d, fmt.Errorf("object %s: ambiguous duplicate metadata keys %v", o.ID, duplicates)
 		}
+		o.Settings = settings
 		for j := range o.Parts {
 			p := &o.Parts[j]
-			if err := validateSettingMetadata(p.Metadata); err != nil {
-				return d, fmt.Errorf("object %s part %s: %w", o.ID, p.ID, err)
+			settings, duplicates := unambiguousMetadata(p.Metadata)
+			if len(duplicates) != 0 {
+				return d, fmt.Errorf("object %s part %s: ambiguous duplicate metadata keys %v", o.ID, p.ID, duplicates)
 			}
-			p.Settings = metadataMap(p.Metadata)
-		}
-
-	}
-	for i := range d.Plates {
-		p := &d.Plates[i]
-		p.Settings = metadataMap(p.Metadata)
-		for j := range p.Instances {
-			p.Instances[j].Settings = metadataMap(p.Instances[j].Metadata)
+			p.Settings = settings
 		}
 	}
 	return d, nil
 }
 
-func validateSettingMetadata(entries []Metadata) error {
-	seen := map[string]bool{}
-	for _, entry := range entries {
-		if !IsProcessSetting(entry.Key) && entry.Key != "extruder" {
-			continue
+func auditModelPlateMetadata(model *ModelSettings) []string {
+	var issues []string
+	for i := range model.Plates {
+		plate := &model.Plates[i]
+		settings, duplicates := unambiguousMetadata(plate.Metadata)
+		plate.Settings = settings
+		for _, key := range duplicates {
+			issues = append(issues, fmt.Sprintf("%s plate record %d has ambiguous duplicate metadata key %q", ModelSettingsMember, i+1, key))
 		}
-		if seen[entry.Key] {
-			return fmt.Errorf("ambiguous duplicate setting %s", entry.Key)
+		for j := range plate.Instances {
+			instance := &plate.Instances[j]
+			settings, duplicates := unambiguousMetadata(instance.Metadata)
+			instance.Settings = settings
+			for _, key := range duplicates {
+				issues = append(issues, fmt.Sprintf("%s plate record %d instance record %d has ambiguous duplicate metadata key %q", ModelSettingsMember, i+1, j+1, key))
+			}
 		}
-		seen[entry.Key] = true
 	}
-	return nil
+	return issues
 }
 
 type ObjectDifference struct {

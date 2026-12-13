@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"sort"
-	"strconv"
 	"strings"
 )
 
@@ -104,13 +103,36 @@ func SlicedObjectLabels(data []byte) (map[int][]SlicedObject, error) {
 			Objects  []SlicedObject `xml:"object"`
 		} `xml:"plate"`
 	}
-	if err = xml.Unmarshal(raw, &doc); err != nil {
+	if err := decodeEvidenceXML(raw, "config", &doc); err != nil {
 		return nil, err
 	}
 	out := map[int][]SlicedObject{}
+	seenPlates := map[int]bool{}
 	for _, plate := range doc.Plates {
-		index, err := strconv.Atoi(metadataMap(plate.Metadata)["index"])
-		if err == nil && len(plate.Objects) > 0 {
+		settings, duplicates := unambiguousMetadata(plate.Metadata)
+		for _, key := range duplicates {
+			if key == "index" {
+				return nil, fmt.Errorf("duplicate slice_info plate index metadata")
+			}
+		}
+		indexValue := settings["index"]
+		index, err := parseCanonicalInt(indexValue, 1)
+		if err != nil {
+			if len(plate.Objects) != 0 {
+				return nil, fmt.Errorf("invalid slice_info plate index %q on a plate with object labels", indexValue)
+			}
+			continue
+		}
+		if seenPlates[index] {
+			return nil, fmt.Errorf("duplicate slice_info plate index %d", index)
+		}
+		seenPlates[index] = true
+		for _, object := range plate.Objects {
+			if _, err := parseCanonicalInt(object.IdentifyID, 1); err != nil {
+				return nil, fmt.Errorf("invalid slice_info identify_id %q", object.IdentifyID)
+			}
+		}
+		if len(plate.Objects) > 0 {
 			out[index] = plate.Objects
 		}
 	}

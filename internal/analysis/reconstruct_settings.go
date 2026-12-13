@@ -3,7 +3,6 @@ package analysis
 import (
 	"archive/zip"
 	"encoding/json"
-	"encoding/xml"
 	"fmt"
 	"sort"
 	"strconv"
@@ -45,19 +44,22 @@ type SettingDelta struct {
 }
 
 type SettingsEvidence struct {
-	Members               []string       `json:"members"`
-	StoredKeys            int            `json:"stored_project_setting_keys"`
-	GCodePlates           []int          `json:"gcode_plates"`
-	GCodeProven           int            `json:"stored_keys_confirmed_by_gcode"`
-	GCodeDeviations       []SettingDelta `json:"stored_keys_differing_from_gcode"`
-	NotInGCode            int            `json:"stored_keys_absent_from_gcode"`
-	GeometryOnlyKeys      []string       `json:"keys_only_in_geometry_source_left_to_slicer_defaults"`
-	HistoricalOnlyKeys    int            `json:"keys_only_in_historical_source"`
-	GeometryDifferences   []SettingDelta `json:"geometry_source_values_replaced"`
-	ObjectOverrides       map[string]any `json:"historical_object_overrides,omitempty"`
-	NotReconstructable    []string       `json:"not_reconstructable"`
-	ManualChangeCandidate []string       `json:"manual_change_candidates"`
-	Classification        string         `json:"classification"`
+	Members               []string                     `json:"members"`
+	StoredKeys            int                          `json:"stored_project_setting_keys"`
+	GCodePlates           []int                        `json:"gcode_plates"`
+	GCodeProven           int                          `json:"stored_keys_confirmed_by_gcode"`
+	GCodeDeviations       []SettingDelta               `json:"stored_keys_differing_from_gcode"`
+	GCodeNormalizations   []string                     `json:"serialization_normalizations,omitempty"`
+	NotInGCode            int                          `json:"stored_keys_absent_from_gcode"`
+	GeometryOnlyKeys      []string                     `json:"keys_only_in_geometry_source_left_to_slicer_defaults"`
+	HistoricalOnlyKeys    int                          `json:"keys_only_in_historical_source"`
+	GeometryDifferences   []SettingDelta               `json:"geometry_source_values_replaced"`
+	ObjectOverrides       map[string]any               `json:"historical_object_overrides,omitempty"`
+	HistoricalMetadata    *HistoricalMetadataEvidence  `json:"historical_metadata,omitempty"`
+	ModelSettingEntries   []ModelSettingClassification `json:"model_setting_classification,omitempty"`
+	NotReconstructable    []string                     `json:"not_reconstructable"`
+	ManualChangeCandidate []string                     `json:"manual_change_candidates"`
+	Classification        string                       `json:"classification"`
 }
 
 type ReconstructPlan struct {
@@ -75,6 +77,24 @@ var placementKeys = map[string]bool{"wipe_tower_x": true, "wipe_tower_y": true}
 
 // Keys that never prove a print difference.
 var volatileKeys = map[string]bool{"version": true, "bambu_version": true, "gcode_flavor_version": true}
+
+type ModelSettingClassification struct {
+	Source         string `json:"source"`
+	ObjectID       string `json:"object_id"`
+	Scope          string `json:"scope"`
+	Key            string `json:"key"`
+	Classification string `json:"classification"`
+	Reason         string `json:"reason"`
+}
+
+var modelMetadataKeys = map[string]bool{
+	"name": true, "uuid": true, "source_file": true, "source_object_id": true,
+	"source_volume_id": true,
+}
+
+var modelGeometryKeys = map[string]bool{
+	"matrix": true, "source_offset_x": true, "source_offset_y": true, "source_offset_z": true,
+}
 
 func firstString(cfg map[string]json.RawMessage, key string, i int) string {
 	v, ok := stringArray(cfg, key)
@@ -158,12 +178,15 @@ func classifyAgainstGCode(data []byte, p *ProjectArchive, cfg map[string]json.Ra
 			if !ok {
 				continue
 			}
-			stored := configText(raw)
-			if SameProcessConfigValue(key, stored, used) {
+			equal, normalization := sameEvidenceConfigValue(key, evidenceConfigText(key, raw), used)
+			if equal {
+				if normalization != "" {
+					ev.GCodeNormalizations = append(ev.GCodeNormalizations, key+":"+normalization)
+				}
 				confirms[key]++
 				continue
 			}
-			deviating[key] = SettingDelta{Key: key, Historical: stored, Other: used}
+			deviating[key] = SettingDelta{Key: key, Historical: configText(raw), Other: used}
 		}
 	}
 	for key := range cfg {
@@ -183,6 +206,14 @@ func classifyAgainstGCode(data []byte, p *ProjectArchive, cfg map[string]json.Ra
 		ev.ManualChangeCandidate = append(ev.ManualChangeCandidate, d.Key)
 	}
 	sort.Slice(ev.GCodeDeviations, func(i, j int) bool { return ev.GCodeDeviations[i].Key < ev.GCodeDeviations[j].Key })
+	sort.Strings(ev.GCodeNormalizations)
+	normalizations := ev.GCodeNormalizations[:0]
+	for _, normalization := range ev.GCodeNormalizations {
+		if len(normalizations) == 0 || normalizations[len(normalizations)-1] != normalization {
+			normalizations = append(normalizations, normalization)
+		}
+	}
+	ev.GCodeNormalizations = normalizations
 	sort.Strings(ev.ManualChangeCandidate)
 	switch {
 	case len(ev.GCodeDeviations) > 0:
@@ -195,13 +226,12 @@ func classifyAgainstGCode(data []byte, p *ProjectArchive, cfg map[string]json.Ra
 	ev.NotReconstructable = append(ev.NotReconstructable, "manual changes made on the printer or after slicing, calibration state and the exact slicer version cannot be recovered from a 3MF")
 }
 
-func archiveObjectModel(p *ProjectArchive) (ModelSettings, bool) {
+func archiveObjectModel(p *ProjectArchive) (ModelSettings, error) {
 	raw, err := p.Read(ModelSettingsMember)
 	if err != nil {
-		return ModelSettings{}, false
+		return ModelSettings{}, err
 	}
-	model, err := ParseModelSettings(raw)
-	return model, err == nil
+	return ParseModelSettings(raw)
 }
 
 func sameOverrides(a, b map[string]string) bool {
@@ -226,22 +256,50 @@ var filamentReferenceKeys = map[string]bool{"extruder": true, "support_filament"
 // print setting. It is deliberately broader than the editing allowlist: any
 // key that is also a project setting counts, so unsupported overrides are
 // reported instead of silently omitted.
-func settingInventory(model ModelSettings, known map[string]json.RawMessage) map[string]map[string]string {
-	isSetting := func(key string) bool {
-		return known[key] != nil || filamentReferenceKeys[key] || SupportedModelOverride(ModelTarget{}, key)
+func classifyModelSetting(key string, known map[string]json.RawMessage) (string, string) {
+	switch {
+	case modelMetadataKeys[key]:
+		return "metadata", "identity or provenance attribute; preserved but not a slicer override"
+	case modelGeometryKeys[key]:
+		return "geometry", "transform or source-placement attribute; preserved but not a slicer override"
+	case key == "extruder":
+		return "filament_assignment", "index-dependent model filament reference; audited and remapped"
+	case filamentReferenceKeys[key]:
+		return "slicer_override", "support filament selection; audited as a print override and remapped"
+	case IsProcessSetting(key) || IsFilamentSetting(key) || known[key] != nil:
+		return "slicer_override", "known project setting recorded at object or part scope"
+	default:
+		return "unknown", "not recognized as metadata, geometry, filament assignment or slicer override"
 	}
+}
+
+func settingInventory(source string, model ModelSettings, known map[string]json.RawMessage, plan *ReconstructPlan) map[string]map[string]string {
 	out := map[string]map[string]string{}
 	for _, object := range model.Objects {
 		entries := map[string]string{}
 		for key, value := range object.Settings {
-			if isSetting(key) {
+			kind, reason := classifyModelSetting(key, known)
+			plan.Settings.ModelSettingEntries = append(plan.Settings.ModelSettingEntries, ModelSettingClassification{
+				Source: source, ObjectID: object.ID, Scope: "object", Key: key, Classification: kind, Reason: reason,
+			})
+			if kind == "unknown" {
+				plan.Settings.NotReconstructable = append(plan.Settings.NotReconstructable, fmt.Sprintf("%s object %s metadata %q has an unknown role and is preserved only if it comes from the geometry source", source, object.ID, key))
+			}
+			if kind == "slicer_override" || kind == "filament_assignment" {
 				entries[key] = value
 			}
 		}
 		keys := partOccurrenceKeys(object.Parts)
 		for i, part := range object.Parts {
 			for key, value := range part.Settings {
-				if isSetting(key) && (key != "extruder" || object.Settings[key] != value) {
+				kind, reason := classifyModelSetting(key, known)
+				plan.Settings.ModelSettingEntries = append(plan.Settings.ModelSettingEntries, ModelSettingClassification{
+					Source: source, ObjectID: object.ID, Scope: "part/" + keys[i], Key: key, Classification: kind, Reason: reason,
+				})
+				if kind == "unknown" {
+					plan.Settings.NotReconstructable = append(plan.Settings.NotReconstructable, fmt.Sprintf("%s object %s part %s metadata %q has an unknown role and is preserved only if it comes from the geometry source", source, object.ID, part.ID, key))
+				}
+				if (kind == "slicer_override" || kind == "filament_assignment") && (key != "extruder" || object.Settings[key] != value) {
 					entries["part/"+keys[i]+"/"+key] = value
 				}
 			}
@@ -289,7 +347,7 @@ func plateBlockers(src mergeSource, hist map[string]json.RawMessage, accept bool
 					continue
 				}
 			}
-			if hist[global] != nil && SameProcessConfigValue(global, configText(hist[global]), value) {
+			if hist[global] != nil && SameProcessConfigValue(global, evidenceConfigText(global, hist[global]), value) {
 				continue
 			}
 			msg := fmt.Sprintf("geometry plate %d sets %s=%q, which overrides the historical %s; the historical plate correspondence cannot be established", plate.ID, key, value, global)
@@ -303,19 +361,23 @@ func plateBlockers(src mergeSource, hist map[string]json.RawMessage, accept bool
 	return blockers
 }
 
-func objectMappingBlockers(req ReconstructRequest, src mergeSource, histArchive *ProjectArchive, plan *ReconstructPlan, hist map[string]json.RawMessage, mapping []int) []string {
-	histModel, histOK := archiveObjectModel(histArchive)
-	geomModel, geomOK := archiveObjectModel(src.archive)
+func objectMappingBlockers(req ReconstructRequest, src mergeSource, histArchive *ProjectArchive, histModel ModelSettings, histMeta *HistoricalMetadataEvidence, plan *ReconstructPlan, hist map[string]json.RawMessage, mapping []int) []string {
+	if histMeta.modelSettingsError != nil {
+		return []string{fmt.Sprintf("historical %s failed strict parsing; overrides cannot be audited safely: %v", ModelSettingsMember, histMeta.modelSettingsError)}
+	}
+	geomModel, err := archiveObjectModel(src.archive)
+	if err != nil {
+		return []string{fmt.Sprintf("geometry %s cannot be audited safely: %v", ModelSettingsMember, err)}
+	}
 	histOv := map[string]map[string]string{}
+	histOK := histMeta.ModelSettingsHasObjects && len(histModel.Objects) > 0
+	var blockers []string
 	if histOK {
-		histOv = settingInventory(histModel, hist)
+		histOv = settingInventory("settings_source", histModel, hist, plan)
 	} else {
-		plan.Settings.NotReconstructable = append(plan.Settings.NotReconstructable, "no readable historical model_settings.config: object and plate overrides are unknown")
+		plan.Settings.NotReconstructable = append(plan.Settings.NotReconstructable, "historical model_settings.config has no object records: historical object-level overrides cannot be recovered")
 	}
-	geomOv := map[string]map[string]string{}
-	if geomOK {
-		geomOv = settingInventory(geomModel, src.cfg)
-	}
+	geomOv := settingInventory("geometry_source", geomModel, src.cfg, plan)
 	histNames, geomNames := map[string]string{}, map[string]string{}
 	for _, o := range histModel.Objects {
 		histNames[o.ID] = o.Settings["name"]
@@ -323,9 +385,36 @@ func objectMappingBlockers(req ReconstructRequest, src mergeSource, histArchive 
 	for _, o := range geomModel.Objects {
 		geomNames[o.ID] = o.Settings["name"]
 	}
-	var blockers []string
+	if !histMeta.ModelSettingsHasObjects {
+		for _, object := range histMeta.Objects {
+			if object.Classification == "verified" && object.IdentifyID != "" {
+				histNames[object.IdentifyID] = object.Name
+			}
+		}
+	}
 	byHist, byGeom := map[int]int{}, map[int]int{}
-	for _, m := range req.Objects {
+	requestedMappings := append([]ObjectMapping{}, req.Objects...)
+	explicitHist, explicitGeom := map[int]bool{}, map[int]bool{}
+	for _, explicit := range req.Objects {
+		explicitHist[explicit.HistoricalObject] = true
+		explicitGeom[explicit.GeometryObject] = true
+	}
+	if !histMeta.ModelSettingsHasObjects {
+		for _, automatic := range deriveHistoricalObjectMappings(histMeta, geomNames, func(id int) bool { return src.objects[id] }) {
+			covered := explicitHist[automatic.HistoricalObject] || explicitGeom[automatic.GeometryObject]
+			if !covered {
+				requestedMappings = append(requestedMappings, automatic)
+				continue
+			}
+			for i := range histMeta.Objects {
+				if histMeta.Objects[i].IdentifyID == fmt.Sprint(automatic.HistoricalObject) {
+					histMeta.Objects[i].MappedGeometryObject = 0
+					histMeta.Objects[i].MappingBasis = "automatic correspondence not applied because an explicit mapping covers one endpoint"
+				}
+			}
+		}
+	}
+	for _, m := range requestedMappings {
 		_, hOK := histNames[fmt.Sprint(m.HistoricalObject)]
 		_, gOK := geomNames[fmt.Sprint(m.GeometryObject)]
 		if !hOK || !gOK || !src.objects[m.GeometryObject] {
@@ -370,11 +459,43 @@ func objectMappingBlockers(req ReconstructRequest, src mergeSource, histArchive 
 			continue
 		}
 		geomEntries := toHistoricalNamespace(geomOv[fmt.Sprint(g)], mapping)
+		if !histOK && len(geomEntries) > 0 {
+			assignments := map[string]string{}
+			conflictingOverrides, matchingOverrides := map[string]string{}, map[string]string{}
+			for key, value := range geomEntries {
+				name := key[strings.LastIndex(key, "/")+1:]
+				if name == "extruder" {
+					assignments[key] = value
+				} else if hist[name] != nil && SameProcessConfigValue(name, evidenceConfigText(name, hist[name]), value) {
+					matchingOverrides[key] = value
+				} else {
+					conflictingOverrides[key] = value
+				}
+			}
+			entry["geometry_filament_assignments"] = assignments
+			if len(matchingOverrides) > 0 {
+				entry["geometry_overrides_matching_historical_global"] = matchingOverrides
+			}
+			if len(conflictingOverrides) > 0 {
+				entry["geometry_overrides"] = conflictingOverrides
+				msg := fmt.Sprintf("historical object %s has no recoverable object-level override record, so geometry object %d print overrides cannot be verified", id, g)
+				if req.AcceptObject {
+					plan.Warnings = append(plan.Warnings, msg)
+				} else {
+					blockers = append(blockers, msg+"; provide a settings source with object records or reconstruct the override evidence first")
+				}
+			} else {
+				entry["transferred"] = "geometry_overrides_equal_historical_global"
+			}
+			continue
+		}
 		if !sameOverrides(histOv[id], geomEntries) {
 			entry["geometry_overrides"] = geomEntries
 			if !req.AcceptObject {
 				blockers = append(blockers, fmt.Sprintf("historical object %s overrides differ from geometry object %d; object overrides are not transferred, set accept_untransferred_object_overrides to keep the geometry overrides", id, g))
 			}
+		} else if !histOK {
+			entry["transferred"] = "no_object_overrides_present_in_either_source"
 		} else {
 			entry["transferred"] = "identical_in_geometry_source"
 		}
@@ -391,9 +512,11 @@ func objectMappingBlockers(req ReconstructRequest, src mergeSource, histArchive 
 			continue
 		}
 		keys := make([]string, 0)
-		for key, value := range geomOv[gid] {
+		for key, value := range toHistoricalNamespace(geomOv[gid], mapping) {
 			name := key[strings.LastIndex(key, "/")+1:]
-			if filamentReferenceKeys[name] || hist[name] == nil || SameProcessConfigValue(name, configText(hist[name]), value) {
+			global := hist[name]
+			if name == "extruder" || (global == nil && !filamentReferenceKeys[name]) ||
+				(global != nil && SameProcessConfigValue(name, evidenceConfigText(name, global), value)) {
 				continue
 			}
 			keys = append(keys, name+"="+value)
@@ -409,7 +532,7 @@ func objectMappingBlockers(req ReconstructRequest, src mergeSource, histArchive 
 			blockers = append(blockers, msg+"; map the object or set accept_untransferred_object_overrides")
 		}
 	}
-	blockers = append(blockers, historicalSidecarBlockers(req, histArchive, histModel, hist, plan)...)
+	blockers = append(blockers, historicalSidecarBlockers(req, histArchive, histModel, histMeta, hist, plan)...)
 	if len(summary) > 0 {
 		plan.Settings.ObjectOverrides = summary
 		if req.AcceptObject {
@@ -422,8 +545,8 @@ func objectMappingBlockers(req ReconstructRequest, src mergeSource, histArchive 
 // historicalSidecarBlockers reports historical plate overrides and height
 // range settings. Neither is transferred, and plate or object IDs alone do not
 // establish a correspondence with the geometry source.
-func historicalSidecarBlockers(req ReconstructRequest, histArchive *ProjectArchive, histModel ModelSettings, hist map[string]json.RawMessage, plan *ReconstructPlan) []string {
-	var found []string
+func historicalSidecarBlockers(req ReconstructRequest, histArchive *ProjectArchive, histModel ModelSettings, histMeta *HistoricalMetadataEvidence, hist map[string]json.RawMessage, plan *ReconstructPlan) []string {
+	found := append([]string(nil), histMeta.plateMetadataIssues...)
 	for _, plate := range histModel.Plates {
 		id := plate.Settings["plater_id"]
 		for key, value := range plate.Settings {
@@ -441,7 +564,7 @@ func historicalSidecarBlockers(req ReconstructRequest, histArchive *ProjectArchi
 					continue
 				}
 			}
-			if hist[global] != nil && SameProcessConfigValue(global, configText(hist[global]), value) {
+			if hist[global] != nil && SameProcessConfigValue(global, evidenceConfigText(global, hist[global]), value) {
 				continue
 			}
 			found = append(found, fmt.Sprintf("historical plate %s overrides %s=%q over the global value", id, key, value))
@@ -463,13 +586,14 @@ func historicalSidecarBlockers(req ReconstructRequest, histArchive *ProjectArchi
 				} `xml:"range"`
 			} `xml:"object"`
 		}
-		if xml.Unmarshal(raw, &doc) != nil {
-			found = append(found, "historical Metadata/layer_config_ranges.xml is unreadable")
-		}
-		for _, object := range doc.Objects {
-			for _, r := range object.Ranges {
-				for _, option := range r.Options {
-					found = append(found, fmt.Sprintf("historical object %s height range sets %s", object.ID, option.Key))
+		if err := decodeEvidenceXML(raw, "objects", &doc); err != nil {
+			found = append(found, fmt.Sprintf("historical %s is unreadable: %v", rangesMember, err))
+		} else {
+			for _, object := range doc.Objects {
+				for _, r := range object.Ranges {
+					for _, option := range r.Options {
+						found = append(found, fmt.Sprintf("historical object %s height range sets %s", object.ID, option.Key))
+					}
 				}
 			}
 		}
@@ -583,6 +707,12 @@ func ReconstructProjectWithSettings(req ReconstructRequest) (*ReconstructPlan, [
 		return fail("settings source: %v", err)
 	}
 	plan.Settings = ev
+	historicalModel, historicalMetadata := inspectHistoricalMetadata(req.Settings, histArchive)
+	ev.HistoricalMetadata = historicalMetadata
+	for _, message := range historicalMetadata.Ambiguous {
+		ev.NotReconstructable = append(ev.NotReconstructable, "ambiguous historical identity evidence: "+message)
+	}
+	ev.NotReconstructable = append(ev.NotReconstructable, historicalMetadata.NotReconstructable...)
 	classifyAgainstGCode(req.Settings, histArchive, hist, ev)
 	geom := src.cfg
 	for _, key := range mergeKeys([]map[string]json.RawMessage{hist, geom}) {
@@ -611,7 +741,7 @@ func ReconstructProjectWithSettings(req ReconstructRequest) (*ReconstructPlan, [
 		plan.Blockers = append(plan.Blockers, blockers...)
 		return plan, nil, nil
 	}
-	blockers = objectMappingBlockers(req, src, histArchive, plan, hist, mapping)
+	blockers = objectMappingBlockers(req, src, histArchive, historicalModel, historicalMetadata, plan, hist, mapping)
 	blockers = append(blockers, plateBlockers(src, hist, req.AcceptObject, plan)...)
 	if len(blockers) > 0 {
 		plan.Blockers = append(plan.Blockers, blockers...)

@@ -24,6 +24,45 @@ or `stored_settings_deviate_from_gcode`. Keys differing from the embedded
 G-code CONFIG_BLOCK are listed as possible manual changes. Settings that
 neither source records are not reconstructable and are never claimed.
 
+`settings_evidence.historical_metadata` independently audits the package
+without requiring a standard 3MF build:
+
+- `Metadata/model_settings.config` supplies recorded plate metadata and, when
+  present, explicit object/part overrides.
+- `Metadata/slice_info.config` supplies the source identify ID and object name.
+- `Metadata/plate_<n>.json` supplies the plate-local runtime object ID and
+  bounding-box record.
+- Embedded G-code `; OBJECT_ID: ...` markers must repeat the identify ID on the
+  same plate.
+
+Every source and object receives a `verified`, `derived`, `ambiguous` or
+`not_reconstructable` classification. A geometry mapping may be derived
+automatically only when the historical identify ID agrees in `slice_info` and
+G-code, exactly one plate JSON object has the same name, and exactly one
+selected geometry object has that name. The model settings and slice-info
+readers reject duplicate XML attributes and ignore namespace extensions
+instead of letting them replace Bambu metadata. Slice-info with invalid
+identify IDs or invalid indices on plates with object labels is unavailable
+for mapping; no partial labels are used.
+The matching plate JSON runtime ID must also be unique on its plate.
+Duplicate JSON properties make the plate
+JSON source ambiguous and unusable for automatic mapping. Identify IDs and
+plate-local runtime IDs remain separate namespaces; neither is invented or
+rewritten.
+Missing model objects no longer make this read-only evidence unavailable.
+Object-level overrides are still unreconstructable when the historical
+`model_settings.config` has no object records.
+
+Stored settings and G-code CONFIG_BLOCK values are normalized only for
+documented serializations: a single-element array versus its scalar, a JSON
+array versus an equivalent delimiter-separated list, and escaped newlines in
+keys ending in `_gcode`. Template escapes are decoded once: a literal
+backslash followed by `n` is not a newline, and delimiters in raw commands
+do not make them lists. `serialization_normalizations` records the key
+and rule. Boolean or process values such as `enable_prime_tower` and
+`independent_support_layer_height` are not normalized beyond their established
+typed comparison.
+
 ## Blockers
 
 - Filament tables differ and no unique identical full profile match exists:
@@ -32,8 +71,20 @@ neither source records are not reconstructable and are never claimed.
 - Historical object-level overrides are **never** transferred. Unmapped objects
   with overrides, or mapped objects whose overrides differ, block unless
   `accept_untransferred_object_overrides` is set (reported as a warning).
-  Mappings are explicit; names and numeric IDs are never matched implicitly,
-  ambiguous or unknown pairs block.
+  Explicit mappings remain authoritative. Safe automatic mapping uses the
+  corroborating evidence above; a name or numeric ID alone is never sufficient,
+  and ambiguous or unknown pairs block.
+  When historical object records are unavailable, scoped `support_filament`
+  and `support_interface_filament` are print overrides: their remapped values
+  must match the historical globals to pass without acknowledgement. This does
+  not apply to the model's `extruder` assignment.
+- Duplicate historical plate or instance metadata is reported, not flattened
+  into a last-wins value. It blocks reconstruction unless acknowledged.
+  Malformed `model_settings.config` XML cannot be bypassed by acknowledgement.
+- Model object and part entries are classified as metadata, geometry,
+  filament assignments, slicer overrides or unknown. `name`, source provenance
+  and transform metadata are preserved but do not cause override conflicts.
+  Unknown entries are reported rather than silently treated as overrides.
 - Missing required settings keys, corrupt archives, stale hashes, filename
   collisions.
 
@@ -58,6 +109,9 @@ real historical prints was not validated here.
 - A setting counts as confirmed by G-code only if every embedded plate records it with the stored value.
 - Object/part overrides are inventoried beyond the editing allowlist, geometry-only overrides on mapped objects block, and geometry filament references are compared after remapping.
 - Plate-scoped settings of selected geometry plates (e.g. `bed_type`) that differ from the historical config block unless `accept_untransferred_object_overrides` is set.
+- `inspect_model_settings` and `inspect_3mf` expose the historical metadata
+  evidence for sliced exports with plate-only `model_settings.config`; they do
+  not manufacture model geometry or object records.
 - Historical settings that are `null` are rejected as missing.
 - Historical plate overrides and height-range settings are reported and block unless `accept_untransferred_object_overrides` is set; they are never transferred.
 - Unmapped selected geometry objects whose overrides shadow historical global values block unless acknowledged.

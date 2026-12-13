@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -133,6 +134,539 @@ func TestReconstructRejectsIncompleteOrCorruptSettingsSource(t *testing.T) {
 		if out != nil || err != nil || len(plan.Blockers) == 0 {
 			t.Errorf("%s: %+v %v", name, plan, err)
 		}
+	}
+}
+
+func TestReconstructClassifiesNameAsMetadata(t *testing.T) {
+	geometry, hist := twoPositionFilaments(t)
+	mergeTestSettings(t, geometry, map[string]any{"name": "GameChanger Mini V5"})
+	mergeTestSettings(t, hist, map[string]any{"name": "GameChanger Mini V5"})
+	geometry[ModelSettingsMember] = strings.Replace(geometry[ModelSettingsMember], `<object id="2">`, `<object id="2"><metadata key="" value="vendor extension"/>`, 1)
+	req := reconstructRequest(geometry, hist)
+	req.Geometry.Selection.Objects = []int{2}
+	req.AcceptObject = false
+	plan, out, _ := ReconstructProjectWithSettings(req)
+	if out == nil {
+		t.Fatalf("name metadata must not block reconstruction: %+v", plan.Blockers)
+	}
+	found := false
+	for _, entry := range plan.Settings.ModelSettingEntries {
+		if entry.Key == "name" && entry.ObjectID == "2" && entry.Classification == "metadata" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("name classification missing: %+v", plan.Settings.ModelSettingEntries)
+	}
+	if !strings.Contains(string(mustMember(t, out, "Metadata/model_settings.config")), `key="" value="vendor extension"`) {
+		t.Error("unnamed metadata was not preserved byte-for-byte")
+	}
+}
+
+func TestHistoricalIdentityEvidenceWithoutBuildStructure(t *testing.T) {
+	geometry, hist := twoPositionFilaments(t)
+	hist[ModelSettingsMember] = `<config><plate><metadata key="plater_id" value="1"/><metadata key="plater_name" value="Plate A"/></plate></config>`
+	hist["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/><object identify_id="201" name="Laptop Stand Base.stl" skipped="false"/></plate></config>`
+	hist["Metadata/plate_1.json"] = `{"bbox_objects":[{"id":320,"name":"Laptop Stand Base.stl","bbox":[1,2,3,4]}],"version":2}`
+	hist["Metadata/plate_1.gcode"] = "; OBJECT_ID: 201\n" + hist["Metadata/plate_1.gcode"]
+	req := reconstructRequest(geometry, hist)
+	req.Geometry.Selection.Objects = []int{2}
+	req.AcceptObject = false
+	plan, out, _ := ReconstructProjectWithSettings(req)
+	if out == nil {
+		t.Fatalf("corroborated historical identity must be usable without a build: %+v", plan.Blockers)
+	}
+	ev := plan.Settings.HistoricalMetadata
+	if ev == nil || len(ev.Objects) != 1 {
+		t.Fatalf("historical object evidence missing: %+v", ev)
+	}
+	object := ev.Objects[0]
+	if object.Classification != "verified" || object.IdentifyID != "201" || object.RuntimeObjectID != 320 || object.MappedGeometryObject != 2 {
+		t.Errorf("unexpected identity evidence: %+v", object)
+	}
+	inspected, err := ReadInspectableModelSettings(testfixtures.Zip(hist))
+	if err != nil || inspected.HistoricalMetadata == nil || len(inspected.Objects) != 0 {
+		t.Fatalf("inspection must expose historical evidence without inventing model objects: %+v %v", inspected, err)
+	}
+}
+
+func TestHistoricalDuplicateIdentifyIDRemainsAmbiguous(t *testing.T) {
+	_, hist := twoPositionFilaments(t)
+	hist[ModelSettingsMember] = `<config><plate><metadata key="plater_id" value="1"/></plate></config>`
+	hist["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/><object identify_id="201" name="Laptop Stand Base.stl"/><object identify_id="201" name="Laptop Stand Base.stl"/></plate></config>`
+	hist["Metadata/plate_1.json"] = `{"bbox_objects":[{"id":320,"name":"Laptop Stand Base.stl"}]}`
+	hist["Metadata/plate_1.gcode"] = "; OBJECT_ID: 201\n" + hist["Metadata/plate_1.gcode"]
+	archive, _, _, err := inspectHistoricalSettings(testfixtures.Zip(hist))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, evidence := inspectHistoricalMetadata(testfixtures.Zip(hist), archive)
+	if len(evidence.Objects) != 1 || evidence.Objects[0].Classification != "ambiguous" {
+		t.Fatalf("duplicate identify ID must invalidate retained evidence: %+v", evidence.Objects)
+	}
+}
+
+func TestHistoricalDuplicatePlateIndexIsRejected(t *testing.T) {
+	for _, xml := range []string{
+		`<config><plate><metadata key="index" value="1"/><object identify_id="201" name="A"/></plate><plate><metadata key="index" value="1"/><object identify_id="202" name="B"/></plate></config>`,
+		`<config><plate><metadata key="index" value="1"/><metadata key="index" value="2"/><object identify_id="201" name="A"/></plate></config>`,
+	} {
+		data := testfixtures.Zip(map[string]string{"Metadata/slice_info.config": xml})
+		if _, err := SlicedObjectLabels(data); err == nil || !strings.Contains(err.Error(), "duplicate slice_info plate index") {
+			t.Errorf("duplicate indices must not overwrite identity evidence: %v", err)
+		}
+	}
+}
+
+func TestHistoricalUntrustworthySliceInfoCannotMap(t *testing.T) {
+	const matching = `<plate><metadata key="index" value="1"/><object identify_id="201" name="A"/></plate>`
+	for _, tc := range []struct {
+		name   string
+		plates string
+		err    string
+	}{
+		{"duplicate object attributes", `<plate><metadata key="index" value="1"/><object identify_id="999" identify_id="201" name="B" name="A"/></plate>`, `duplicate XML attribute`},
+		{"duplicate plate index attributes", `<plate><metadata key="index" value="2" value="1"/><object identify_id="201" name="A"/></plate>`, `duplicate XML attribute`},
+		{"unindexed object-bearing plate", `<plate><object identify_id="201" name="B"/></plate>` + matching, `invalid slice_info plate index`},
+		{"malformed index", `<plate><metadata key="index" value="bad"/><object identify_id="201" name="B"/></plate>` + matching, `invalid slice_info plate index`},
+		{"nonpositive index", `<plate><metadata key="index" value="0"/><object identify_id="201" name="B"/></plate>` + matching, `invalid slice_info plate index`},
+		{"noncanonical identify ID", `<plate><metadata key="index" value="2"/><object identify_id="0201" name="B"/></plate>` + matching, `invalid slice_info identify_id`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, hist := twoPositionFilaments(t)
+			const member = "Metadata/slice_info.config"
+			hist[member] = `<config>` + tc.plates + `</config>`
+			hist["Metadata/plate_1.gcode"] = "; OBJECT_ID: 201\n" + hist["Metadata/plate_1.gcode"]
+			hist["Metadata/plate_1.json"] = `{"bbox_objects":[{"id":320,"name":"A"}]}`
+			data := testfixtures.Zip(hist)
+			if labels, err := SlicedObjectLabels(data); labels != nil || err == nil || !strings.Contains(err.Error(), tc.err) {
+				t.Errorf("expected a precise error and no partial labels, got %v, %v", labels, err)
+			}
+			model, err := ReadInspectableModelSettings(data)
+			if err != nil || model.HistoricalMetadata == nil {
+				t.Fatalf("historical inspection unavailable: %+v, %v", model.HistoricalMetadata, err)
+			}
+			evidence := model.HistoricalMetadata
+			if mappings := deriveHistoricalObjectMappings(evidence, map[string]string{"2": "A"}, func(int) bool { return true }); len(mappings) != 0 {
+				t.Errorf("untrustworthy label evidence allowed an automatic mapping: %+v", mappings)
+			}
+			for _, source := range evidence.Sources {
+				if source.Member == member {
+					if source.Classification != "not_reconstructable" || !strings.Contains(source.Detail, tc.err) {
+						t.Errorf("expected an unavailable source with the parsing error: %+v", source)
+					}
+					return
+				}
+			}
+			t.Errorf("%s is missing from the source audit", member)
+		})
+	}
+}
+
+func TestSlicedObjectLabelsIgnoresUnindexedEmptyPlateAndExtensionAttributes(t *testing.T) {
+	data := testfixtures.Zip(map[string]string{
+		"Metadata/slice_info.config": `<config xmlns:vendor="urn:vendor"><plate/><plate><metadata key="index" value="1" vendor:value="2"/><object identify_id="201" name="A" vendor:name="B" skipped="true"/></plate></config>`,
+	})
+	labels, err := SlicedObjectLabels(data)
+	if err != nil || len(labels) != 1 || len(labels[1]) != 1 || labels[1][0] != (SlicedObject{IdentifyID: "201", Name: "A", Skipped: true}) {
+		t.Fatalf("expected the unqualified label from plate 1: %v, %v", labels, err)
+	}
+}
+
+func TestHistoricalDuplicatePlateMetadataBlocksWithoutAcknowledgement(t *testing.T) {
+	geometry := twoFilamentFixture(t, false)
+	hist := historicalSource(t, twoFilamentFixture(t, true), map[string]any{"curr_bed_type": "Textured PEI Plate"}, nil)
+	hist[ModelSettingsMember] = `<config><plate><metadata key="plater_id" value="1"/><metadata key="bed_type" value="Cool Plate"/><metadata key="bed_type" value="Textured PEI Plate"/></plate></config>`
+	req := reconstructRequest(geometry, hist)
+	req.Geometry.Selection.Objects = []int{2}
+	req.AcceptObject = false
+	plan, out, err := ReconstructProjectWithSettings(req)
+	const diagnostic = `ambiguous duplicate metadata key "bed_type"`
+	if err != nil || out != nil || !strings.Contains(strings.Join(plan.Blockers, ";"), diagnostic) {
+		t.Fatalf("duplicate plate override must block: %v, %v", plan.Blockers, err)
+	}
+	model, err := ReadInspectableModelSettings(req.Settings)
+	if err != nil || model.HistoricalMetadata == nil || !strings.Contains(strings.Join(model.HistoricalMetadata.Ambiguous, ";"), diagnostic) {
+		t.Fatalf("inspection must report ambiguous plate evidence: %+v, %v", model.HistoricalMetadata, err)
+	}
+	if _, ok := model.Plates[0].Settings["bed_type"]; ok || model.Plates[0].Settings["plater_id"] != "1" {
+		t.Errorf("inspection must keep only unambiguous settings: %v", model.Plates[0].Settings)
+	}
+	req.AcceptObject = true
+	plan, out, err = ReconstructProjectWithSettings(req)
+	if err != nil || out == nil || !strings.Contains(strings.Join(plan.Warnings, ";"), diagnostic) {
+		t.Fatalf("acknowledgement must retain the ambiguity warning: %v, %v, %v", plan.Warnings, plan.Blockers, err)
+	}
+}
+
+func TestHistoricalModelXMLAttributesCannotHideOverrides(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		evidence    string
+		want        string
+		inspectErr  bool
+		withObjects bool
+	}{
+		{"duplicate plate value", `<metadata key="bed_type" value="Cool Plate" value="Textured PEI Plate"/>`, "duplicate XML attribute", true, false},
+		{"duplicate instance value with model objects", `<model_instance><metadata key="identify_id" value="201" value="202"/></model_instance>`, "duplicate XML attribute", true, true},
+		{"qualified value with no canonical value", `<metadata key="bed_type" vendor:value="Textured PEI Plate"/>`, "lacks an unqualified value attribute", true, false},
+		{"empty namespace binding cannot make a qualified value canonical", `<metadata xmlns:vendor="" key="bed_type" vendor:value="Textured PEI Plate"/>`, "empty binding", true, false},
+		{"qualified attribute and element cannot shadow a real override", `<metadata key="bed_type" value="Cool Plate" vendor:value="Textured PEI Plate"/><vendor:metadata key="bed_type" value="Textured PEI Plate"/>`, `overrides bed_type="Cool Plate"`, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			geometry := twoFilamentFixture(t, false)
+			hist := historicalSource(t, twoFilamentFixture(t, true), map[string]any{"curr_bed_type": "Textured PEI Plate"}, nil)
+			objects := ""
+			if tc.withObjects {
+				objects = `<object id="2"><metadata key="name" value="Laptop Stand Base.stl"/></object>`
+			}
+			hist[ModelSettingsMember] = `<config xmlns:vendor="urn:vendor">` + objects + `<plate><metadata key="plater_id" value="1"/>` + tc.evidence + `</plate></config>`
+			req := reconstructRequest(geometry, hist)
+			req.Geometry.Selection.Objects = []int{2}
+			req.AcceptObject = false
+			model, err := ReadInspectableModelSettings(req.Settings)
+			if tc.inspectErr {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("malformed XML must fail inspection with %q, got %v", tc.want, err)
+				}
+				req.AcceptObject = true // An acknowledgement cannot make malformed XML authoritative.
+			} else if err != nil || len(model.Plates) != 1 || model.Plates[0].Settings["bed_type"] != "Cool Plate" {
+				t.Errorf("inspection must retain the unqualified override: %+v, %v", model.Plates, err)
+			}
+			plan, out, err := ReconstructProjectWithSettings(req)
+			if err != nil || out != nil || !strings.Contains(strings.Join(plan.Blockers, ";"), tc.want) {
+				t.Errorf("expected no result and blocker %q, got %v, %v", tc.want, plan.Blockers, err)
+			}
+		})
+	}
+}
+
+func TestProjectModelXMLReadersIgnoreConflictingExtensionAttributes(t *testing.T) {
+	members := twoFilamentFixture(t, false)
+	raw := strings.NewReplacer(
+		`<config>`, `<config xmlns:vendor="urn:vendor">`,
+		`<object id="2">`, `<object id="2" vendor:id="98">`,
+		`key="plater_id" value="1"`, `key="plater_id" value="1" vendor:value="99"`,
+		`key="identify_id" value="101"`, `key="identify_id" value="101" vendor:value="999"`,
+	).Replace(members[ModelSettingsMember])
+	members[ModelSettingsMember] = raw
+	data := testfixtures.Zip(members)
+	model, err := ReadModelSettings(data)
+	if err != nil || len(model.Objects) == 0 || model.Objects[0].ID != "2" {
+		t.Fatalf("model reader did not preserve the object ID: %+v, %v", model.Objects, err)
+	}
+	archive, err := readArchive(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout, err := InspectProjectInstances(data, archive)
+	if err != nil || len(layout.Plates) == 0 || layout.Plates[0].ID != 1 {
+		t.Errorf("layout reader did not preserve the plate ID: %+v, %v", layout.Plates, err)
+	}
+	if id, err := maxIdentifyID([]byte(raw)); err != nil || id != 104 {
+		t.Errorf("identify ID high-water mark should be 104, got %d, %v", id, err)
+	}
+}
+
+func TestSliceReportUsesCanonicalXMLAttributes(t *testing.T) {
+	const member = "Metadata/slice_info.config"
+	const base = `<config xmlns:vendor="urn:vendor"><plate><metadata key="index" value="1" %s/><metadata key="prediction" value="123"/></plate></config>`
+	report, err := Parse(testfixtures.Zip(map[string]string{member: fmt.Sprintf(base, `vendor:value="9"`)}))
+	if err != nil || len(report.Plates) != 1 || report.Plates[0].Index != 1 || report.Seconds != 123 {
+		t.Fatalf("report must use the unqualified index: %+v, %v", report, err)
+	}
+	if _, err := Parse(testfixtures.Zip(map[string]string{member: fmt.Sprintf(base, `value="9"`)})); err == nil || !strings.Contains(err.Error(), "duplicate XML attribute") {
+		t.Errorf("report must reject repeated attributes: %v", err)
+	}
+}
+
+func TestHistoricalRuntimeObjectIDsAreUniquePerPlate(t *testing.T) {
+	for _, samePlate := range []bool{true, false} {
+		_, hist := twoPositionFilaments(t)
+		const a = `<object identify_id="201" name="A"/>`
+		const b = `<object identify_id="202" name="B"/>`
+		const bboxA = `{"id":320,"name":"A"}`
+		const bboxB = `{"id":320,"name":"B"}`
+		gcode := hist["Metadata/plate_1.gcode"]
+		if samePlate {
+			hist["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/>` + a + b + `</plate></config>`
+			hist["Metadata/plate_1.json"] = `{"bbox_objects":[` + bboxA + `,` + bboxB + `]}`
+			hist["Metadata/plate_1.gcode"] = "; OBJECT_ID: 201\n; OBJECT_ID: 202\n" + gcode
+		} else {
+			hist["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/>` + a + `</plate><plate><metadata key="index" value="2"/>` + b + `</plate></config>`
+			hist["Metadata/plate_1.json"] = `{"bbox_objects":[` + bboxA + `]}`
+			hist["Metadata/plate_2.json"] = `{"bbox_objects":[` + bboxB + `]}`
+			hist["Metadata/plate_1.gcode"] = "; OBJECT_ID: 201\n" + gcode
+			hist["Metadata/plate_2.gcode"] = "; OBJECT_ID: 202\n" + gcode
+		}
+		data := testfixtures.Zip(hist)
+		archive, _, _, err := inspectHistoricalSettings(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, evidence := inspectHistoricalMetadata(data, archive)
+		mappings := deriveHistoricalObjectMappings(evidence, map[string]string{"2": "A", "3": "B"}, func(int) bool { return true })
+		if len(evidence.Objects) != 2 {
+			t.Fatalf("expected two evidence rows: %+v", evidence.Objects)
+		}
+		if samePlate {
+			if len(mappings) != 0 || !strings.Contains(strings.Join(evidence.Ambiguous, ";"), "repeats runtime object ID 320") {
+				t.Fatalf("a reused ID on one plate must not map: %+v, %+v", mappings, evidence)
+			}
+			for _, row := range evidence.Objects {
+				if row.Classification != "ambiguous" || row.RuntimeObjectID != 0 {
+					t.Errorf("shared runtime ID must not be reported as verified: %+v", row)
+				}
+			}
+		} else if len(mappings) != 2 || len(evidence.Ambiguous) != 0 {
+			t.Fatalf("separate plates have independent runtime IDs: %+v, %+v", mappings, evidence)
+		}
+	}
+}
+
+func TestHistoricalPlateJSONRejectsDuplicateProperties(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		json string
+	}{
+		{"repeated bbox_objects", `{"bbox_objects":[{"id":320,"name":"A"},{"id":320,"name":"B"}],"bbox_objects":[{"id":320,"name":"A"}]}`},
+		{"repeated id", `{"bbox_objects":[{"id":999,"id":320,"name":"A"}]}`},
+		{"repeated name", `{"bbox_objects":[{"id":320,"name":"B","\u006eame":"A"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, hist := twoPositionFilaments(t)
+			hist["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/><object identify_id="201" name="A"/></plate></config>`
+			hist["Metadata/plate_1.gcode"] = "; OBJECT_ID: 201\n" + hist["Metadata/plate_1.gcode"]
+			const member = "Metadata/plate_1.json"
+			hist[member] = tc.json
+			model, err := ReadInspectableModelSettings(testfixtures.Zip(hist))
+			if err != nil {
+				t.Fatal(err)
+			}
+			evidence := model.HistoricalMetadata
+			if evidence == nil || len(evidence.Objects) != 1 {
+				t.Fatalf("independent G-code and slice_info evidence must remain available: %+v", evidence)
+			}
+			if mappings := deriveHistoricalObjectMappings(evidence, map[string]string{"2": "A"}, func(int) bool { return true }); len(mappings) != 0 || evidence.Objects[0].RuntimeObjectID != 0 {
+				t.Errorf("duplicate properties must not provide a runtime ID or automatic mapping: %+v, %+v", evidence.Objects, mappings)
+			}
+			for _, source := range evidence.Sources {
+				if source.Member == member {
+					if source.Classification != "ambiguous" || !strings.Contains(source.Detail, "duplicate") {
+						t.Errorf("expected a precise ambiguity report for %s: %+v", member, source)
+					}
+					return
+				}
+			}
+			t.Errorf("%s is missing from the source audit", member)
+		})
+	}
+}
+
+func TestMalformedHistoricalObjectsBlockEvenWithAcknowledgement(t *testing.T) {
+	geometry, hist := twoPositionFilaments(t)
+	hist[ModelSettingsMember] = `<config><object id="2"><metadata key="name" value="Laptop"/><metadata key="enable_support" value="1"/><metadata key="enable_support" value="0"/></object></config>`
+	req := reconstructRequest(geometry, hist)
+	req.AcceptObject = true
+	if _, err := ReadInspectableModelSettings(testfixtures.Zip(hist)); err == nil {
+		t.Fatal("strict inspection must retain the malformed historical object error")
+	}
+	plan, out, _ := ReconstructProjectWithSettings(req)
+	if out != nil || !strings.Contains(strings.Join(plan.Blockers, ";"), "failed strict parsing") {
+		t.Fatalf("malformed historical object records must block: %+v", plan.Blockers)
+	}
+}
+
+func TestExplicitHistoricalMappingOverridesAutomaticEndpoint(t *testing.T) {
+	geometry, hist := twoPositionFilaments(t)
+	hist[ModelSettingsMember] = `<config><plate><metadata key="plater_id" value="1"/></plate></config>`
+	hist["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/><object identify_id="201" name="Laptop Stand Base.stl"/></plate></config>`
+	hist["Metadata/plate_1.json"] = `{"bbox_objects":[{"id":320,"name":"Laptop Stand Base.stl"}]}`
+	hist["Metadata/plate_1.gcode"] = "; OBJECT_ID: 201\n" + hist["Metadata/plate_1.gcode"]
+	req := reconstructRequest(geometry, hist)
+	req.Geometry.Selection.Objects = []int{2, 4}
+	req.Objects = []ObjectMapping{{GeometryObject: 4, HistoricalObject: 201}}
+	req.AcceptObject = true
+	plan, out, _ := ReconstructProjectWithSettings(req)
+	if out == nil || strings.Contains(strings.Join(plan.Blockers, ";"), "ambiguous or duplicated") {
+		t.Fatalf("explicit endpoint must suppress the automatic pair: output=%v blockers=%+v", out != nil, plan.Blockers)
+	}
+	if got := plan.Settings.HistoricalMetadata.Objects[0].MappedGeometryObject; got != 0 {
+		t.Errorf("suppressed automatic pair remained applied: %d", got)
+	}
+}
+
+func TestIdentifyEvidenceDoesNotMixWithStrictModelObjectIDs(t *testing.T) {
+	geometry, hist := twoPositionFilaments(t)
+	hist[ModelSettingsMember] = geometry[ModelSettingsMember]
+	hist["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/><object identify_id="201" name="Laptop Stand Base.stl"/></plate></config>`
+	hist["Metadata/plate_1.json"] = `{"bbox_objects":[{"id":320,"name":"Laptop Stand Base.stl"}]}`
+	hist["Metadata/plate_1.gcode"] = "; OBJECT_ID: 201\n" + hist["Metadata/plate_1.gcode"]
+	req := reconstructRequest(geometry, hist)
+	req.Geometry.Selection.Objects = []int{2}
+	req.AcceptObject = true
+	plan, out, _ := ReconstructProjectWithSettings(req)
+	if out == nil {
+		t.Fatalf("strict model source should remain reconstructable after acknowledgement: %+v", plan.Blockers)
+	}
+	if got := plan.Settings.HistoricalMetadata.Objects[0].MappedGeometryObject; got != 0 {
+		t.Errorf("identify ID was mixed into the strict model object-ID namespace: %d", got)
+	}
+}
+
+func TestHistoricalObjectPrintOverridesRemainUnverifiable(t *testing.T) {
+	geometry, hist := twoPositionFilaments(t)
+	hist[ModelSettingsMember] = `<config><plate><metadata key="plater_id" value="1"/></plate></config>`
+	hist["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/><object identify_id="201" name="Waterbottle Holder.stl" skipped="false"/></plate></config>`
+	hist["Metadata/plate_1.json"] = `{"bbox_objects":[{"id":320,"name":"Waterbottle Holder.stl"}]}`
+	hist["Metadata/plate_1.gcode"] = "; OBJECT_ID: 201\n" + hist["Metadata/plate_1.gcode"]
+	req := reconstructRequest(geometry, hist)
+	req.Geometry.Selection.Objects = []int{4}
+	req.AcceptObject = false
+	plan, out, _ := ReconstructProjectWithSettings(req)
+	if out != nil || !strings.Contains(strings.Join(plan.Blockers, ";"), "print overrides cannot be verified") {
+		t.Fatalf("unrecoverable historical overrides must block: %+v", plan.Blockers)
+	}
+}
+
+func TestHistoricalSupportFilamentOverridesUseRemappedPositions(t *testing.T) {
+	for _, mapped := range []bool{false, true} {
+		for _, tc := range []struct {
+			name   string
+			global map[string]any
+			ready  bool
+		}{
+			{"different", map[string]any{"support_filament": "0", "support_interface_filament": "0"}, false},
+			{"missing", nil, false},
+			{"matching after remap", map[string]any{"support_filament": "2", "support_interface_filament": "1"}, true},
+		} {
+			name := "unmapped/"
+			if mapped {
+				name = "mapped/"
+			}
+			t.Run(name+tc.name, func(t *testing.T) {
+				geometry := twoFilamentFixture(t, false)
+				settings := geometry[ModelSettingsMember]
+				settings = strings.Replace(settings, `<object id="2">`, `<object id="2"><metadata key="support_filament" value="1"/>`, 1)
+				geometry[ModelSettingsMember] = strings.Replace(settings, `<part id="11" subtype="normal_part">`, `<part id="11" subtype="normal_part"><metadata key="support_interface_filament" value="2"/>`, 1)
+				hist := historicalSource(t, twoFilamentFixture(t, true), tc.global, nil)
+				hist[ModelSettingsMember] = `<config><plate><metadata key="plater_id" value="1"/></plate></config>`
+				if mapped {
+					hist["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/><object identify_id="201" name="Laptop Stand Base.stl"/></plate></config>`
+					hist["Metadata/plate_1.json"] = `{"bbox_objects":[{"id":320,"name":"Laptop Stand Base.stl"}]}`
+					hist["Metadata/plate_1.gcode"] = "; OBJECT_ID: 201\n" + hist["Metadata/plate_1.gcode"]
+				}
+				req := reconstructRequest(geometry, hist)
+				req.Geometry.Selection.Objects = []int{2}
+				req.AcceptObject = false
+				plan, out, err := ReconstructProjectWithSettings(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.ready {
+					if out == nil {
+						t.Fatalf("matching remapped support positions must not block: %v", plan.Blockers)
+					}
+					return
+				}
+				want := "support_filament=2, support_interface_filament=1"
+				if mapped {
+					want = "print overrides cannot be verified"
+				}
+				if out != nil || !strings.Contains(strings.Join(plan.Blockers, ";"), want) {
+					t.Fatalf("unverified support overrides must block: %v", plan.Blockers)
+				}
+				if mapped {
+					summary, _ := plan.Settings.ObjectOverrides["201"].(map[string]any)
+					overrides, _ := summary["geometry_overrides"].(map[string]string)
+					if overrides["support_filament"] != "2" || len(overrides) != 2 {
+						t.Errorf("expected both remapped support overrides in the audit: %v", summary)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestStoredGCodeTemplateEvidencePreservesEscapeMeaning(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		json string
+		used string
+		same bool
+	}{
+		{"stored literal scalar vs newline list", `"M117 \\nG28"`, `["M117 \nG28"]`, false},
+		{"stored newline scalar vs literal list", `"M117 \nG28"`, `["M117 \\nG28"]`, false},
+		{"stored literal scalar vs escaped raw literal", `"M117 \\nG28"`, `M117 \\nG28`, true},
+		{"stored newline scalar vs encoded newline list", `"M117 \nG28"`, `["M117 \nG28"]`, true},
+		{"stored backslash and newline vs escaped raw literal", `["M117 \\\nG28"]`, `M117 \\nG28`, false},
+		{"stored backslash and newline vs encoded raw newline", `["M117 \\\nG28"]`, `M117 \\\nG28`, true},
+		{"literal preserved across line ending normalization", `["M117 \\nG28\nG90"]`, `M117 \\nG28\r\nG90`, true},
+		{"template is not a boolean", `"true"`, `1`, false},
+		{"semicolon inside template is not a list separator", `"G28; note"`, `G28;note`, false},
+		{"explicit quoted template list", `["M117 \\nG28","G90"]`, `"M117 \\nG28";"G90"`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const key = "machine_start_gcode"
+			_, hist := twoPositionFilaments(t)
+			hist = historicalSource(t, hist, map[string]any{key: json.RawMessage(tc.json)}, map[string]string{key: tc.used})
+			data := testfixtures.Zip(hist)
+			archive, cfg, ev, err := inspectHistoricalSettings(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			classifyAgainstGCode(data, archive, cfg, ev)
+			if tc.same {
+				if ev.Classification != "stored_settings_confirmed_by_gcode" {
+					t.Fatalf("equivalent templates were not confirmed: %+v", ev.GCodeDeviations)
+				}
+			} else if len(ev.GCodeDeviations) != 1 || ev.GCodeDeviations[0].Key != key ||
+				ev.Classification != "stored_settings_deviate_from_gcode" {
+				t.Fatalf("different templates were not reported: %s %+v", ev.Classification, ev.GCodeDeviations)
+			}
+		})
+	}
+}
+
+func TestStoredSettingsNormalizationIsConservative(t *testing.T) {
+	if SameProcessConfigValue("machine_start_gcode", `["M117 \\nG28"]`, `["M117 \nG28"]`) {
+		t.Fatal("JSON literal backslash-n must not be confused with an encoded newline")
+	}
+	geometry, hist := twoPositionFilaments(t)
+	mergeTestSettings(t, hist, map[string]any{
+		"machine_start_gcode":              []string{"G28\nG1 X0 ; note=\"quoted\""},
+		"independent_support_layer_height": true,
+		"enable_prime_tower":               false,
+	})
+	cfg, _ := readJSONObject([]byte(hist[ProjectSettingsMember]))
+	var gcode strings.Builder
+	gcode.WriteString("; CONFIG_BLOCK_START\n")
+	for key, raw := range cfg {
+		value := configText(raw)
+		switch key {
+		case "machine_start_gcode":
+			value = `G28\nG1 X0 ; note=\"quoted\"\n`
+		case "outer_wall_speed":
+			value = "200"
+		}
+		gcode.WriteString("; " + key + " = " + value + "\n")
+	}
+	gcode.WriteString("; CONFIG_BLOCK_END\nG1 X1 E1\n")
+	hist["Metadata/plate_1.gcode"] = gcode.String()
+	plan, out, _ := ReconstructProjectWithSettings(reconstructRequest(geometry, hist))
+	if out == nil || plan.Settings.Classification != "stored_settings_confirmed_by_gcode" {
+		t.Fatalf("equivalent template serialization was rejected: %+v", plan.Settings)
+	}
+	if !strings.Contains(strings.Join(plan.Settings.GCodeNormalizations, ","), "machine_start_gcode:single_element_list_and_escaped_gcode_template") {
+		t.Errorf("normalization evidence missing: %+v", plan.Settings.GCodeNormalizations)
+	}
+	if !strings.Contains(strings.Join(plan.Settings.GCodeNormalizations, ","), "outer_wall_speed:single_element_list_and_scalar") {
+		t.Errorf("list normalization evidence missing: %+v", plan.Settings.GCodeNormalizations)
+	}
+	hist["Metadata/plate_1.gcode"] = strings.Replace(hist["Metadata/plate_1.gcode"], "; enable_prime_tower = false\n", "; enable_prime_tower = true\n", 1)
+	plan, _, _ = ReconstructProjectWithSettings(reconstructRequest(geometry, hist))
+	if !strings.Contains(strings.Join(plan.Settings.ManualChangeCandidate, ","), "enable_prime_tower") {
+		t.Errorf("real boolean deviation was normalized: %+v", plan.Settings)
 	}
 }
 

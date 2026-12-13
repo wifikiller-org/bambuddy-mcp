@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.27.2
+
+[Release notes and acceptance](docs/releases/release-0.27.2.md).
+
+- Historical reconstruction now classifies object and part entries as
+  metadata, geometry, filament assignments or print overrides, so names and
+  provenance no longer masquerade as slicer conflicts. Build-less SD G-code
+  3MFs are read-only audited through plate metadata, slice reports, plate JSON
+  and G-code `OBJECT_ID` markers. Corroborated identities can map uniquely to
+  geometry, while unavailable historical overrides stay explicit blockers.
+- Settings/G-code evidence records conservative list and G-code-template
+  serialization normalization; real boolean and process deviations remain
+  manual-change candidates, and literal backslashes are not confused with
+  newlines. Remapped support-filament overrides are checked even when
+  historical object records are missing. The MCP catalog remains at 144 tools.
+
 ## 0.27.1
 
 - When all `MCP_MAX_CONCURRENT_REQUESTS` slots are busy, a request now waits

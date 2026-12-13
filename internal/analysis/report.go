@@ -3,7 +3,6 @@ package analysis
 import (
 	"context"
 	"encoding/json"
-	"encoding/xml"
 	"fmt"
 	"io"
 	"strconv"
@@ -128,7 +127,7 @@ func Parse(data []byte) (Report, error) {
 			Filaments []Filament `xml:"filament"`
 		} `xml:"plate"`
 	}
-	if e = xml.Unmarshal(b, &doc); e != nil {
+	if e = decodeEvidenceXML(b, "config", &doc); e != nil {
 		return out, e
 	}
 	for _, m := range doc.Header {
@@ -138,9 +137,9 @@ func Parse(data []byte) (Report, error) {
 	}
 	seen := map[int]bool{}
 	for _, p := range doc.Plates {
-		m := map[string]string{}
-		for _, v := range p.Metadata {
-			m[v.Key] = v.Value
+		m, duplicates := unambiguousMetadata(p.Metadata)
+		if len(duplicates) != 0 {
+			return out, fmt.Errorf("duplicate slice_info plate metadata keys: %v", duplicates)
 		}
 		idx, e := strconv.Atoi(m["index"])
 		if e != nil || idx < 1 || seen[idx] {
