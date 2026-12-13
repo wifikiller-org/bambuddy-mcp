@@ -1,7 +1,7 @@
 package analysis
 
 import (
-	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"encoding/xml"
 	"fmt"
 	"sort"
@@ -195,8 +195,10 @@ func inspectHistoricalMetadata(data []byte, p *ProjectArchive) (ModelSettings, *
 			continue
 		}
 		var doc historicalPlateJSON
-		if readErr = json.Unmarshal(raw, &doc); readErr != nil {
+		// JSON v2 rejects duplicate property names instead of taking the last value.
+		if readErr = jsonv2.Unmarshal(raw, &doc); readErr != nil {
 			ev.Sources = append(ev.Sources, HistoricalMetadataSource{Member: name, Classification: "ambiguous", Detail: readErr.Error()})
+			ev.Ambiguous = append(ev.Ambiguous, fmt.Sprintf("%s cannot be used for runtime identity mapping: %v", name, readErr))
 			continue
 		}
 		index := historicalPlateIndex{byName: map[string][]int{}, idCounts: map[int]int{}}

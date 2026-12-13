@@ -40,8 +40,10 @@ Every source and object receives a `verified`, `derived`, `ambiguous` or
 automatically only when the historical identify ID agrees in `slice_info` and
 G-code, exactly one plate JSON object has the same name, and exactly one
 selected geometry object has that name. The matching plate JSON runtime ID
-must also be unique on its plate. Identify IDs and plate-local runtime IDs
-remain separate namespaces; neither is invented or rewritten.
+must also be unique on its plate. Duplicate JSON properties make the plate
+JSON source ambiguous and unusable for automatic mapping. Identify IDs and
+plate-local runtime IDs remain separate namespaces; neither is invented or
+rewritten.
 Missing model objects no longer make this read-only evidence unavailable.
 Object-level overrides are still unreconstructable when the historical
 `model_settings.config` has no object records.

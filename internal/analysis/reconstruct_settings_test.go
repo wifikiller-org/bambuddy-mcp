@@ -287,6 +287,45 @@ func TestHistoricalRuntimeObjectIDsAreUniquePerPlate(t *testing.T) {
 	}
 }
 
+func TestHistoricalPlateJSONRejectsDuplicateProperties(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		json string
+	}{
+		{"repeated bbox_objects", `{"bbox_objects":[{"id":320,"name":"A"},{"id":320,"name":"B"}],"bbox_objects":[{"id":320,"name":"A"}]}`},
+		{"repeated id", `{"bbox_objects":[{"id":999,"id":320,"name":"A"}]}`},
+		{"repeated name", `{"bbox_objects":[{"id":320,"name":"B","\u006eame":"A"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, hist := twoPositionFilaments(t)
+			hist["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/><object identify_id="201" name="A"/></plate></config>`
+			hist["Metadata/plate_1.gcode"] = "; OBJECT_ID: 201\n" + hist["Metadata/plate_1.gcode"]
+			const member = "Metadata/plate_1.json"
+			hist[member] = tc.json
+			model, err := ReadInspectableModelSettings(testfixtures.Zip(hist))
+			if err != nil {
+				t.Fatal(err)
+			}
+			evidence := model.HistoricalMetadata
+			if evidence == nil || len(evidence.Objects) != 1 {
+				t.Fatalf("independent G-code and slice_info evidence must remain available: %+v", evidence)
+			}
+			if mappings := deriveHistoricalObjectMappings(evidence, map[string]string{"2": "A"}, func(int) bool { return true }); len(mappings) != 0 || evidence.Objects[0].RuntimeObjectID != 0 {
+				t.Errorf("duplicate properties must not provide a runtime ID or automatic mapping: %+v, %+v", evidence.Objects, mappings)
+			}
+			for _, source := range evidence.Sources {
+				if source.Member == member {
+					if source.Classification != "ambiguous" || !strings.Contains(source.Detail, "duplicate") {
+						t.Errorf("expected a precise ambiguity report for %s: %+v", member, source)
+					}
+					return
+				}
+			}
+			t.Errorf("%s is missing from the source audit", member)
+		})
+	}
+}
+
 func TestMalformedHistoricalObjectsBlockEvenWithAcknowledgement(t *testing.T) {
 	geometry, hist := twoPositionFilaments(t)
 	hist[ModelSettingsMember] = `<config><object id="2"><metadata key="name" value="Laptop"/><metadata key="enable_support" value="1"/><metadata key="enable_support" value="0"/></object></config>`
