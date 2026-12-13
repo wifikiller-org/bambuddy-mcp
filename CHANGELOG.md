@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.27.1
+
+- When all `MCP_MAX_CONCURRENT_REQUESTS` slots are busy, a request now waits
+  up to 15 s for a free slot instead of failing at once. Short bursts, such as
+  repeated tool-list refreshes in ChatGPT followed by a prompt, no longer
+  return `429`/`RATE_LIMITED`. Sustained saturation still returns `429 busy`,
+  now with `Retry-After: 1`. Still 144 tools; no configuration changes.
+
 ## 0.27.0
 
 [Release notes and acceptance](docs/releases/release-0.27.0.md).

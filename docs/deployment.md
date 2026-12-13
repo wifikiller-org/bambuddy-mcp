@@ -219,7 +219,7 @@ tool catalog (122 tools) and permissions are unchanged.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `MCP_MAX_CONCURRENT_REQUESTS` | `2` | Simultaneous HTTP requests (1–16); excess requests get `429`. Use `4` when the tunnel (2 requests) and LAN clients share the instance, and raise `mem_limit` accordingly. |
+| `MCP_MAX_CONCURRENT_REQUESTS` | `2` | Simultaneous HTTP requests (1–16); excess requests wait up to 15 s for a slot, then get `429`. Use `4` when the tunnel (2 requests) and LAN clients share the instance, and raise `mem_limit` accordingly. |
 | `MCP_SLICE_STATE_FILE` | unset | Existing journal option. The directory must now be writable at startup. |
 
 The image provides `/state` owned by UID/GID 65532. Direct LAN access, the

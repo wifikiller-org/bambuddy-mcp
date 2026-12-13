@@ -149,6 +149,10 @@ func concurrencyLimit(raw string) (int, error) {
 	return n, nil
 }
 
+// slotWait bounds how long a request waits for a free concurrency slot. It
+// stays well below the 120 s write timeout.
+var slotWait = 15 * time.Second
+
 func protect(next http.Handler, token string) http.Handler {
 	return protectWithLimit(next, token, defaultConcurrentRequests)
 }
@@ -165,11 +169,19 @@ func protectWithLimit(next http.Handler, token string, limit int) http.Handler {
 			http.Error(w, "browser origin not allowed", http.StatusForbidden)
 			return
 		}
+		// Short bursts (e.g. a client refreshing its tool list) queue briefly
+		// instead of failing; only sustained saturation returns 429.
+		wait := time.NewTimer(slotWait)
 		select {
 		case slots <- struct{}{}:
+			wait.Stop()
 			defer func() { <-slots }()
-		default:
+		case <-wait.C:
+			w.Header().Set("Retry-After", "1")
 			http.Error(w, "busy", http.StatusTooManyRequests)
+			return
+		case <-r.Context().Done():
+			wait.Stop()
 			return
 		}
 		bodyLimit := int64(1 << 20)

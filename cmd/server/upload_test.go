@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/wifikiller-org/bambuddy-mcp/internal/bambuddy"
 	"github.com/wifikiller-org/bambuddy-mcp/internal/testfixtures"
@@ -128,10 +129,22 @@ func TestConcurrencyLimit(t *testing.T) {
 		go func() { defer done.Done(); codes <- request().Code }()
 	}
 	entered.Wait()
-	if code := request().Code; code != http.StatusTooManyRequests {
-		t.Errorf("request above limit: got %d", code)
+	prev := slotWait
+	slotWait = 20 * time.Millisecond
+	t.Cleanup(func() { slotWait = prev })
+	if w := request(); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "1" {
+		t.Errorf("request above limit: got %d, Retry-After %q", w.Code, w.Header().Get("Retry-After"))
 	}
+	// A burst request waits for a slot instead of failing immediately.
+	slotWait = 5 * time.Second
+	entered.Add(1)
+	queued := make(chan int, 1)
+	go func() { queued <- request().Code }()
+	time.Sleep(20 * time.Millisecond)
 	close(release)
+	if code := <-queued; code != 204 {
+		t.Errorf("queued request: got %d", code)
+	}
 	done.Wait()
 	close(codes)
 	for code := range codes {
