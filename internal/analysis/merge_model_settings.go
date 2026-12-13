@@ -28,7 +28,11 @@ func allPartsHaveExtruder(object *mergeElement) bool {
 		}
 		parts++
 		meta, err := child.metadata()
+		// extruder=0 inherits the object's (default) filament.
 		if err != nil || meta["extruder"] == nil {
+			return false
+		}
+		if n, err := strconv.Atoi(strings.TrimSpace(meta["extruder"].attr("value"))); err != nil || n <= 0 {
 			return false
 		}
 	}

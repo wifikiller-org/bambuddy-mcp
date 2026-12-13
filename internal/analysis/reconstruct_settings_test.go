@@ -314,9 +314,26 @@ func TestMergeUnusedDefaultFilamentWithExplicitPartExtruders(t *testing.T) {
 	if allPartsHaveExtruder(root) {
 		t.Fatal("an object without parts uses the default filament")
 	}
-	part := &mergeElement{StartElement: xml.StartElement{Name: xml.Name{Local: "part"}}, children: []*mergeElement{{StartElement: xml.StartElement{Name: xml.Name{Local: "metadata"}, Attr: []xml.Attr{{Name: xml.Name{Local: "key"}, Value: "extruder"}}}}}}
-	root.children = []*mergeElement{part}
+	part := func(value string) *mergeElement {
+		meta := &mergeElement{StartElement: xml.StartElement{Name: xml.Name{Local: "metadata"}, Attr: []xml.Attr{{Name: xml.Name{Local: "key"}, Value: "extruder"}, {Name: xml.Name{Local: "value"}, Value: value}}}}
+		return &mergeElement{StartElement: xml.StartElement{Name: xml.Name{Local: "part"}}, children: []*mergeElement{meta}}
+	}
+	root.children = []*mergeElement{part("2")}
 	if !allPartsHaveExtruder(root) {
 		t.Fatal("explicit part extruder must not use the default")
+	}
+	root.children = []*mergeElement{part("2"), part("0")}
+	if allPartsHaveExtruder(root) {
+		t.Fatal("part extruder 0 inherits the object default")
+	}
+}
+
+func TestReconstructBlocksUnreadableHistoricalRanges(t *testing.T) {
+	geometry, hist := twoPositionFilaments(t)
+	hist["Metadata/layer_config_ranges.xml"] = "<objects>" + strings.Repeat(" ", 9<<20) + "</objects>"
+	req := reconstructRequest(geometry, hist)
+	req.AcceptObject = false
+	if got := blockersOf(req); !strings.Contains(got, "present but unreadable") {
+		t.Errorf("oversized ranges member must block: %q", got)
 	}
 }

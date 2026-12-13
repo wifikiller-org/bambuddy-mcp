@@ -447,7 +447,12 @@ func historicalSidecarBlockers(req ReconstructRequest, histArchive *ProjectArchi
 			found = append(found, fmt.Sprintf("historical plate %s overrides %s=%q over the global value", id, key, value))
 		}
 	}
-	if raw, err := histArchive.Read("Metadata/layer_config_ranges.xml"); err == nil {
+	const rangesMember = "Metadata/layer_config_ranges.xml"
+	raw, err := histArchive.Read(rangesMember)
+	if err != nil && histArchive.members[rangesMember] != nil {
+		found = append(found, fmt.Sprintf("historical %s is present but unreadable (%v); its height range settings are unknown", rangesMember, err))
+	}
+	if err == nil {
 		var doc struct {
 			Objects []struct {
 				ID     string `xml:"id,attr"`
