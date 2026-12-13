@@ -5,10 +5,13 @@
 ## 0.27.1
 
 - When all `MCP_MAX_CONCURRENT_REQUESTS` slots are busy, a request now waits
-  up to 15 s for a free slot instead of failing at once. Short bursts, such as
-  repeated tool-list refreshes in ChatGPT followed by a prompt, no longer
-  return `429`/`RATE_LIMITED`. Sustained saturation still returns `429 busy`,
-  now with `Retry-After: 1`. Still 144 tools; no configuration changes.
+  up to 15 s for a free slot instead of failing at once. The waiting queue
+  holds at most the same number of requests as the execution limit; a full
+  queue or expired wait returns `429 busy` with `Retry-After: 1`.
+  Waiting POST bodies are size-limited and spooled to temporary disk within
+  that deadline, enabling HTTP/1.1 disconnect detection without buffering
+  uploads in RAM. Temporary files are removed on admission or rejection.
+  Still 144 tools; no configuration changes.
 
 ## 0.27.0
 

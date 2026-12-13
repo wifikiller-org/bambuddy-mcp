@@ -59,7 +59,7 @@ Security review of the Go server (0.17.0):
 | Proxy headers | `X-Forwarded-*` headers are not evaluated by the server. Network restrictions are enforced by the port binding and Traefik. |
 | Request size | `/mcp` and other bodies: 1 MiB. `POST /files`: 64 MiB (`413` above). Downloads: 64 MiB. |
 | Timeouts | Read header 5 s, read 120 s, write 120 s, idle 60 s. Slicing returns a job ID immediately and is polled with `get_slice_status`. A single tool call longer than about 120 s is cut off by the server. |
-| Concurrency | `MCP_MAX_CONCURRENT_REQUESTS` (default 2, range 1–16) limits simultaneous HTTP requests. Excess requests wait up to 15 s for a free slot, then return `429` with `Retry-After: 1`. The tunnel itself runs up to 2 requests, so set 4 when local clients are added. |
+| Concurrency | `MCP_MAX_CONCURRENT_REQUESTS` (default 2, range 1–16) limits simultaneous HTTP requests, plus at most the same number waiting up to 15 s for a free slot. A full queue or expired wait returns `429` with `Retry-After: 1`. The tunnel itself runs up to 2 requests, so set 4 when local clients are added. |
 | Concurrent slicing | One outstanding MCP slice job across all clients. Library writes are serialized by one lock. Failed or uncertain writes are never retried automatically. |
 | Restart persistence | With `MCP_SLICE_STATE_FILE=/state/slice-jobs.json` and a writable `/state` volume, the slice guard survives restarts. Since 0.17.0 the server refuses to start when that directory is not writable. |
 | Print control | No tool or HTTP route starts, stops, pauses, resumes, cancels or queues prints, loads/unloads filament or triggers calibration. LAN access does not change the catalog. |
@@ -103,6 +103,13 @@ volumes:
   volume is writable without manual `chown`.
 - Memory: each request slot can hold a 64 MiB transfer plus its readback.
   The memory limit is raised with the slot count.
+- Waiting bodies are spooled to private temporary files, not buffered in
+  transfer RAM. Keep the system temporary directory (or `TMPDIR`) writable
+  with up to 128 MiB of free disk per configured execution slot (waiting
+  bodies plus admitted bodies still being processed). Files are unlinked
+  when the request is admitted or rejected and closed when processing ends.
+  Body reading shares the 15 s wait deadline. Reading to EOF allows
+  `net/http` to detect HTTP/1.1 disconnects while requests remain queued.
 
 ### Who can reach port 8002
 
@@ -391,7 +398,7 @@ new file's name, folder and bytes by readback.
 | `400` | Invalid name, folder ID, digest, hash mismatch or 3MF | Fix the request; nothing was written |
 | `401` / `403` | Missing or wrong token / `Origin` header sent | Check the client configuration |
 | `413` | Body above 64 MiB | Reduce the file; nothing was written |
-| `429` | All request slots stayed busy for 15 s | Retry later; uploads were not started |
+| `429` | Waiting queue full or no slot available within 15 s (including body transfer) | Retry later; no upstream upload was started |
 | `502` | BamBuddy rejected the request, name collision, or readback unconfirmed | Read the message. If it says "inspect … before retrying", check the library with `list_files` first. Never repeat the upload automatically. |
 
 ### Workflow
@@ -478,7 +485,7 @@ and `docker logs --tail 50 bambuddy-tunnel`.
 | `401` in the desktop app only | Token from shell environment not visible to GUI app; use the helper |
 | `403 browser origin not allowed` | Client sends `Origin`; not supported |
 | `403` from Traefik | Source not in `ipAllowList` (check WireGuard range) |
-| `429 busy` | All `MCP_MAX_CONCURRENT_REQUESTS` slots stayed in use for 15 s |
+| `429 busy` | Waiting queue full or no slot available within 15 s (including body transfer) |
 | Container restarts with "slice state directory is not writable" | `/state` volume not writable by UID 65532 |
 | Tool call ends after ~120 s | Server write timeout; use asynchronous tools and polling |
 
