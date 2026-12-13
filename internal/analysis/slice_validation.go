@@ -491,6 +491,13 @@ func configText(raw json.RawMessage) string {
 	return string(raw)
 }
 
+func evidenceConfigText(key string, raw json.RawMessage) string {
+	if strings.HasSuffix(key, "_gcode") {
+		return string(raw) // Keep the JSON layer so a literal backslash is decoded only once.
+	}
+	return configText(raw)
+}
+
 // SameConfigValue compares Bambu config values, tolerating quoting, percentage units and single-element lists.
 func SameConfigValue(a, b string) bool {
 	return sameConfigValue(a, b, false)
@@ -503,6 +510,9 @@ func SameProcessConfigValue(key, a, b string) bool {
 }
 
 func sameEvidenceConfigValue(key, a, b string) (bool, string) {
+	if strings.HasSuffix(key, "_gcode") {
+		return sameGCodeTemplateValue(a, b)
+	}
 	if sameConfigValue(a, b, processRules[key].unit == "%") {
 		xa, aList := configValueList(a)
 		yb, bList := configValueList(b)
@@ -515,48 +525,64 @@ func sameEvidenceConfigValue(key, a, b string) (bool, string) {
 		}
 		return true, ""
 	}
-	if strings.HasSuffix(key, "_gcode") {
-		a, aList := singleJSONTemplateElement(a)
-		b, bList := singleJSONTemplateElement(b)
-		if normalizeGCodeTemplate(a) == normalizeGCodeTemplate(b) {
-			if aList != bList {
-				return true, "single_element_list_and_escaped_gcode_template"
-			}
-			return true, "escaped_newlines_in_gcode_template"
-		}
-	}
 	return false, ""
 }
 
-func singleJSONTemplateElement(value string) (string, bool) {
-	var list []json.RawMessage
-	trimmed := strings.TrimSpace(value)
-	if strings.HasPrefix(trimmed, "[") && json.Unmarshal([]byte(trimmed), &list) == nil && len(list) == 1 {
-		return string(list[0]), true
+func sameGCodeTemplateValue(a, b string) (bool, string) {
+	x, aList := gcodeTemplateValues(a)
+	y, bList := gcodeTemplateValues(b)
+	switch {
+	case x == nil || y == nil || !slices.Equal(x, y):
+		return false, ""
+	case a == b:
+		return true, ""
+	case aList != bList:
+		return true, "single_element_list_and_escaped_gcode_template"
+	case aList && strings.HasPrefix(strings.TrimSpace(a), "[") != strings.HasPrefix(strings.TrimSpace(b), "["):
+		return true, "json_array_and_delimited_list"
+	default:
+		return true, "escaped_newlines_in_gcode_template"
 	}
-	return value, false
 }
+
+func gcodeTemplateValues(value string) ([]string, bool) {
+	trimmed := strings.TrimSpace(value)
+	if entries, list := configValueList(trimmed); list {
+		values := make([]string, len(entries))
+		for i, entry := range entries {
+			decoded, ok := decodeJSONTemplate(entry)
+			if !ok {
+				if strings.HasPrefix(trimmed, "[") && json.Valid([]byte(trimmed)) {
+					return nil, true
+				}
+				// Raw commands can contain commas or semicolons. Only a
+				// delimited list of quoted strings is unambiguous here.
+				return []string{normalizeGCodeTemplate(gcodeTemplateEscapes.Replace(value))}, false
+			}
+			values[i] = normalizeGCodeTemplate(decoded)
+		}
+		return values, true
+	}
+	if decoded, ok := decodeJSONTemplate(trimmed); ok {
+		return []string{normalizeGCodeTemplate(decoded)}, false
+	}
+	return []string{normalizeGCodeTemplate(gcodeTemplateEscapes.Replace(value))}, false
+}
+
+func decodeJSONTemplate(value string) (string, bool) {
+	var decoded string
+	if !strings.HasPrefix(value, `"`) || json.Unmarshal([]byte(value), &decoded) != nil {
+		return "", false
+	}
+	return decoded, true
+}
+
+// Replace consumes each escape once, including an escaped literal backslash.
+var gcodeTemplateEscapes = strings.NewReplacer(`\\`, `\`, `\n`, "\n", `\r`, "\r", `\"`, `"`)
+var gcodeTemplateLineEndings = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 
 func normalizeGCodeTemplate(value string) string {
-	trimmed := strings.TrimSpace(value)
-	var decoded string
-	if json.Unmarshal([]byte(trimmed), &decoded) == nil {
-		return finishGCodeTemplateNormalization(decoded)
-	}
-	if len(trimmed) >= 2 && strings.HasPrefix(trimmed, `"`) && strings.HasSuffix(trimmed, `"`) {
-		trimmed = trimmed[1 : len(trimmed)-1]
-	}
-	trimmed = strings.ReplaceAll(trimmed, `\r\n`, "\n")
-	trimmed = strings.ReplaceAll(trimmed, `\n`, "\n")
-	trimmed = strings.ReplaceAll(trimmed, `\r`, "\n")
-	trimmed = strings.ReplaceAll(trimmed, `\"`, `"`)
-	return finishGCodeTemplateNormalization(trimmed)
-}
-
-func finishGCodeTemplateNormalization(value string) string {
-	trimmed := value
-	trimmed = strings.ReplaceAll(trimmed, "\r\n", "\n")
-	return strings.TrimRight(trimmed, " \t\r\n")
+	return strings.TrimRight(gcodeTemplateLineEndings.Replace(value), " \t\n")
 }
 
 func sameConfigValue(a, b string, percentage bool) bool {

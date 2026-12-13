@@ -179,8 +179,7 @@ func classifyAgainstGCode(data []byte, p *ProjectArchive, cfg map[string]json.Ra
 			if !ok {
 				continue
 			}
-			stored := configText(raw)
-			equal, normalization := sameEvidenceConfigValue(key, stored, used)
+			equal, normalization := sameEvidenceConfigValue(key, evidenceConfigText(key, raw), used)
 			if equal {
 				if normalization != "" {
 					ev.GCodeNormalizations = append(ev.GCodeNormalizations, key+":"+normalization)
@@ -188,7 +187,7 @@ func classifyAgainstGCode(data []byte, p *ProjectArchive, cfg map[string]json.Ra
 				confirms[key]++
 				continue
 			}
-			deviating[key] = SettingDelta{Key: key, Historical: stored, Other: used}
+			deviating[key] = SettingDelta{Key: key, Historical: configText(raw), Other: used}
 		}
 	}
 	for key := range cfg {
@@ -265,8 +264,10 @@ func classifyModelSetting(key string, known map[string]json.RawMessage) (string,
 		return "metadata", "identity or provenance attribute; preserved but not a slicer override"
 	case modelGeometryKeys[key]:
 		return "geometry", "transform or source-placement attribute; preserved but not a slicer override"
+	case key == "extruder":
+		return "filament_assignment", "index-dependent model filament reference; audited and remapped"
 	case filamentReferenceKeys[key]:
-		return "filament_assignment", "index-dependent filament reference; audited and remapped"
+		return "slicer_override", "support filament selection; audited as a print override and remapped"
 	case IsProcessSetting(key) || IsFilamentSetting(key) || known[key] != nil:
 		return "slicer_override", "known project setting recorded at object or part scope"
 	default:
@@ -326,19 +327,6 @@ func toHistoricalNamespace(entries map[string]string, mapping []int) map[string]
 	return out
 }
 
-func splitFilamentAssignments(entries map[string]string) (map[string]string, map[string]string) {
-	assignments, overrides := map[string]string{}, map[string]string{}
-	for key, value := range entries {
-		name := key[strings.LastIndex(key, "/")+1:]
-		if filamentReferenceKeys[name] {
-			assignments[key] = value
-		} else {
-			overrides[key] = value
-		}
-	}
-	return assignments, overrides
-}
-
 // plateBlockers audits plate-scoped settings of the selected geometry plates,
 // which the merge pipeline retains and which take precedence over the global
 // historical value.
@@ -361,7 +349,7 @@ func plateBlockers(src mergeSource, hist map[string]json.RawMessage, accept bool
 					continue
 				}
 			}
-			if hist[global] != nil && SameProcessConfigValue(global, configText(hist[global]), value) {
+			if hist[global] != nil && SameProcessConfigValue(global, evidenceConfigText(global, hist[global]), value) {
 				continue
 			}
 			msg := fmt.Sprintf("geometry plate %d sets %s=%q, which overrides the historical %s; the historical plate correspondence cannot be established", plate.ID, key, value, global)
@@ -474,17 +462,19 @@ func objectMappingBlockers(req ReconstructRequest, src mergeSource, histArchive 
 		}
 		geomEntries := toHistoricalNamespace(geomOv[fmt.Sprint(g)], mapping)
 		if !histOK && len(geomEntries) > 0 {
-			assignments, printOverrides := splitFilamentAssignments(geomEntries)
-			entry["geometry_filament_assignments"] = assignments
+			assignments := map[string]string{}
 			conflictingOverrides, matchingOverrides := map[string]string{}, map[string]string{}
-			for key, value := range printOverrides {
+			for key, value := range geomEntries {
 				name := key[strings.LastIndex(key, "/")+1:]
-				if hist[name] != nil && SameProcessConfigValue(name, configText(hist[name]), value) {
+				if name == "extruder" {
+					assignments[key] = value
+				} else if hist[name] != nil && SameProcessConfigValue(name, evidenceConfigText(name, hist[name]), value) {
 					matchingOverrides[key] = value
 				} else {
 					conflictingOverrides[key] = value
 				}
 			}
+			entry["geometry_filament_assignments"] = assignments
 			if len(matchingOverrides) > 0 {
 				entry["geometry_overrides_matching_historical_global"] = matchingOverrides
 			}
@@ -524,9 +514,11 @@ func objectMappingBlockers(req ReconstructRequest, src mergeSource, histArchive 
 			continue
 		}
 		keys := make([]string, 0)
-		for key, value := range geomOv[gid] {
+		for key, value := range toHistoricalNamespace(geomOv[gid], mapping) {
 			name := key[strings.LastIndex(key, "/")+1:]
-			if filamentReferenceKeys[name] || hist[name] == nil || SameProcessConfigValue(name, configText(hist[name]), value) {
+			global := hist[name]
+			if name == "extruder" || (global == nil && !filamentReferenceKeys[name]) ||
+				(global != nil && SameProcessConfigValue(name, evidenceConfigText(name, global), value)) {
 				continue
 			}
 			keys = append(keys, name+"="+value)
@@ -574,7 +566,7 @@ func historicalSidecarBlockers(req ReconstructRequest, histArchive *ProjectArchi
 					continue
 				}
 			}
-			if hist[global] != nil && SameProcessConfigValue(global, configText(hist[global]), value) {
+			if hist[global] != nil && SameProcessConfigValue(global, evidenceConfigText(global, hist[global]), value) {
 				continue
 			}
 			found = append(found, fmt.Sprintf("historical plate %s overrides %s=%q over the global value", id, key, value))

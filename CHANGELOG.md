@@ -14,7 +14,9 @@
   geometry, while unavailable historical overrides stay explicit blockers.
 - Settings/G-code evidence records conservative list and G-code-template
   serialization normalization; real boolean and process deviations remain
-  manual-change candidates. The MCP catalog remains at 144 tools.
+  manual-change candidates, and literal backslashes are not confused with
+  newlines. Remapped support-filament overrides are checked even when
+  historical object records are missing. The MCP catalog remains at 144 tools.
 
 ## 0.27.1
 

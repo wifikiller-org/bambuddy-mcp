@@ -48,8 +48,10 @@ Object-level overrides are still unreconstructable when the historical
 Stored settings and G-code CONFIG_BLOCK values are normalized only for
 documented serializations: a single-element array versus its scalar, a JSON
 array versus an equivalent delimiter-separated list, and escaped newlines in
-keys ending in `_gcode`. `serialization_normalizations` records the key and
-rule. Boolean or process values such as `enable_prime_tower` and
+keys ending in `_gcode`. Template escapes are decoded once: a literal
+backslash followed by `n` is not a newline, and delimiters in raw commands
+do not make them lists. `serialization_normalizations` records the key
+and rule. Boolean or process values such as `enable_prime_tower` and
 `independent_support_layer_height` are not normalized beyond their established
 typed comparison.
 
@@ -64,6 +66,10 @@ typed comparison.
   Explicit mappings remain authoritative. Safe automatic mapping uses the
   corroborating evidence above; a name or numeric ID alone is never sufficient,
   and ambiguous or unknown pairs block.
+  When historical object records are unavailable, scoped `support_filament`
+  and `support_interface_filament` are print overrides: their remapped values
+  must match the historical globals to pass without acknowledgement. This does
+  not apply to the model's `extruder` assignment.
 - Model object and part entries are classified as metadata, geometry,
   filament assignments, slicer overrides or unknown. `name`, source provenance
   and transform metadata are preserved but do not cause override conflicts.

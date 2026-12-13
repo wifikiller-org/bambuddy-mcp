@@ -280,6 +280,105 @@ func TestHistoricalObjectPrintOverridesRemainUnverifiable(t *testing.T) {
 	}
 }
 
+func TestHistoricalSupportFilamentOverridesUseRemappedPositions(t *testing.T) {
+	for _, mapped := range []bool{false, true} {
+		for _, tc := range []struct {
+			name   string
+			global map[string]any
+			ready  bool
+		}{
+			{"different", map[string]any{"support_filament": "0", "support_interface_filament": "0"}, false},
+			{"missing", nil, false},
+			{"matching after remap", map[string]any{"support_filament": "2", "support_interface_filament": "1"}, true},
+		} {
+			name := "unmapped/"
+			if mapped {
+				name = "mapped/"
+			}
+			t.Run(name+tc.name, func(t *testing.T) {
+				geometry := twoFilamentFixture(t, false)
+				settings := geometry[ModelSettingsMember]
+				settings = strings.Replace(settings, `<object id="2">`, `<object id="2"><metadata key="support_filament" value="1"/>`, 1)
+				geometry[ModelSettingsMember] = strings.Replace(settings, `<part id="11" subtype="normal_part">`, `<part id="11" subtype="normal_part"><metadata key="support_interface_filament" value="2"/>`, 1)
+				hist := historicalSource(t, twoFilamentFixture(t, true), tc.global, nil)
+				hist[ModelSettingsMember] = `<config><plate><metadata key="plater_id" value="1"/></plate></config>`
+				if mapped {
+					hist["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/><object identify_id="201" name="Laptop Stand Base.stl"/></plate></config>`
+					hist["Metadata/plate_1.json"] = `{"bbox_objects":[{"id":320,"name":"Laptop Stand Base.stl"}]}`
+					hist["Metadata/plate_1.gcode"] = "; OBJECT_ID: 201\n" + hist["Metadata/plate_1.gcode"]
+				}
+				req := reconstructRequest(geometry, hist)
+				req.Geometry.Selection.Objects = []int{2}
+				req.AcceptObject = false
+				plan, out, err := ReconstructProjectWithSettings(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.ready {
+					if out == nil {
+						t.Fatalf("matching remapped support positions must not block: %v", plan.Blockers)
+					}
+					return
+				}
+				want := "support_filament=2, support_interface_filament=1"
+				if mapped {
+					want = "print overrides cannot be verified"
+				}
+				if out != nil || !strings.Contains(strings.Join(plan.Blockers, ";"), want) {
+					t.Fatalf("unverified support overrides must block: %v", plan.Blockers)
+				}
+				if mapped {
+					summary, _ := plan.Settings.ObjectOverrides["201"].(map[string]any)
+					overrides, _ := summary["geometry_overrides"].(map[string]string)
+					if overrides["support_filament"] != "2" || len(overrides) != 2 {
+						t.Errorf("expected both remapped support overrides in the audit: %v", summary)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestStoredGCodeTemplateEvidencePreservesEscapeMeaning(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		json string
+		used string
+		same bool
+	}{
+		{"stored literal scalar vs newline list", `"M117 \\nG28"`, `["M117 \nG28"]`, false},
+		{"stored newline scalar vs literal list", `"M117 \nG28"`, `["M117 \\nG28"]`, false},
+		{"stored literal scalar vs escaped raw literal", `"M117 \\nG28"`, `M117 \\nG28`, true},
+		{"stored newline scalar vs encoded newline list", `"M117 \nG28"`, `["M117 \nG28"]`, true},
+		{"stored backslash and newline vs escaped raw literal", `["M117 \\\nG28"]`, `M117 \\nG28`, false},
+		{"stored backslash and newline vs encoded raw newline", `["M117 \\\nG28"]`, `M117 \\\nG28`, true},
+		{"literal preserved across line ending normalization", `["M117 \\nG28\nG90"]`, `M117 \\nG28\r\nG90`, true},
+		{"template is not a boolean", `"true"`, `1`, false},
+		{"semicolon inside template is not a list separator", `"G28; note"`, `G28;note`, false},
+		{"explicit quoted template list", `["M117 \\nG28","G90"]`, `"M117 \\nG28";"G90"`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const key = "machine_start_gcode"
+			_, hist := twoPositionFilaments(t)
+			hist = historicalSource(t, hist, map[string]any{key: json.RawMessage(tc.json)}, map[string]string{key: tc.used})
+			data := testfixtures.Zip(hist)
+			archive, cfg, ev, err := inspectHistoricalSettings(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			classifyAgainstGCode(data, archive, cfg, ev)
+			if tc.same {
+				if ev.Classification != "stored_settings_confirmed_by_gcode" {
+					t.Fatalf("equivalent templates were not confirmed: %+v", ev.GCodeDeviations)
+				}
+			} else if len(ev.GCodeDeviations) != 1 || ev.GCodeDeviations[0].Key != key ||
+				ev.Classification != "stored_settings_deviate_from_gcode" {
+				t.Fatalf("different templates were not reported: %s %+v", ev.Classification, ev.GCodeDeviations)
+			}
+		})
+	}
+}
+
 func TestStoredSettingsNormalizationIsConservative(t *testing.T) {
 	if SameProcessConfigValue("machine_start_gcode", `["M117 \\nG28"]`, `["M117 \nG28"]`) {
 		t.Fatal("JSON literal backslash-n must not be confused with an encoded newline")

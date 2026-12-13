@@ -15,9 +15,13 @@ model build.
   `OBJECT_ID` markers and `plate_<n>.json`. A unique, corroborated mapping can
   be derived; names or IDs alone are never mapped implicitly.
 - Conservative list and G-code-template serialization equivalence is reported.
+  A literal backslash followed by `n` stays distinct from a newline.
   Real process/boolean deviations, including
   `independent_support_layer_height` and `enable_prime_tower`, remain visible
   deviations.
+- Object and part support-filament selections are checked after remapping;
+  without historical object records, they must match the historical globals
+  to pass without acknowledgement.
 - Unnamed vendor metadata nodes are preserved by merge without relaxing the
   duplicate-key checks for referenced metadata.
 
