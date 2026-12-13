@@ -275,18 +275,18 @@ func BuildMergedProject(inputs []MergeInput, assignments []MergePlateAssignment,
 	if len(plan.Conflicts) > 0 {
 		return blocked(fmt.Errorf("embedded project settings are incompatible"))
 	}
-	return composeVerifiedMerge(plan, sources, targets, occupancy, cfg)
+	return composeVerifiedMerge(plan, sources, targets, occupancy, cfg, false)
 }
 
 // composeVerifiedMerge builds and verifies the result package; it is shared by
-// merges and reconstructions so both apply identical layout and slice checks.
-func composeVerifiedMerge(plan *MergePlan, sources []mergeSource, targets map[int]MergePlate, occupancy map[int]int, cfg map[string]json.RawMessage) (*MergePlan, []byte, error) {
+// merges and reconstructions, with a reconstruction-only lower Z check.
+func composeVerifiedMerge(plan *MergePlan, sources []mergeSource, targets map[int]MergePlate, occupancy map[int]int, cfg map[string]json.RawMessage, reconstruct bool) (*MergePlan, []byte, error) {
 	blocked := func(err error) (*MergePlan, []byte, error) {
 		plan.Blocker = err.Error()
 		return plan, nil, nil
 	}
 	bed, ok := rectangularBed(cfg["printable_area"])
-	_, heightKnown := positiveConfigNumber(cfg["printable_height"])
+	height, heightKnown := positiveConfigNumber(cfg["printable_height"])
 	if !ok || !heightKnown {
 		return blocked(fmt.Errorf("merge requires a supported rectangular printable area and known build height"))
 	}
@@ -317,9 +317,15 @@ func composeVerifiedMerge(plan *MergePlan, sources []mergeSource, targets map[in
 		return blocked(err)
 	}
 	plan.Geometry = &geometry
+	if reconstruct {
+		if err := checkReconstructionBuildZ(data, expectation, height, geometry.Checks); err != nil {
+			return blocked(err)
+		}
+	}
 	for _, in := range geometry.Checks {
 		if in.PlateXY == "outside" || in.BuildZ == "outside" || in.Exclusions == "possible_conflict" {
-			return blocked(fmt.Errorf("result object %d instance %d fails bounds or exclusion checks", in.ObjectID, in.InstanceID))
+			return blocked(fmt.Errorf("result object %d instance %d fails bounds or exclusion checks (XY: %s, Z: %s, exclusions: %s)",
+				in.ObjectID, in.InstanceID, in.PlateXY, in.BuildZ, in.Exclusions))
 		}
 	}
 	for _, pair := range geometry.Nearby {

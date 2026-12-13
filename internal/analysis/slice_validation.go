@@ -479,6 +479,32 @@ func GCodeConfigBlock(gcode []byte) map[string]string {
 	return nil
 }
 
+// Unlike the comparison reader, this requires exactly one complete block
+// and exposes repeated assignments so callers can reject ambiguous evidence.
+func visitGCodeConfigValues(gcode []byte, target string, visit func(string)) bool {
+	starts, ends := 0, 0
+	complete := false
+	for line := range bytes.SplitSeq(gcode, []byte{'\n'}) {
+		text := strings.TrimSpace(string(line))
+		switch text {
+		case "; CONFIG_BLOCK_START":
+			starts++
+		case "; CONFIG_BLOCK_END":
+			ends++
+			complete = starts == 1 && ends == 1
+		default:
+			if starts <= ends || !strings.HasPrefix(text, "; ") {
+				continue
+			}
+			key, value, ok := strings.Cut(text[2:], "=")
+			if ok && strings.TrimSpace(key) == target {
+				visit(strings.TrimSpace(value))
+			}
+		}
+	}
+	return complete && starts == 1 && ends == 1
+}
+
 func configText(raw json.RawMessage) string {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {

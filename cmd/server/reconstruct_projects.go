@@ -12,7 +12,7 @@ import (
 
 type reconstructInput struct {
 	Geometry      mergeProjectSource              `json:"geometry_source" jsonschema:"Editable 3MF that is authoritative for meshes, paint, instances, modifiers and sidecars"`
-	Settings      SourceRef                       `json:"settings_source" jsonschema:"Historical G-code 3MF or print archive whose stored global settings are taken verbatim"`
+	Settings      SourceRef                       `json:"settings_source" jsonschema:"Historical G-code 3MF or print archive supplying stored global settings and supported unanimous G-code overrides"`
 	Filaments     []int                           `json:"filament_mapping,omitempty" jsonschema:"Per geometry filament position the historical filament position (0 = unused); required unless full profiles match uniquely"`
 	Objects       []analysis.ObjectMapping        `json:"object_mapping,omitempty" jsonschema:"Explicit historical identify/object ID to geometry object pairs; automatic mapping requires corroborated slice_info, G-code and plate JSON evidence plus one unique selected geometry name"`
 	AcceptObjects bool                            `json:"accept_untransferred_object_overrides,omitempty" jsonschema:"Acknowledge that historical object-level overrides are not transferred"`
@@ -107,7 +107,7 @@ func plateGCode(ctx context.Context, c *bambuddy.Client, ref SourceRef, plate in
 }
 
 func registerReconstructProjects(s *mcp.Server, c *bambuddy.Client) {
-	registerProjectTool(s, "preview_reconstruct_3mf_project", "Read-only preview of reconstructing an editable Bambu Studio project from an editable geometry source and a historical G-code 3MF settings source. Settings are taken verbatim; geometry, paint and sidecars are preserved. Reports settings evidence, filament and object mappings, blockers, hashes, slice preflight and destination. Never slices or writes.", true, false, func(ctx context.Context, in reconstructInput) (any, error) {
+	registerProjectTool(s, "preview_reconstruct_3mf_project", "Read-only preview of reconstructing an editable Bambu Studio project from geometry and historical settings. Preserves geometry, paint and sidecars; reports stored settings and supported unanimous G-code overrides separately. Reports mappings, blockers, hashes, slice preflight and destination. Never slices or writes.", true, false, func(ctx context.Context, in reconstructInput) (any, error) {
 		plan, _, _, err := planReconstruct(ctx, c, in, nil)
 		return plan, err
 	})

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.27.3
+
+[Release notes and deployment](docs/releases/release-0.27.3.md).
+
+- Historical reconstruction preserves intentionally submerged geometry and
+  distinguishes printable parts from support blockers and other modifiers
+  during the lower-Z check. Other geometry and write guards are unchanged.
+- Reconstruction can use a unanimous historical G-code
+  `independent_support_layer_height` value when it differs from the stored
+  setting. It makes no other G-code-derived changes.
+
 ## 0.27.2
 
 [Release notes and acceptance](docs/releases/release-0.27.2.md).

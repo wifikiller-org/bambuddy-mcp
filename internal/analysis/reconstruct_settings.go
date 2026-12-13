@@ -49,6 +49,7 @@ type SettingsEvidence struct {
 	GCodePlates           []int                        `json:"gcode_plates"`
 	GCodeProven           int                          `json:"stored_keys_confirmed_by_gcode"`
 	GCodeDeviations       []SettingDelta               `json:"stored_keys_differing_from_gcode"`
+	AppliedGCodeSettings  []SettingDelta               `json:"applied_gcode_settings,omitempty"`
 	GCodeNormalizations   []string                     `json:"serialization_normalizations,omitempty"`
 	NotInGCode            int                          `json:"stored_keys_absent_from_gcode"`
 	GeometryOnlyKeys      []string                     `json:"keys_only_in_geometry_source_left_to_slicer_defaults"`
@@ -148,22 +149,47 @@ func inspectHistoricalSettings(data []byte) (*ProjectArchive, map[string]json.Ra
 	return p, cfg, ev, nil
 }
 
-func classifyAgainstGCode(data []byte, p *ProjectArchive, cfg map[string]json.RawMessage, ev *SettingsEvidence) {
+const independentSupportHeight = "independent_support_layer_height"
+
+func classifyAgainstGCode(data []byte, p *ProjectArchive, cfg map[string]json.RawMessage, ev *SettingsEvidence) (json.RawMessage, error) {
 	ev.GCodePlates = gcodePlateNumbers(p)
 	if len(ev.GCodePlates) == 0 {
 		ev.NotReconstructable = append(ev.NotReconstructable, "no embedded G-code: stored settings cannot be confirmed as the settings actually used for the print")
 		ev.Classification = "stored_settings_only"
-		return
+		return nil, nil
 	}
 	// A key is confirmed only when every embedded plate G-code records it with
 	// the stored value; an unreadable plate or a missing value never confirms.
 	confirms := map[string]int{}
 	deviating := map[string]SettingDelta{}
+	stored, typed := supportHeightBool(configText(cfg[independentSupportHeight]))
+	agree := 0
 	for _, plate := range ev.GCodePlates {
 		gcode, err := PlateGcode(data, plate)
 		if err != nil {
 			ev.NotReconstructable = append(ev.NotReconstructable, fmt.Sprintf("plate %d G-code unreadable: %v", plate, err))
 			continue
+		}
+		if typed {
+			// The generic comparison is evidence only (it can report a
+			// last-seen value). A write requires one complete, unambiguous block.
+			occurrences := 0
+			var differentValue string
+			complete := visitGCodeConfigValues(gcode, independentSupportHeight, func(value string) {
+				occurrences++
+				recorded, ok := supportHeightBool(value)
+				if ok && recorded != stored {
+					differentValue = value
+				}
+			})
+			if differentValue != "" {
+				if complete && occurrences == 1 {
+					agree++
+				}
+				deviating[independentSupportHeight] = SettingDelta{
+					Key: independentSupportHeight, Historical: configText(cfg[independentSupportHeight]), Other: differentValue,
+				}
+			}
 		}
 		block := GCodeConfigBlock(gcode)
 		if len(block) == 0 {
@@ -203,7 +229,9 @@ func classifyAgainstGCode(data []byte, p *ProjectArchive, cfg map[string]json.Ra
 	}
 	for _, d := range deviating {
 		ev.GCodeDeviations = append(ev.GCodeDeviations, d)
-		ev.ManualChangeCandidate = append(ev.ManualChangeCandidate, d.Key)
+		if d.Key != independentSupportHeight || agree != len(ev.GCodePlates) {
+			ev.ManualChangeCandidate = append(ev.ManualChangeCandidate, d.Key)
+		}
 	}
 	sort.Slice(ev.GCodeDeviations, func(i, j int) bool { return ev.GCodeDeviations[i].Key < ev.GCodeDeviations[j].Key })
 	sort.Strings(ev.GCodeNormalizations)
@@ -224,6 +252,38 @@ func classifyAgainstGCode(data []byte, p *ProjectArchive, cfg map[string]json.Ra
 		ev.Classification = "stored_settings_confirmed_by_gcode"
 	}
 	ev.NotReconstructable = append(ev.NotReconstructable, "manual changes made on the printer or after slicing, calibration state and the exact slicer version cannot be recovered from a 3MF")
+	if agree == len(ev.GCodePlates) {
+		raw := cfg[independentSupportHeight]
+		value := "0"
+		if !stored {
+			value = "1"
+		}
+		switch strings.TrimSpace(string(raw))[0] {
+		case '"':
+			raw = json.RawMessage(strconv.Quote(value))
+		case 't', 'f':
+			raw = json.RawMessage(strconv.FormatBool(!stored))
+		default:
+			raw = json.RawMessage(value)
+		}
+		ev.AppliedGCodeSettings = []SettingDelta{{Key: independentSupportHeight, Historical: configText(cfg[independentSupportHeight]), Other: configText(raw)}}
+		return raw, nil
+	}
+	if deviating[independentSupportHeight].Key != "" {
+		return nil, fmt.Errorf("%s differs from stored settings but is not a supported, unanimous boolean in all historical G-code plates", independentSupportHeight)
+	}
+	return nil, nil
+}
+
+func supportHeightBool(value string) (bool, bool) {
+	switch value {
+	case "1", "true":
+		return true, true
+	case "0", "false":
+		return false, true
+	default:
+		return false, false
+	}
 }
 
 func archiveObjectModel(p *ProjectArchive) (ModelSettings, error) {
@@ -680,7 +740,7 @@ func filamentMapping(geom, hist map[string]json.RawMessage, requested []int, ev 
 func ReconstructProjectWithSettings(req ReconstructRequest) (*ReconstructPlan, []byte, error) {
 	plan := &ReconstructPlan{Blockers: []string{}, Warnings: []string{
 		"Package and layout preflight do not prove equal toolpaths; compare a re-slice with the historical G-code.",
-		"Historical settings are the stored project settings; manual changes made after slicing cannot be recovered.",
+		"Stored historical project settings are the baseline; supported unanimous G-code overrides are reported separately.",
 	}, Filaments: []FilamentMapEntry{}}
 	merge := &MergePlan{Sources: make([]MergeSourcePlan, 1), SlicePreflight: "not_run", Warnings: []string{}}
 	plan.Merge = merge
@@ -713,7 +773,10 @@ func ReconstructProjectWithSettings(req ReconstructRequest) (*ReconstructPlan, [
 		ev.NotReconstructable = append(ev.NotReconstructable, "ambiguous historical identity evidence: "+message)
 	}
 	ev.NotReconstructable = append(ev.NotReconstructable, historicalMetadata.NotReconstructable...)
-	classifyAgainstGCode(req.Settings, histArchive, hist, ev)
+	supportHeight, err := classifyAgainstGCode(req.Settings, histArchive, hist, ev)
+	if err != nil {
+		return fail("%v", err)
+	}
 	geom := src.cfg
 	for _, key := range mergeKeys([]map[string]json.RawMessage{hist, geom}) {
 		switch {
@@ -741,15 +804,18 @@ func ReconstructProjectWithSettings(req ReconstructRequest) (*ReconstructPlan, [
 		plan.Blockers = append(plan.Blockers, blockers...)
 		return plan, nil, nil
 	}
-	blockers = objectMappingBlockers(req, src, histArchive, historicalModel, historicalMetadata, plan, hist, mapping)
-	blockers = append(blockers, plateBlockers(src, hist, req.AcceptObject, plan)...)
-	if len(blockers) > 0 {
-		plan.Blockers = append(plan.Blockers, blockers...)
-		return plan, nil, nil
-	}
 	cfg := make(map[string]json.RawMessage, len(hist))
 	for k, v := range hist {
 		cfg[k] = v
+	}
+	if supportHeight != nil {
+		cfg[independentSupportHeight] = supportHeight
+	}
+	blockers = objectMappingBlockers(req, src, histArchive, historicalModel, historicalMetadata, plan, cfg, mapping)
+	blockers = append(blockers, plateBlockers(src, cfg, req.AcceptObject, plan)...)
+	if len(blockers) > 0 {
+		plan.Blockers = append(plan.Blockers, blockers...)
+		return plan, nil, nil
 	}
 	for key := range placementKeys {
 		if geom[key] != nil {
@@ -772,7 +838,7 @@ func ReconstructProjectWithSettings(req ReconstructRequest) (*ReconstructPlan, [
 	merge.Sources[0].Filaments = mapping[1:]
 	merge.Sources[0].FilamentCompatibility = "explicit_historical_mapping"
 	merge.IdenticalSettings = nil
-	out, data, err := composeVerifiedMerge(merge, sources, targets, occupancy, cfg)
+	out, data, err := composeVerifiedMerge(merge, sources, targets, occupancy, cfg, true)
 	plan.Merge = out
 	if err != nil {
 		return nil, nil, err

@@ -1,12 +1,84 @@
 package analysis
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
 	"sort"
 	"strings"
 )
+
+// Only the lower Z rule may change. The aggregate bounds still govern the
+// upper limit, XY, exclusions and overlap coverage.
+func checkReconstructionBuildZ(data []byte, project *SliceExpectation, height float64, checks []InstanceGeometryCheck) error {
+	parts := make(map[int]map[int]string, len(project.Model.Objects))
+	for _, obj := range project.Model.Objects {
+		id, err := parseCanonicalInt(obj.ID, 1)
+		if err != nil {
+			return err
+		}
+		parts[id] = make(map[int]string, len(obj.Parts))
+		for _, p := range obj.Parts {
+			partID, err := parseCanonicalInt(p.ID, 1)
+			if err != nil {
+				return err
+			}
+			parts[id][partID] = p.Subtype
+		}
+	}
+	return walkGeometryParts(context.Background(), data, true, func(in expandedInstance) error {
+		if in.item.NotPrintable {
+			return nil
+		}
+		check := &checks[in.index]
+		if check.ObjectID != in.item.ID || check.InstanceID != in.ordinal {
+			return fmt.Errorf("cannot resolve part bounds for build item %d", in.index+1)
+		}
+		subtypes := parts[in.item.ID]
+		normals, sunk, unknown := 0, false, false
+		state := "inside"
+		for _, part := range in.parts {
+			switch subtypes[part.id] {
+			case "normal_part":
+				normals++
+				if part.max < part.min {
+					state = "empty_printable_part"
+				} else if part.max <= layoutEpsilon && state != "empty_printable_part" {
+					state = "printable_part_not_above_plate"
+				}
+				sunk = sunk || part.min < -layoutEpsilon
+			case "modifier_part", "negative_part", "support_blocker", "support_enforcer":
+				check.ModifierBelowPlate = check.ModifierBelowPlate || part.min < -layoutEpsilon
+			default:
+				unknown = true
+			}
+		}
+		if state == "inside" {
+			switch {
+			case unknown:
+				check.PrintableZ = "unknown_part_subtype"
+				return nil // Never relax the original bounds check without a resolved subtype.
+			case normals == 0:
+				state = "no_printable_parts"
+			case sunk:
+				state = "partially_below_plate"
+			}
+		}
+		check.PrintableZ = state
+		switch state {
+		case "inside", "partially_below_plate":
+			bounds := project.Layout.Instances[in.index].Bounds
+			if bounds.Max.Z <= height+layoutEpsilon &&
+				(bounds.Min.Z >= -layoutEpsilon || sunk || check.ModifierBelowPlate) {
+				check.BuildZ = state
+			}
+		default:
+			check.BuildZ = "outside"
+		}
+		return nil
+	})
+}
 
 // MaxSource3MF bounds sliced inputs, which can be larger than editable
 // projects because they carry G-code.
