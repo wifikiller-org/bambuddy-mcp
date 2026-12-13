@@ -98,34 +98,66 @@ func SlicedObjectLabels(data []byte) (map[int][]SlicedObject, error) {
 	if err != nil {
 		return nil, err
 	}
-	var doc struct {
-		Plates []struct {
-			Metadata []Metadata     `xml:"metadata"`
-			Objects  []SlicedObject `xml:"object"`
-		} `xml:"plate"`
-	}
-	if err = xml.Unmarshal(raw, &doc); err != nil {
+	root, err := mergeXML(raw, 3, func(_ []*mergeElement, e xml.StartElement, _, _ int) error {
+		return validateUniqueXMLAttributes(e)
+	})
+	if err != nil {
 		return nil, err
+	}
+	if root.Name.Local != "config" {
+		return nil, fmt.Errorf("invalid slice_info root <%s>", root.Name.Local)
 	}
 	out := map[int][]SlicedObject{}
 	seenPlates := map[int]bool{}
-	for _, plate := range doc.Plates {
-		settings, duplicates := unambiguousMetadata(plate.Metadata)
-		for _, key := range duplicates {
-			if key == "index" {
-				return nil, fmt.Errorf("duplicate slice_info plate index metadata")
+	for _, plate := range root.children {
+		if plate.Name != (xml.Name{Space: root.Name.Space, Local: "plate"}) {
+			continue
+		}
+		var indexValue string
+		var hasIndex bool
+		var objects []SlicedObject
+		for _, child := range plate.children {
+			if child.Name.Space != root.Name.Space {
+				continue
+			}
+			switch child.Name.Local {
+			case "metadata":
+				if child.attr("key") != "index" {
+					continue
+				}
+				if hasIndex {
+					return nil, fmt.Errorf("duplicate slice_info plate index metadata")
+				}
+				indexValue, hasIndex = child.attr("value"), true
+			case "object":
+				id := child.attr("identify_id")
+				if _, err := parseCanonicalInt(id, 1); err != nil {
+					return nil, fmt.Errorf("invalid slice_info identify_id %q", id)
+				}
+				var skipped bool
+				if value := child.attr("skipped"); value != "" {
+					parsed, err := strconv.ParseBool(strings.TrimSpace(value))
+					if err != nil {
+						return nil, fmt.Errorf("slice_info object %s has invalid skipped value %q", id, value)
+					}
+					skipped = parsed
+				}
+				objects = append(objects, SlicedObject{IdentifyID: id, Name: child.attr("name"), Skipped: skipped})
 			}
 		}
-		index, err := strconv.Atoi(settings["index"])
+		index, err := parseCanonicalInt(indexValue, 1)
 		if err != nil {
+			if len(objects) != 0 {
+				return nil, fmt.Errorf("invalid slice_info plate index %q on a plate with object labels", indexValue)
+			}
 			continue
 		}
 		if seenPlates[index] {
 			return nil, fmt.Errorf("duplicate slice_info plate index %d", index)
 		}
 		seenPlates[index] = true
-		if len(plate.Objects) > 0 {
-			out[index] = plate.Objects
+		if len(objects) > 0 {
+			out[index] = objects
 		}
 	}
 	return out, nil

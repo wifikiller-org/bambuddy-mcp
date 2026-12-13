@@ -217,6 +217,61 @@ func TestHistoricalDuplicatePlateIndexIsRejected(t *testing.T) {
 	}
 }
 
+func TestHistoricalUntrustworthySliceInfoCannotMap(t *testing.T) {
+	const matching = `<plate><metadata key="index" value="1"/><object identify_id="201" name="A"/></plate>`
+	for _, tc := range []struct {
+		name   string
+		plates string
+		err    string
+	}{
+		{"duplicate object attributes", `<plate><metadata key="index" value="1"/><object identify_id="999" identify_id="201" name="B" name="A"/></plate>`, `duplicate XML attribute`},
+		{"duplicate plate index attributes", `<plate><metadata key="index" value="2" value="1"/><object identify_id="201" name="A"/></plate>`, `duplicate XML attribute`},
+		{"unindexed object-bearing plate", `<plate><object identify_id="201" name="B"/></plate>` + matching, `invalid slice_info plate index`},
+		{"malformed index", `<plate><metadata key="index" value="bad"/><object identify_id="201" name="B"/></plate>` + matching, `invalid slice_info plate index`},
+		{"nonpositive index", `<plate><metadata key="index" value="0"/><object identify_id="201" name="B"/></plate>` + matching, `invalid slice_info plate index`},
+		{"noncanonical identify ID", `<plate><metadata key="index" value="2"/><object identify_id="0201" name="B"/></plate>` + matching, `invalid slice_info identify_id`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, hist := twoPositionFilaments(t)
+			const member = "Metadata/slice_info.config"
+			hist[member] = `<config>` + tc.plates + `</config>`
+			hist["Metadata/plate_1.gcode"] = "; OBJECT_ID: 201\n" + hist["Metadata/plate_1.gcode"]
+			hist["Metadata/plate_1.json"] = `{"bbox_objects":[{"id":320,"name":"A"}]}`
+			data := testfixtures.Zip(hist)
+			if labels, err := SlicedObjectLabels(data); labels != nil || err == nil || !strings.Contains(err.Error(), tc.err) {
+				t.Errorf("expected a precise error and no partial labels, got %v, %v", labels, err)
+			}
+			model, err := ReadInspectableModelSettings(data)
+			if err != nil || model.HistoricalMetadata == nil {
+				t.Fatalf("historical inspection unavailable: %+v, %v", model.HistoricalMetadata, err)
+			}
+			evidence := model.HistoricalMetadata
+			if mappings := deriveHistoricalObjectMappings(evidence, map[string]string{"2": "A"}, func(int) bool { return true }); len(mappings) != 0 {
+				t.Errorf("untrustworthy label evidence allowed an automatic mapping: %+v", mappings)
+			}
+			for _, source := range evidence.Sources {
+				if source.Member == member {
+					if source.Classification != "not_reconstructable" || !strings.Contains(source.Detail, tc.err) {
+						t.Errorf("expected an unavailable source with the parsing error: %+v", source)
+					}
+					return
+				}
+			}
+			t.Errorf("%s is missing from the source audit", member)
+		})
+	}
+}
+
+func TestSlicedObjectLabelsIgnoresUnindexedEmptyPlateAndExtensionAttributes(t *testing.T) {
+	data := testfixtures.Zip(map[string]string{
+		"Metadata/slice_info.config": `<config xmlns:vendor="urn:vendor"><plate/><plate><metadata key="index" value="1" vendor:value="2"/><object identify_id="201" name="A" vendor:name="B" skipped="true"/></plate></config>`,
+	})
+	labels, err := SlicedObjectLabels(data)
+	if err != nil || len(labels) != 1 || len(labels[1]) != 1 || labels[1][0] != (SlicedObject{IdentifyID: "201", Name: "A", Skipped: true}) {
+		t.Fatalf("expected the unqualified label from plate 1: %v, %v", labels, err)
+	}
+}
+
 func TestHistoricalDuplicatePlateMetadataBlocksWithoutAcknowledgement(t *testing.T) {
 	geometry := twoFilamentFixture(t, false)
 	hist := historicalSource(t, twoFilamentFixture(t, true), map[string]any{"curr_bed_type": "Textured PEI Plate"}, nil)

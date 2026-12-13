@@ -39,8 +39,11 @@ Every source and object receives a `verified`, `derived`, `ambiguous` or
 `not_reconstructable` classification. A geometry mapping may be derived
 automatically only when the historical identify ID agrees in `slice_info` and
 G-code, exactly one plate JSON object has the same name, and exactly one
-selected geometry object has that name. The matching plate JSON runtime ID
-must also be unique on its plate. Duplicate JSON properties make the plate
+selected geometry object has that name. Slice-info with duplicate XML
+attributes, invalid identify IDs or invalid indices on plates with object
+labels is unavailable for mapping; no partial labels are used.
+The matching plate JSON runtime ID must also be unique on its plate.
+Duplicate JSON properties make the plate
 JSON source ambiguous and unusable for automatic mapping. Identify IDs and
 plate-local runtime IDs remain separate namespaces; neither is invented or
 rewritten.

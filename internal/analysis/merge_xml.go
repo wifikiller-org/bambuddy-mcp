@@ -78,6 +78,17 @@ func mergeXML(raw []byte, levels int, visit func([]*mergeElement, xml.StartEleme
 	return root, nil
 }
 
+func validateUniqueXMLAttributes(e xml.StartElement) error {
+	seen := make(map[xml.Name]bool, len(e.Attr))
+	for _, a := range e.Attr {
+		if seen[a.Name] {
+			return fmt.Errorf("duplicate XML attribute %q on <%s>", a.Name.Local, e.Name.Local)
+		}
+		seen[a.Name] = true
+	}
+	return nil
+}
+
 func xmlValue(raw []byte, start, end int, key, value string) (layoutEdit, error) {
 	a, b, err := layoutAttributeRange(raw[start:end], key)
 	if err != nil || a < 0 {
