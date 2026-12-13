@@ -130,7 +130,12 @@ func CompareGCode(ctx context.Context, historical, candidate []byte) GCodeCompar
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	diffs, missing := 0, 0
+	diffs, missing, extra := 0, 0, 0
+	for k := range cc {
+		if _, present := hc[k]; !present && !configKeysNotCompared[k] {
+			extra++
+		}
+	}
 	for _, k := range keys {
 		if configKeysNotCompared[k] {
 			continue
@@ -145,7 +150,11 @@ func CompareGCode(ctx context.Context, historical, candidate []byte) GCodeCompar
 		}
 	}
 	if verifiable {
-		ok("settings", fmt.Sprint(len(keys)), fmt.Sprint(len(keys)-diffs-missing), fmt.Sprintf("%d compared equal, %d differ, %d absent in candidate", len(keys)-diffs-missing, diffs, missing))
+		ok("settings", fmt.Sprint(len(keys)), fmt.Sprint(len(keys)-diffs-missing), fmt.Sprintf("%d compared equal, %d differ, %d absent in candidate, %d only in candidate", len(keys)-diffs-missing, diffs, missing, extra))
+		if missing+extra > 0 {
+			verifiable = false
+			out.Limitations = append(out.Limitations, fmt.Sprintf("settings evidence is incomplete (%d absent in candidate, %d only in candidate)", missing, extra))
+		}
 	}
 	hr, _, herr := ParseLayers(ctx, historical, 0)
 	cr, _, cerr := ParseLayers(ctx, candidate, 0)
@@ -215,12 +224,12 @@ func CompareGCode(ctx context.Context, historical, candidate []byte) GCodeCompar
 	switch {
 	case len(out.Deviations) > 0:
 		out.Classification = GCodeDeviating
-	case bytes.Equal(normaliseGCode(historical), normaliseGCode(candidate)):
+	case verifiable && bytes.Equal(normaliseGCode(historical), normaliseGCode(candidate)):
 		out.Classification = GCodeSemantic
 		ok("normalised_commands", "", "", "executable commands and structural markers identical after normalisation")
 	default:
 		out.Classification = GCodeUnverifiable
-		out.Limitations = append(out.Limitations, "settings and aggregate toolpath statistics agree, but executable commands differ; identical toolpaths are not proven")
+		out.Limitations = append(out.Limitations, "settings evidence is incomplete or executable commands differ; identical toolpaths are not proven")
 	}
 	return out
 }

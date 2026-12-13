@@ -51,3 +51,10 @@ commands, or unparseable). Estimated time and filament are informational.
 Extending merge compatibility to object/plate-level process overrides is not
 implemented: such conflicts stay merge blockers. Re-slicing equivalence against
 real historical prints was not validated here.
+
+## Review hardening
+
+- G-code comparison is `semantically_equivalent` only when every compared setting is present on both sides; absent or candidate-only settings yield `not_fully_verifiable`.
+- A setting counts as confirmed by G-code only if every embedded plate records it with the stored value.
+- Object/part overrides are inventoried beyond the editing allowlist, geometry-only overrides on mapped objects block, and geometry filament references are compared after remapping.
+- Plate-scoped settings of selected geometry plates (e.g. `bed_type`) that differ from the historical config block unless `accept_untransferred_object_overrides` is set.

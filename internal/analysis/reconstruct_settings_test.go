@@ -224,3 +224,35 @@ func TestCompareGCodeClassifications(t *testing.T) {
 		t.Error("normalisation rules missing from result")
 	}
 }
+
+func TestCompareGCodeIncompleteSettingsEvidenceIsNotEquivalent(t *testing.T) {
+	ctx := context.Background()
+	base := []byte(gcodeBase)
+	missing := []byte(strings.Replace(gcodeBase, "; outer_wall_speed = 200\n", "", 1))
+	if got := CompareGCode(ctx, base, missing); got.Classification != GCodeUnverifiable {
+		t.Errorf("missing candidate setting: %+v", got.Classification)
+	}
+	extra := []byte(strings.Replace(gcodeBase, "; CONFIG_BLOCK_END", "; new_setting = 1\n; CONFIG_BLOCK_END", 1))
+	if got := CompareGCode(ctx, base, extra); got.Classification != GCodeUnverifiable {
+		t.Errorf("candidate-only setting: %+v", got.Classification)
+	}
+}
+
+func TestReconstructPlateCoverageAndObjectAudit(t *testing.T) {
+	geometry, hist := twoPositionFilaments(t)
+	// A second plate without CONFIG_BLOCK must not leave keys confirmed.
+	hist["Metadata/plate_2.gcode"] = "G1 X1 E1\n"
+	plan, out, _ := ReconstructProjectWithSettings(reconstructRequest(geometry, hist))
+	if out == nil || plan.Settings.Classification == "stored_settings_confirmed_by_gcode" || plan.Settings.GCodeProven != 0 {
+		t.Fatalf("unverified plate must prevent confirmation: %+v", plan.Settings)
+	}
+	// Geometry-only object override against an empty historical set blocks.
+	geometry, hist = twoPositionFilaments(t)
+	geometry[ModelSettingsMember] = strings.Replace(geometry[ModelSettingsMember], `<metadata key="extruder" value="1"/>`, `<metadata key="extruder" value="1"/><metadata key="sparse_infill_density" value="35%"/>`, 1)
+	hist[ModelSettingsMember] = strings.Replace(geometry[ModelSettingsMember], `<metadata key="sparse_infill_density" value="35%"/>`, "", 1)
+	req := reconstructRequest(geometry, hist)
+	req.Objects = []ObjectMapping{{2, 2}}
+	if plan, out, _ = ReconstructProjectWithSettings(req); out != nil || !strings.Contains(strings.Join(plan.Blockers, ";"), "overrides differ") {
+		t.Fatalf("geometry-only overrides must block: %+v", plan.Blockers)
+	}
+}
