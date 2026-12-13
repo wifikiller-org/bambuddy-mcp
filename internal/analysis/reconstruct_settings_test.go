@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -295,6 +296,87 @@ func TestHistoricalDuplicatePlateMetadataBlocksWithoutAcknowledgement(t *testing
 	plan, out, err = ReconstructProjectWithSettings(req)
 	if err != nil || out == nil || !strings.Contains(strings.Join(plan.Warnings, ";"), diagnostic) {
 		t.Fatalf("acknowledgement must retain the ambiguity warning: %v, %v, %v", plan.Warnings, plan.Blockers, err)
+	}
+}
+
+func TestHistoricalModelXMLAttributesCannotHideOverrides(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		evidence    string
+		want        string
+		inspectErr  bool
+		withObjects bool
+	}{
+		{"duplicate plate value", `<metadata key="bed_type" value="Cool Plate" value="Textured PEI Plate"/>`, "duplicate XML attribute", true, false},
+		{"duplicate instance value with model objects", `<model_instance><metadata key="identify_id" value="201" value="202"/></model_instance>`, "duplicate XML attribute", true, true},
+		{"qualified value with no canonical value", `<metadata key="bed_type" vendor:value="Textured PEI Plate"/>`, "lacks an unqualified value attribute", true, false},
+		{"empty namespace binding cannot make a qualified value canonical", `<metadata xmlns:vendor="" key="bed_type" vendor:value="Textured PEI Plate"/>`, "empty binding", true, false},
+		{"qualified attribute and element cannot shadow a real override", `<metadata key="bed_type" value="Cool Plate" vendor:value="Textured PEI Plate"/><vendor:metadata key="bed_type" value="Textured PEI Plate"/>`, `overrides bed_type="Cool Plate"`, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			geometry := twoFilamentFixture(t, false)
+			hist := historicalSource(t, twoFilamentFixture(t, true), map[string]any{"curr_bed_type": "Textured PEI Plate"}, nil)
+			objects := ""
+			if tc.withObjects {
+				objects = `<object id="2"><metadata key="name" value="Laptop Stand Base.stl"/></object>`
+			}
+			hist[ModelSettingsMember] = `<config xmlns:vendor="urn:vendor">` + objects + `<plate><metadata key="plater_id" value="1"/>` + tc.evidence + `</plate></config>`
+			req := reconstructRequest(geometry, hist)
+			req.Geometry.Selection.Objects = []int{2}
+			req.AcceptObject = false
+			model, err := ReadInspectableModelSettings(req.Settings)
+			if tc.inspectErr {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("malformed XML must fail inspection with %q, got %v", tc.want, err)
+				}
+				req.AcceptObject = true // An acknowledgement cannot make malformed XML authoritative.
+			} else if err != nil || len(model.Plates) != 1 || model.Plates[0].Settings["bed_type"] != "Cool Plate" {
+				t.Errorf("inspection must retain the unqualified override: %+v, %v", model.Plates, err)
+			}
+			plan, out, err := ReconstructProjectWithSettings(req)
+			if err != nil || out != nil || !strings.Contains(strings.Join(plan.Blockers, ";"), tc.want) {
+				t.Errorf("expected no result and blocker %q, got %v, %v", tc.want, plan.Blockers, err)
+			}
+		})
+	}
+}
+
+func TestProjectModelXMLReadersIgnoreConflictingExtensionAttributes(t *testing.T) {
+	members := twoFilamentFixture(t, false)
+	raw := strings.NewReplacer(
+		`<config>`, `<config xmlns:vendor="urn:vendor">`,
+		`<object id="2">`, `<object id="2" vendor:id="98">`,
+		`key="plater_id" value="1"`, `key="plater_id" value="1" vendor:value="99"`,
+		`key="identify_id" value="101"`, `key="identify_id" value="101" vendor:value="999"`,
+	).Replace(members[ModelSettingsMember])
+	members[ModelSettingsMember] = raw
+	data := testfixtures.Zip(members)
+	model, err := ReadModelSettings(data)
+	if err != nil || len(model.Objects) == 0 || model.Objects[0].ID != "2" {
+		t.Fatalf("model reader did not preserve the object ID: %+v, %v", model.Objects, err)
+	}
+	archive, err := readArchive(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout, err := InspectProjectInstances(data, archive)
+	if err != nil || len(layout.Plates) == 0 || layout.Plates[0].ID != 1 {
+		t.Errorf("layout reader did not preserve the plate ID: %+v, %v", layout.Plates, err)
+	}
+	if id, err := maxIdentifyID([]byte(raw)); err != nil || id != 104 {
+		t.Errorf("identify ID high-water mark should be 104, got %d, %v", id, err)
+	}
+}
+
+func TestSliceReportUsesCanonicalXMLAttributes(t *testing.T) {
+	const member = "Metadata/slice_info.config"
+	const base = `<config xmlns:vendor="urn:vendor"><plate><metadata key="index" value="1" %s/><metadata key="prediction" value="123"/></plate></config>`
+	report, err := Parse(testfixtures.Zip(map[string]string{member: fmt.Sprintf(base, `vendor:value="9"`)}))
+	if err != nil || len(report.Plates) != 1 || report.Plates[0].Index != 1 || report.Seconds != 123 {
+		t.Fatalf("report must use the unqualified index: %+v, %v", report, err)
+	}
+	if _, err := Parse(testfixtures.Zip(map[string]string{member: fmt.Sprintf(base, `value="9"`)})); err == nil || !strings.Contains(err.Error(), "duplicate XML attribute") {
+		t.Errorf("report must reject repeated attributes: %v", err)
 	}
 }
 

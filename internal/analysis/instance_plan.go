@@ -324,7 +324,7 @@ func maxIdentifyID(raw []byte) (int, error) {
 	var doc struct {
 		Plates []ModelPlate `xml:"plate"`
 	}
-	if err := xml.Unmarshal(raw, &doc); err != nil {
+	if err := decodeEvidenceXML(raw, "config", &doc); err != nil {
 		return 0, err
 	}
 	top := 0

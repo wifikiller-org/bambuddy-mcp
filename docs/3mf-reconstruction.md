@@ -39,9 +39,11 @@ Every source and object receives a `verified`, `derived`, `ambiguous` or
 `not_reconstructable` classification. A geometry mapping may be derived
 automatically only when the historical identify ID agrees in `slice_info` and
 G-code, exactly one plate JSON object has the same name, and exactly one
-selected geometry object has that name. Slice-info with duplicate XML
-attributes, invalid identify IDs or invalid indices on plates with object
-labels is unavailable for mapping; no partial labels are used.
+selected geometry object has that name. The model settings and slice-info
+readers reject duplicate XML attributes and ignore namespace extensions
+instead of letting them replace Bambu metadata. Slice-info with invalid
+identify IDs or invalid indices on plates with object labels is unavailable
+for mapping; no partial labels are used.
 The matching plate JSON runtime ID must also be unique on its plate.
 Duplicate JSON properties make the plate
 JSON source ambiguous and unusable for automatic mapping. Identify IDs and
@@ -78,6 +80,7 @@ typed comparison.
   not apply to the model's `extruder` assignment.
 - Duplicate historical plate or instance metadata is reported, not flattened
   into a last-wins value. It blocks reconstruction unless acknowledged.
+  Malformed `model_settings.config` XML cannot be bypassed by acknowledgement.
 - Model object and part entries are classified as metadata, geometry,
   filament assignments, slicer overrides or unknown. `name`, source provenance
   and transform metadata are preserved but do not cause override conflicts.

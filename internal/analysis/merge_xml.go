@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -81,12 +82,99 @@ func mergeXML(raw []byte, levels int, visit func([]*mergeElement, xml.StartEleme
 func validateUniqueXMLAttributes(e xml.StartElement) error {
 	seen := make(map[xml.Name]bool, len(e.Attr))
 	for _, a := range e.Attr {
+		if a.Name.Space == "xmlns" && a.Value == "" {
+			return fmt.Errorf("XML namespace prefix %q has an empty binding on <%s>", a.Name.Local, e.Name.Local)
+		}
 		if seen[a.Name] {
 			return fmt.Errorf("duplicate XML attribute %q on <%s>", a.Name.Local, e.Name.Local)
 		}
 		seen[a.Name] = true
 	}
 	return nil
+}
+
+// Decode Bambu metadata without letting encoding/xml match namespaced
+// extensions by local name alone.
+func decodeEvidenceXML(raw []byte, root string, out any) error {
+	tokens := &evidenceXMLTokens{decoder: xml.NewDecoder(bytes.NewReader(raw)), root: root}
+	d := xml.NewTokenDecoder(tokens)
+	if err := d.Decode(out); err != nil {
+		return err
+	}
+	for {
+		if _, err := d.Token(); err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
+}
+
+type evidenceXMLTokens struct {
+	decoder             *xml.Decoder
+	root                string
+	depth, foreignDepth int
+	seenRoot            bool
+}
+
+func (r *evidenceXMLTokens) Token() (xml.Token, error) {
+	for {
+		token, err := r.decoder.Token()
+		if err != nil {
+			return nil, err
+		}
+		switch e := token.(type) {
+		case xml.StartElement:
+			if r.depth == 0 {
+				if r.seenRoot || e.Name != (xml.Name{Local: r.root}) {
+					return nil, fmt.Errorf("expected a single unqualified <%s> XML root, found %+v", r.root, e.Name)
+				}
+				r.seenRoot = true
+			}
+			if r.depth >= 64 {
+				return nil, fmt.Errorf("XML nesting limit exceeded")
+			}
+			if err := validateUniqueXMLAttributes(e); err != nil {
+				return nil, err
+			}
+			r.depth++
+			if r.foreignDepth == 0 && e.Name.Space != "" {
+				r.foreignDepth = r.depth
+			}
+			if r.foreignDepth == 0 {
+				hasQualifiedValue := e.Name.Local == "metadata" && slices.ContainsFunc(e.Attr, func(a xml.Attr) bool {
+					return a.Name.Local == "value" && a.Name.Space != "" && a.Name.Space != "xmlns"
+				})
+				e.Attr = slices.DeleteFunc(e.Attr, func(a xml.Attr) bool {
+					return a.Name.Space != "" || a.Name.Local == "xmlns"
+				})
+				if hasQualifiedValue && attribute(e, "key") != "" &&
+					!slices.ContainsFunc(e.Attr, func(a xml.Attr) bool { return a.Name.Local == "value" }) {
+					return nil, fmt.Errorf("XML metadata %q lacks an unqualified value attribute", attribute(e, "key"))
+				}
+				return e, nil
+			}
+		case xml.EndElement:
+			depth := r.depth
+			r.depth--
+			if r.foreignDepth == 0 {
+				return e, nil
+			}
+			if r.foreignDepth == depth {
+				r.foreignDepth = 0
+			}
+		case xml.Directive:
+			return nil, fmt.Errorf("XML directives are unsupported")
+		default:
+			if text, ok := token.(xml.CharData); ok && r.depth == 0 && len(bytes.TrimSpace(text)) != 0 {
+				return nil, fmt.Errorf("text outside XML root")
+			}
+			if r.foreignDepth == 0 {
+				return token, nil
+			}
+		}
+	}
 }
 
 func xmlValue(raw []byte, start, end int, key, value string) (layoutEdit, error) {

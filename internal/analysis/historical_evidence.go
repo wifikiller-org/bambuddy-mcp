@@ -2,7 +2,7 @@ package analysis
 
 import (
 	jsonv2 "encoding/json/v2"
-	"encoding/xml"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -35,6 +35,7 @@ type HistoricalMetadataEvidence struct {
 	Ambiguous               []string                   `json:"ambiguous,omitempty"`
 	NotReconstructable      []string                   `json:"not_reconstructable,omitempty"`
 	plateMetadataIssues     []string
+	modelSettingsError      error
 }
 
 type historicalPlateObject struct {
@@ -58,42 +59,10 @@ func readHistoricalModelSettings(p *ProjectArchive) (ModelSettings, bool, error)
 	if err != nil {
 		return ModelSettings{}, false, err
 	}
-	model, err := ParseModelSettings(raw)
-	if err == nil {
-		return model, true, nil
-	}
-	// Historical G-code exports can retain valid plate metadata while omitting
-	// every <object>. Parse that evidence without pretending that a build
-	// structure or object override exists.
-	model = ModelSettings{}
-	if err = xml.Unmarshal(raw, &model); err != nil {
-		return model, false, err
-	}
-	if len(model.Objects) > 0 {
-		return model, false, fmt.Errorf("model settings contain object records but failed strict parsing")
-	}
-	return model, false, nil
-}
-
-func auditHistoricalPlateMetadata(model *ModelSettings) []string {
-	var issues []string
-	for i := range model.Plates {
-		plate := &model.Plates[i]
-		settings, duplicates := unambiguousMetadata(plate.Metadata)
-		plate.Settings = settings
-		for _, key := range duplicates {
-			issues = append(issues, fmt.Sprintf("historical %s plate record %d has ambiguous duplicate metadata key %q", ModelSettingsMember, i+1, key))
-		}
-		for j := range plate.Instances {
-			instance := &plate.Instances[j]
-			settings, duplicates := unambiguousMetadata(instance.Metadata)
-			instance.Settings = settings
-			for _, key := range duplicates {
-				issues = append(issues, fmt.Sprintf("historical %s plate record %d instance record %d has ambiguous duplicate metadata key %q", ModelSettingsMember, i+1, j+1, key))
-			}
-		}
-	}
-	return issues
+	// Historical exports may legitimately omit all object records; this does
+	// not relax the validation of the XML or the records they do contain.
+	model, err := parseModelSettings(raw)
+	return model, err == nil && len(model.Objects) != 0, err
 }
 
 // ReadInspectableModelSettings keeps the strict model reader for editing and
@@ -108,10 +77,10 @@ func ReadInspectableModelSettings(data []byte) (ModelSettings, error) {
 	if archiveErr != nil {
 		return model, archiveErr
 	}
-	model, evidence := inspectHistoricalMetadata(data, p)
-	if len(model.Objects) > 0 && !evidence.ModelSettingsHasObjects {
+	if p.members[ModelSettingsMember] != nil && !errors.Is(err, errNoModelObjects) {
 		return model, err
 	}
+	model, evidence := inspectHistoricalMetadata(data, p)
 	model.HistoricalMetadata = evidence
 	model.ResolutionState = "historical_metadata_evidence_only; standard model build and effective object/part slicer values are unavailable"
 	model.ConfigurationWarnings = append(model.ConfigurationWarnings, evidence.NotReconstructable...)
@@ -157,7 +126,7 @@ func inspectHistoricalMetadata(data []byte, p *ProjectArchive) (ModelSettings, *
 		issue := fmt.Sprintf("%s cannot be parsed: %v", ModelSettingsMember, err)
 		ev.NotReconstructable = append(ev.NotReconstructable, issue)
 		if p.members[ModelSettingsMember] != nil {
-			ev.plateMetadataIssues = append(ev.plateMetadataIssues, issue)
+			ev.modelSettingsError = err
 		}
 	} else {
 		detail := "valid plate metadata"
@@ -167,7 +136,7 @@ func inspectHistoricalMetadata(data []byte, p *ProjectArchive) (ModelSettings, *
 		} else {
 			detail = fmt.Sprintf("%d plate records, but no historical object records", len(model.Plates))
 		}
-		ev.plateMetadataIssues = auditHistoricalPlateMetadata(&model)
+		ev.plateMetadataIssues = auditModelPlateMetadata(&model)
 		if len(ev.plateMetadataIssues) > 0 {
 			classification = "ambiguous"
 			detail += "; repeated plate or instance metadata keys"

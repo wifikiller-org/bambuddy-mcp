@@ -2,7 +2,6 @@ package analysis
 
 import (
 	"encoding/json"
-	"encoding/xml"
 	"fmt"
 	"maps"
 	"math"
@@ -249,7 +248,7 @@ func ApplyModelSettingChanges(raw []byte, project map[string]json.RawMessage, ch
 		seen[identity] = true
 		if change.Key == "extruder" && t.PartID != "" && !change.Remove {
 			var model ModelSettings
-			if err := xml.Unmarshal(raw, &model); err != nil {
+			if err := decodeEvidenceXML(raw, "config", &model); err != nil {
 				return nil, nil, err
 			}
 			for _, object := range model.Objects {

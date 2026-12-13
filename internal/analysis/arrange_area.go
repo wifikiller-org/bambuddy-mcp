@@ -2,7 +2,6 @@ package analysis
 
 import (
 	"encoding/json"
-	"encoding/xml"
 	"fmt"
 	"math"
 	"strconv"
@@ -305,15 +304,11 @@ func readModelSettingsArchive(archive *ProjectArchive) (map[string]ModelObject, 
 	if err != nil {
 		return nil, err
 	}
-	var doc ModelSettings
-	if err := xml.Unmarshal(raw, &doc); err != nil {
+	doc, err := parseModelSettings(raw)
+	if err != nil {
 		return nil, err
 	}
 	for _, o := range doc.Objects {
-		o.Settings = metadataMap(o.Metadata)
-		for i := range o.Parts {
-			o.Parts[i].Settings = metadataMap(o.Parts[i].Metadata)
-		}
 		out[o.ID] = o
 	}
 	return out, nil

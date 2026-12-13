@@ -516,6 +516,9 @@ func scanSelectionSettings(raw []byte) (map[string]xmlSpan, []settingsPlate, []s
 			if len(stack) >= 64 {
 				return nil, nil, nil, fmt.Errorf("model settings nesting limit exceeded")
 			}
+			if err := validateUniqueXMLAttributes(e); err != nil {
+				return nil, nil, nil, err
+			}
 			stack = append(stack, element{start: start, openEnd: end, StartElement: e, values: map[string]string{}, spans: map[string]xmlSpan{}})
 			if len(stack) == 2 && e.Name == (xml.Name{Local: "plate"}) {
 				plates = append(plates, settingsPlate{element: xmlSpan{start, 0}})

@@ -16,6 +16,9 @@ model build.
   be derived; names or IDs alone are never mapped implicitly. Repeated
   plate-local runtime IDs are ambiguous, and duplicate historical plate
   settings require explicit acknowledgement instead of taking the last value.
+- XML evidence rejects duplicate attributes and does not let namespaced
+  extensions overwrite Bambu fields. Malformed model settings block
+  reconstruction rather than falling back to permissive parsing.
 - Conservative list and G-code-template serialization equivalence is reported.
   A literal backslash followed by `n` stays distinct from a newline.
   Real process/boolean deviations, including

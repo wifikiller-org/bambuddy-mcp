@@ -3,7 +3,6 @@ package analysis
 import (
 	"archive/zip"
 	"encoding/json"
-	"encoding/xml"
 	"fmt"
 	"sort"
 	"strconv"
@@ -227,13 +226,12 @@ func classifyAgainstGCode(data []byte, p *ProjectArchive, cfg map[string]json.Ra
 	ev.NotReconstructable = append(ev.NotReconstructable, "manual changes made on the printer or after slicing, calibration state and the exact slicer version cannot be recovered from a 3MF")
 }
 
-func archiveObjectModel(p *ProjectArchive) (ModelSettings, bool) {
+func archiveObjectModel(p *ProjectArchive) (ModelSettings, error) {
 	raw, err := p.Read(ModelSettingsMember)
 	if err != nil {
-		return ModelSettings{}, false
+		return ModelSettings{}, err
 	}
-	model, err := ParseModelSettings(raw)
-	return model, err == nil
+	return ParseModelSettings(raw)
 }
 
 func sameOverrides(a, b map[string]string) bool {
@@ -364,22 +362,22 @@ func plateBlockers(src mergeSource, hist map[string]json.RawMessage, accept bool
 }
 
 func objectMappingBlockers(req ReconstructRequest, src mergeSource, histArchive *ProjectArchive, histModel ModelSettings, histMeta *HistoricalMetadataEvidence, plan *ReconstructPlan, hist map[string]json.RawMessage, mapping []int) []string {
-	geomModel, geomOK := archiveObjectModel(src.archive)
+	if histMeta.modelSettingsError != nil {
+		return []string{fmt.Sprintf("historical %s failed strict parsing; overrides cannot be audited safely: %v", ModelSettingsMember, histMeta.modelSettingsError)}
+	}
+	geomModel, err := archiveObjectModel(src.archive)
+	if err != nil {
+		return []string{fmt.Sprintf("geometry %s cannot be audited safely: %v", ModelSettingsMember, err)}
+	}
 	histOv := map[string]map[string]string{}
 	histOK := histMeta.ModelSettingsHasObjects && len(histModel.Objects) > 0
 	var blockers []string
-	if len(histModel.Objects) > 0 && !histMeta.ModelSettingsHasObjects {
-		blockers = append(blockers, "historical model_settings.config contains object records but failed strict parsing; historical overrides cannot be audited safely")
-	}
 	if histOK {
 		histOv = settingInventory("settings_source", histModel, hist, plan)
 	} else {
 		plan.Settings.NotReconstructable = append(plan.Settings.NotReconstructable, "historical model_settings.config has no object records: historical object-level overrides cannot be recovered")
 	}
-	geomOv := map[string]map[string]string{}
-	if geomOK {
-		geomOv = settingInventory("geometry_source", geomModel, src.cfg, plan)
-	}
+	geomOv := settingInventory("geometry_source", geomModel, src.cfg, plan)
 	histNames, geomNames := map[string]string{}, map[string]string{}
 	for _, o := range histModel.Objects {
 		histNames[o.ID] = o.Settings["name"]
@@ -588,13 +586,14 @@ func historicalSidecarBlockers(req ReconstructRequest, histArchive *ProjectArchi
 				} `xml:"range"`
 			} `xml:"object"`
 		}
-		if xml.Unmarshal(raw, &doc) != nil {
-			found = append(found, "historical Metadata/layer_config_ranges.xml is unreadable")
-		}
-		for _, object := range doc.Objects {
-			for _, r := range object.Ranges {
-				for _, option := range r.Options {
-					found = append(found, fmt.Sprintf("historical object %s height range sets %s", object.ID, option.Key))
+		if err := decodeEvidenceXML(raw, "objects", &doc); err != nil {
+			found = append(found, fmt.Sprintf("historical %s is unreadable: %v", rangesMember, err))
+		} else {
+			for _, object := range doc.Objects {
+				for _, r := range object.Ranges {
+					for _, option := range r.Options {
+						found = append(found, fmt.Sprintf("historical object %s height range sets %s", object.ID, option.Key))
+					}
 				}
 			}
 		}
