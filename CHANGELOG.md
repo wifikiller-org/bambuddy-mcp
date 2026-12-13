@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.27.1
+
+- When all `MCP_MAX_CONCURRENT_REQUESTS` slots are busy, a request now waits
+  up to 15 s for a free slot instead of failing at once. The waiting queue
+  holds at most the same number of requests as the execution limit; a full
+  queue or expired wait returns `429 busy` with `Retry-After: 1`.
+  Waiting POST bodies are size-limited and spooled to temporary disk within
+  that deadline, enabling HTTP/1.1 disconnect detection without buffering
+  uploads in RAM. Temporary files are removed on admission or rejection.
+  Still 144 tools; no configuration changes.
+
 ## 0.27.0
 
 [Release notes and acceptance](docs/releases/release-0.27.0.md).

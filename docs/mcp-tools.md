@@ -1,6 +1,6 @@
 # MCP tools
 
-Version 0.27.0 registers 144 tools. `get_server_info` reports the exact
+Version 0.27.1 registers 144 tools. `get_server_info` reports the exact
 runtime list and count, local-preset read evidence and configured write mode.
 It does not log in or attempt writes; write permissions remain `unverified`.
 

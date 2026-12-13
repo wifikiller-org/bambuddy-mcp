@@ -3,8 +3,12 @@ package main
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
+	"os"
 	"strconv"
 	"sync"
 	"time"
@@ -149,12 +153,19 @@ func concurrencyLimit(raw string) (int, error) {
 	return n, nil
 }
 
+const slotWait = 15 * time.Second
+
 func protect(next http.Handler, token string) http.Handler {
 	return protectWithLimit(next, token, defaultConcurrentRequests)
 }
 
 func protectWithLimit(next http.Handler, token string, limit int) http.Handler {
+	return protectWithWait(next, token, limit, slotWait)
+}
+
+func protectWithWait(next http.Handler, token string, limit int, waitFor time.Duration) http.Handler {
 	slots := make(chan struct{}, limit)
+	waiters := make(chan struct{}, limit)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
 			w.Header().Set("WWW-Authenticate", "Bearer")
@@ -165,18 +176,132 @@ func protectWithLimit(next http.Handler, token string, limit int) http.Handler {
 			http.Error(w, "browser origin not allowed", http.StatusForbidden)
 			return
 		}
-		select {
-		case slots <- struct{}{}:
-			defer func() { <-slots }()
-		default:
-			http.Error(w, "busy", http.StatusTooManyRequests)
-			return
-		}
 		bodyLimit := int64(1 << 20)
 		if r.URL.Path == "/files" && r.Method == "POST" {
 			bodyLimit = bambuddy.MaxFile
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
+		select {
+		case slots <- struct{}{}:
+		default:
+			if !waitForRequestSlot(w, r, slots, waiters, waitFor) {
+				return
+			}
+			defer func(body io.ReadCloser) {
+				if err := body.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+					log.Printf("close queued request body: %v", err)
+				}
+			}(r.Body)
+		}
+		defer func() { <-slots }()
 		next.ServeHTTP(w, r)
 	})
+}
+
+func rejectQueuedRequest(w http.ResponseWriter, r *http.Request, message string, status int) {
+	// Do not let net/http drain an unread HTTP/1 body before sending a rejection.
+	if r.ProtoMajor == 1 {
+		w.Header().Set("Connection", "close")
+	}
+	http.Error(w, message, status)
+}
+
+func requestBusy(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Retry-After", "1")
+	rejectQueuedRequest(w, r, "busy", http.StatusTooManyRequests)
+}
+
+func waitForRequestSlot(w http.ResponseWriter, r *http.Request, slots, waiters chan struct{}, waitFor time.Duration) bool {
+	select {
+	case waiters <- struct{}{}:
+		defer func() { <-waiters }()
+	default:
+		requestBusy(w, r)
+		return false
+	}
+	deadline := time.Now().Add(waitFor)
+	var body *os.File
+	defer func() {
+		if body != nil {
+			if err := body.Close(); err != nil {
+				log.Printf("close queued request spool: %v", err)
+			}
+		}
+	}()
+	if r.ContentLength != 0 {
+		// Reading to EOF lets net/http monitor HTTP/1 disconnects while
+		// queued. Spool to disk so waiting uploads do not consume transfer RAM.
+		controller := http.NewResponseController(w)
+		if err := controller.SetReadDeadline(deadline); err != nil {
+			log.Printf("set queued request read deadline: %v", err)
+			rejectQueuedRequest(w, r, "cannot monitor queued request body", http.StatusServiceUnavailable)
+			return false
+		}
+		var err error
+		body, err = os.CreateTemp("", "bambuddy-request-*")
+		if err != nil {
+			log.Printf("create queued request spool: %v", err)
+			rejectQueuedRequest(w, r, "cannot buffer queued request body", http.StatusServiceUnavailable)
+			return false
+		}
+		name := body.Name()
+		defer func() {
+			if err := os.Remove(name); err != nil {
+				log.Printf("remove queued request spool: %v", err)
+			}
+		}()
+		_, readErr := io.Copy(body, r.Body)
+		if readErr != nil {
+			var tooLarge *http.MaxBytesError
+			var diskError *os.PathError
+			switch {
+			case errors.As(readErr, &tooLarge):
+				rejectQueuedRequest(w, r, "request body too large", http.StatusRequestEntityTooLarge)
+			case errors.Is(readErr, os.ErrDeadlineExceeded):
+				requestBusy(w, r)
+			case errors.As(readErr, &diskError):
+				log.Printf("write queued request spool: %v", readErr)
+				rejectQueuedRequest(w, r, "cannot buffer queued request body", http.StatusServiceUnavailable)
+			default:
+				log.Printf("buffer queued request body: %v", readErr)
+				rejectQueuedRequest(w, r, "cannot buffer queued request body", http.StatusBadRequest)
+			}
+			return false
+		}
+		if err := controller.SetReadDeadline(time.Time{}); err != nil {
+			log.Printf("clear queued request read deadline: %v", err)
+			rejectQueuedRequest(w, r, "cannot monitor queued request body", http.StatusServiceUnavailable)
+			return false
+		}
+		if _, err := body.Seek(0, io.SeekStart); err != nil {
+			log.Printf("rewind queued request spool: %v", err)
+			rejectQueuedRequest(w, r, "cannot buffer queued request body", http.StatusServiceUnavailable)
+			return false
+		}
+	}
+	if !time.Now().Before(deadline) {
+		requestBusy(w, r)
+		return false
+	}
+	wait := time.NewTimer(time.Until(deadline))
+	defer wait.Stop()
+	select {
+	case <-r.Context().Done():
+		return false
+	default:
+	}
+	select {
+	case slots <- struct{}{}:
+		if body != nil {
+			// Keep the spool open until the admitted handler has read it.
+			r.Body = body
+			body = nil
+		}
+		return true
+	case <-wait.C:
+		requestBusy(w, r)
+		return false
+	case <-r.Context().Done():
+		return false
+	}
 }
