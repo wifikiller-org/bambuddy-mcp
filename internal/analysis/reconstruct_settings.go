@@ -153,8 +153,20 @@ const independentSupportHeight = "independent_support_layer_height"
 
 func classifyAgainstGCode(data []byte, p *ProjectArchive, cfg map[string]json.RawMessage, ev *SettingsEvidence) (json.RawMessage, error) {
 	ev.GCodePlates = gcodePlateNumbers(p)
+	canonical := make(map[string]bool, len(ev.GCodePlates))
+	for _, plate := range ev.GCodePlates {
+		canonical[fmt.Sprintf("Metadata/plate_%d.gcode", plate)] = true
+	}
+	var unchecked []string
+	for _, name := range sortedArchiveMembers(p) {
+		lower := strings.ToLower(name)
+		if !canonical[name] && (strings.HasSuffix(lower, ".gcode") || strings.HasSuffix(lower, ".gcode.gz")) {
+			unchecked = append(unchecked, name)
+			ev.NotReconstructable = append(ev.NotReconstructable, fmt.Sprintf("embedded G-code member %q has an unsupported name or compression and was not checked", name))
+		}
+	}
 	if len(ev.GCodePlates) == 0 {
-		ev.NotReconstructable = append(ev.NotReconstructable, "no embedded G-code: stored settings cannot be confirmed as the settings actually used for the print")
+		ev.NotReconstructable = append(ev.NotReconstructable, "no supported embedded plate G-code: stored settings cannot be confirmed as the settings actually used for the print")
 		ev.Classification = "stored_settings_only"
 		return nil, nil
 	}
@@ -215,13 +227,14 @@ func classifyAgainstGCode(data []byte, p *ProjectArchive, cfg map[string]json.Ra
 			deviating[key] = SettingDelta{Key: key, Historical: configText(raw), Other: used}
 		}
 	}
+	unanimousOverride := len(unchecked) == 0 && agree == len(ev.GCodePlates)
 	for key := range cfg {
 		if volatileKeys[key] {
 			continue
 		}
 		switch {
 		case deviating[key].Key != "":
-		case confirms[key] == len(ev.GCodePlates):
+		case len(unchecked) == 0 && confirms[key] == len(ev.GCodePlates):
 			ev.GCodeProven++
 		default:
 			ev.NotInGCode++
@@ -229,7 +242,7 @@ func classifyAgainstGCode(data []byte, p *ProjectArchive, cfg map[string]json.Ra
 	}
 	for _, d := range deviating {
 		ev.GCodeDeviations = append(ev.GCodeDeviations, d)
-		if d.Key != independentSupportHeight || agree != len(ev.GCodePlates) {
+		if d.Key != independentSupportHeight || !unanimousOverride {
 			ev.ManualChangeCandidate = append(ev.ManualChangeCandidate, d.Key)
 		}
 	}
@@ -252,7 +265,7 @@ func classifyAgainstGCode(data []byte, p *ProjectArchive, cfg map[string]json.Ra
 		ev.Classification = "stored_settings_confirmed_by_gcode"
 	}
 	ev.NotReconstructable = append(ev.NotReconstructable, "manual changes made on the printer or after slicing, calibration state and the exact slicer version cannot be recovered from a 3MF")
-	if agree == len(ev.GCodePlates) {
+	if unanimousOverride {
 		raw := cfg[independentSupportHeight]
 		value := "0"
 		if !stored {
@@ -270,6 +283,9 @@ func classifyAgainstGCode(data []byte, p *ProjectArchive, cfg map[string]json.Ra
 		return raw, nil
 	}
 	if deviating[independentSupportHeight].Key != "" {
+		if len(unchecked) > 0 {
+			return nil, fmt.Errorf("%s differs from stored settings but historical G-code member %q was not checked (%d unchecked)", independentSupportHeight, unchecked[0], len(unchecked))
+		}
 		return nil, fmt.Errorf("%s differs from stored settings but is not a supported, unanimous boolean in all historical G-code plates", independentSupportHeight)
 	}
 	return nil, nil

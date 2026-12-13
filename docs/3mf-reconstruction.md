@@ -69,8 +69,9 @@ stored value differs and every embedded plate G-code has exactly one complete
 CONFIG_BLOCK with one unambiguous, matching boolean assignment, the recorded
 G-code value takes precedence. The preview reports the override in
 `applied_gcode_settings` alongside the original discrepancy. An observed
-conflict without sufficient consistent evidence blocks reconstruction. This
-does not convert arbitrary G-code fields to project settings:
+conflict blocks reconstruction if the evidence is incomplete or inconsistent,
+including when additional compressed or noncanonical G-code members cannot be
+checked. This does not convert arbitrary G-code fields to project settings:
 `different_settings_to_system` is preserved as stored override metadata,
 an equivalent `filament_dev_value_count` list is serialization evidence,
 and blank `filament_diameter_map` G-code entries do not prove an explicit

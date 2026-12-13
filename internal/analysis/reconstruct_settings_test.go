@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -195,6 +196,41 @@ func TestReconstructAppliesOnlyUnanimousHistoricalSupportHeight(t *testing.T) {
 				!strings.Contains(manual, "different_settings_to_system") || !strings.Contains(manual, "filament_diameter_map") ||
 				!strings.Contains(strings.Join(plan.Settings.GCodeNormalizations, ","), "filament_dev_value_count:") {
 				t.Fatalf("wrong distinction between applied settings, other deviations, and normalization: %+v", plan.Settings)
+			}
+		})
+	}
+}
+
+func TestReconstructRequiresCoverageOfAllEmbeddedGCodeForOverride(t *testing.T) {
+	const key = "independent_support_layer_height"
+	geometry, baseline := twoPositionFilaments(t)
+	for _, name := range []string{"Metadata/plate_2.gcode.gz", "Metadata/plate_2.GCODE", "Metadata/other.gcode"} {
+		t.Run(name, func(t *testing.T) {
+			hist := historicalSource(t, baseline, map[string]any{key: "1"}, map[string]string{key: "0"})
+			member := "; CONFIG_BLOCK_START\n; " + key + " = 1\n; CONFIG_BLOCK_END\n"
+			if strings.HasSuffix(name, ".gz") {
+				var compressed bytes.Buffer
+				w := gzip.NewWriter(&compressed)
+				if _, err := w.Write([]byte(member)); err != nil {
+					t.Fatal(err)
+				}
+				if err := w.Close(); err != nil {
+					t.Fatal(err)
+				}
+				member = compressed.String()
+			}
+			hist[name] = member
+			plan, out, err := ReconstructProjectWithSettings(reconstructRequest(geometry, hist))
+			if err != nil || out != nil || len(plan.Settings.AppliedGCodeSettings) != 0 ||
+				!strings.Contains(strings.Join(plan.Blockers, " "), name) {
+				t.Fatalf("unchecked G-code did not block the override: %v, %v", err, plan.Blockers)
+			}
+
+			delete(hist, "Metadata/plate_1.gcode")
+			plan, out, err = ReconstructProjectWithSettings(reconstructRequest(geometry, hist))
+			if err != nil || out == nil || plan.Settings.Classification != "stored_settings_only" ||
+				!strings.Contains(strings.Join(plan.Settings.NotReconstructable, " "), name) {
+				t.Fatalf("noncanonical G-code alone must leave stored settings unconfirmed: %v, %+v", err, plan)
 			}
 		})
 	}
