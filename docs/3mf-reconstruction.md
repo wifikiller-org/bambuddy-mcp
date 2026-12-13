@@ -58,3 +58,8 @@ real historical prints was not validated here.
 - A setting counts as confirmed by G-code only if every embedded plate records it with the stored value.
 - Object/part overrides are inventoried beyond the editing allowlist, geometry-only overrides on mapped objects block, and geometry filament references are compared after remapping.
 - Plate-scoped settings of selected geometry plates (e.g. `bed_type`) that differ from the historical config block unless `accept_untransferred_object_overrides` is set.
+- Historical settings that are `null` are rejected as missing.
+- Historical plate overrides and height-range settings are reported and block unless `accept_untransferred_object_overrides` is set; they are never transferred.
+- Unmapped selected geometry objects whose overrides shadow historical global values block unless acknowledged.
+- G-code comparison additionally requires both layer parsers to succeed for `semantically_equivalent`.
+- Merge filament remapping no longer rejects an unmapped default filament when every part of an object declares its own extruder.

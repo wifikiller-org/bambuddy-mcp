@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"strings"
 	"testing"
 
@@ -38,7 +39,7 @@ func twoPositionFilaments(t *testing.T) (map[string]string, map[string]string) {
 }
 
 func reconstructRequest(geometry, hist map[string]string) ReconstructRequest {
-	return ReconstructRequest{Geometry: MergeInput{Data: testfixtures.Zip(geometry)}, Settings: testfixtures.Zip(hist), Filaments: []int{2, 1}}
+	return ReconstructRequest{Geometry: MergeInput{Data: testfixtures.Zip(geometry)}, Settings: testfixtures.Zip(hist), Filaments: []int{2, 1}, AcceptObject: true}
 }
 
 func TestReconstructUsesHistoricalSettingsAndRemapsFilaments(t *testing.T) {
@@ -153,6 +154,7 @@ func TestReconstructHistoricalObjectOverridesNeverApplyImplicitly(t *testing.T) 
 	geometry, hist := twoPositionFilaments(t)
 	hist[ModelSettingsMember] = strings.Replace(geometry[ModelSettingsMember], `<metadata key="extruder" value="1"/>`, `<metadata key="extruder" value="1"/><metadata key="sparse_infill_density" value="35%"/>`, 1)
 	req := reconstructRequest(geometry, hist)
+	req.AcceptObject = false
 	plan, out, _ := ReconstructProjectWithSettings(req)
 	if out != nil || len(plan.Blockers) == 0 || !strings.Contains(plan.Blockers[0], "no explicit mapping") {
 		t.Fatalf("unmapped overrides must block: %+v", plan)
@@ -251,8 +253,70 @@ func TestReconstructPlateCoverageAndObjectAudit(t *testing.T) {
 	geometry[ModelSettingsMember] = strings.Replace(geometry[ModelSettingsMember], `<metadata key="extruder" value="1"/>`, `<metadata key="extruder" value="1"/><metadata key="sparse_infill_density" value="35%"/>`, 1)
 	hist[ModelSettingsMember] = strings.Replace(geometry[ModelSettingsMember], `<metadata key="sparse_infill_density" value="35%"/>`, "", 1)
 	req := reconstructRequest(geometry, hist)
+	req.AcceptObject = false
 	req.Objects = []ObjectMapping{{2, 2}}
 	if plan, out, _ = ReconstructProjectWithSettings(req); out != nil || !strings.Contains(strings.Join(plan.Blockers, ";"), "overrides differ") {
 		t.Fatalf("geometry-only overrides must block: %+v", plan.Blockers)
+	}
+}
+
+func blockersOf(req ReconstructRequest) string {
+	plan, out, _ := ReconstructProjectWithSettings(req)
+	if out != nil || plan == nil {
+		return ""
+	}
+	return strings.Join(plan.Blockers, ";")
+}
+
+func TestReconstructRejectsNullRequiredSettingsAndAuditsHistoricalSidecars(t *testing.T) {
+	geometry, hist := twoPositionFilaments(t)
+	hist[ProjectSettingsMember] = strings.Replace(hist[ProjectSettingsMember], `"layer_height":"0.16"`, `"layer_height":null`, 1)
+	if got := blockersOf(reconstructRequest(geometry, hist)); !strings.Contains(got, "layer_height") {
+		t.Errorf("null layer_height must be rejected: %q", got)
+	}
+
+	geometry, hist = twoPositionFilaments(t)
+	hist[ModelSettingsMember] = strings.Replace(geometry[ModelSettingsMember], "</config>", `<plate><metadata key="plater_id" value="1"/><metadata key="bed_type" value="Cool Plate"/></plate></config>`, 1)
+	hist["Metadata/layer_config_ranges.xml"] = `<objects><object id="2"><range min_z="0" max_z="1"><option opt_key="wall_loops">3</option></range></object></objects>`
+	req := reconstructRequest(geometry, hist)
+	req.AcceptObject = false
+	got := blockersOf(req)
+	for _, want := range []string{"historical plate 1 overrides bed_type", "height range sets wall_loops"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing blocker %q in %q", want, got)
+		}
+	}
+	req.AcceptObject = true
+	if blockersOf(req) != "" {
+		t.Error("explicit acknowledgement must lift the blockers")
+	}
+
+	geometry, hist = twoPositionFilaments(t)
+	geometry[ModelSettingsMember] = strings.Replace(geometry[ModelSettingsMember], `<metadata key="extruder" value="1"/>`, `<metadata key="extruder" value="1"/><metadata key="sparse_infill_density" value="35%"/>`, 1)
+	req = reconstructRequest(geometry, hist)
+	req.AcceptObject = false
+	if got = blockersOf(req); !strings.Contains(got, "without a mapped historical object") {
+		t.Errorf("unmapped geometry override must block: %q", got)
+	}
+}
+
+func TestCompareGCodeRequiresParsableLayers(t *testing.T) {
+	text := "; CONFIG_BLOCK_START\n; layer_height = 0.2\n; CONFIG_BLOCK_END\nG1 X1 E1\n"
+	if got := CompareGCode(context.Background(), []byte(text), []byte(text)); got.Classification == GCodeSemantic {
+		t.Errorf("unparseable layers must not be semantic: %+v", got.Classification)
+	}
+}
+
+func TestMergeUnusedDefaultFilamentWithExplicitPartExtruders(t *testing.T) {
+	// Covered through the model-settings remapper: parts that all declare an
+	// extruder never inherit the unmapped default filament.
+	root := &mergeElement{StartElement: xml.StartElement{Name: xml.Name{Local: "object"}}}
+	if allPartsHaveExtruder(root) {
+		t.Fatal("an object without parts uses the default filament")
+	}
+	part := &mergeElement{StartElement: xml.StartElement{Name: xml.Name{Local: "part"}}, children: []*mergeElement{{StartElement: xml.StartElement{Name: xml.Name{Local: "metadata"}, Attr: []xml.Attr{{Name: xml.Name{Local: "key"}, Value: "extruder"}}}}}}
+	root.children = []*mergeElement{part}
+	if !allPartsHaveExtruder(root) {
+		t.Fatal("explicit part extruder must not use the default")
 	}
 }

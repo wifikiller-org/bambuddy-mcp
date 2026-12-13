@@ -224,7 +224,7 @@ func CompareGCode(ctx context.Context, historical, candidate []byte) GCodeCompar
 	switch {
 	case len(out.Deviations) > 0:
 		out.Classification = GCodeDeviating
-	case verifiable && bytes.Equal(normaliseGCode(historical), normaliseGCode(candidate)):
+	case verifiable && parsed && bytes.Equal(normaliseGCode(historical), normaliseGCode(candidate)):
 		out.Classification = GCodeSemantic
 		ok("normalised_commands", "", "", "executable commands and structural markers identical after normalisation")
 	default:

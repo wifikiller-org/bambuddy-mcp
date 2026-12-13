@@ -3,6 +3,7 @@ package analysis
 import (
 	"archive/zip"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"sort"
 	"strconv"
@@ -112,7 +113,7 @@ func inspectHistoricalSettings(data []byte) (*ProjectArchive, map[string]json.Ra
 		return nil, nil, nil, fmt.Errorf("settings source has no readable %s: %w", ProjectSettingsMember, err)
 	}
 	for _, key := range historicalRequiredKeys {
-		if cfg[key] == nil {
+		if cfg[key] == nil || strings.TrimSpace(string(cfg[key])) == "null" {
 			return nil, nil, nil, fmt.Errorf("settings source lacks required setting %q", key)
 		}
 	}
@@ -378,10 +379,103 @@ func objectMappingBlockers(req ReconstructRequest, src mergeSource, histArchive 
 			entry["transferred"] = "identical_in_geometry_source"
 		}
 	}
+	// Selected geometry objects without a mapping keep their overrides, which
+	// shadow the historical global value without an established correspondence.
+	gids := make([]string, 0, len(geomOv))
+	for gid := range geomOv {
+		gids = append(gids, gid)
+	}
+	sort.Strings(gids)
+	for _, gid := range gids {
+		if !src.objects[atoiOrZero(gid)] || byGeom[atoiOrZero(gid)] != 0 {
+			continue
+		}
+		keys := make([]string, 0)
+		for key, value := range geomOv[gid] {
+			name := key[strings.LastIndex(key, "/")+1:]
+			if filamentReferenceKeys[name] || hist[name] == nil || SameProcessConfigValue(name, configText(hist[name]), value) {
+				continue
+			}
+			keys = append(keys, name+"="+value)
+		}
+		if len(keys) == 0 {
+			continue
+		}
+		sort.Strings(keys)
+		msg := fmt.Sprintf("geometry object %s overrides historical global values without a mapped historical object (%s)", gid, strings.Join(keys, ", "))
+		if req.AcceptObject {
+			plan.Warnings = append(plan.Warnings, msg)
+		} else {
+			blockers = append(blockers, msg+"; map the object or set accept_untransferred_object_overrides")
+		}
+	}
+	blockers = append(blockers, historicalSidecarBlockers(req, histArchive, histModel, hist, plan)...)
 	if len(summary) > 0 {
 		plan.Settings.ObjectOverrides = summary
 		if req.AcceptObject {
 			plan.Warnings = append(plan.Warnings, "historical object-level overrides were not transferred; geometry source overrides are retained")
+		}
+	}
+	return blockers
+}
+
+// historicalSidecarBlockers reports historical plate overrides and height
+// range settings. Neither is transferred, and plate or object IDs alone do not
+// establish a correspondence with the geometry source.
+func historicalSidecarBlockers(req ReconstructRequest, histArchive *ProjectArchive, histModel ModelSettings, hist map[string]json.RawMessage, plan *ReconstructPlan) []string {
+	var found []string
+	for _, plate := range histModel.Plates {
+		id := plate.Settings["plater_id"]
+		for key, value := range plate.Settings {
+			global := key
+			switch key {
+			case "bed_type":
+				if value == "" || value == "Default Plate" {
+					continue
+				}
+				global = "curr_bed_type"
+			case "plater_id", "plater_name", "locked", "filament_map_mode", "filament_maps", "thumbnail_file", "top_file", "pick_file", "pattern_bbox_file", "gcode_file":
+				continue
+			default:
+				if hist[key] == nil {
+					continue
+				}
+			}
+			if hist[global] != nil && SameProcessConfigValue(global, configText(hist[global]), value) {
+				continue
+			}
+			found = append(found, fmt.Sprintf("historical plate %s overrides %s=%q over the global value", id, key, value))
+		}
+	}
+	if raw, err := histArchive.Read("Metadata/layer_config_ranges.xml"); err == nil {
+		var doc struct {
+			Objects []struct {
+				ID     string `xml:"id,attr"`
+				Ranges []struct {
+					Options []struct {
+						Key string `xml:"opt_key,attr"`
+					} `xml:"option"`
+				} `xml:"range"`
+			} `xml:"object"`
+		}
+		if xml.Unmarshal(raw, &doc) != nil {
+			found = append(found, "historical Metadata/layer_config_ranges.xml is unreadable")
+		}
+		for _, object := range doc.Objects {
+			for _, r := range object.Ranges {
+				for _, option := range r.Options {
+					found = append(found, fmt.Sprintf("historical object %s height range sets %s", object.ID, option.Key))
+				}
+			}
+		}
+	}
+	sort.Strings(found)
+	var blockers []string
+	for _, msg := range found {
+		if req.AcceptObject {
+			plan.Warnings = append(plan.Warnings, msg+"; not transferred")
+		} else {
+			blockers = append(blockers, msg+"; it is not transferred, set accept_untransferred_object_overrides to proceed")
 		}
 	}
 	return blockers
