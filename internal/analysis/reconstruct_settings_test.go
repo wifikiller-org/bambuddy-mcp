@@ -205,6 +205,15 @@ func TestHistoricalDuplicateIdentifyIDRemainsAmbiguous(t *testing.T) {
 	}
 }
 
+func TestHistoricalDuplicatePlateIndexIsRejected(t *testing.T) {
+	data := testfixtures.Zip(map[string]string{
+		"Metadata/slice_info.config": `<config><plate><metadata key="index" value="1"/><object identify_id="201" name="A"/></plate><plate><metadata key="index" value="1"/><object identify_id="202" name="B"/></plate></config>`,
+	})
+	if _, err := SlicedObjectLabels(data); err == nil || !strings.Contains(err.Error(), "duplicate slice_info plate index") {
+		t.Fatalf("duplicate plate records must not overwrite identity evidence: %v", err)
+	}
+}
+
 func TestMalformedHistoricalObjectsBlockEvenWithAcknowledgement(t *testing.T) {
 	geometry, hist := twoPositionFilaments(t)
 	hist[ModelSettingsMember] = `<config><object id="2"><metadata key="name" value="Laptop"/><metadata key="enable_support" value="1"/><metadata key="enable_support" value="0"/></object></config>`
@@ -269,6 +278,9 @@ func TestHistoricalObjectPrintOverridesRemainUnverifiable(t *testing.T) {
 }
 
 func TestStoredSettingsNormalizationIsConservative(t *testing.T) {
+	if SameProcessConfigValue("machine_start_gcode", `["M117 \\nG28"]`, `["M117 \nG28"]`) {
+		t.Fatal("JSON literal backslash-n must not be confused with an encoded newline")
+	}
 	geometry, hist := twoPositionFilaments(t)
 	mergeTestSettings(t, hist, map[string]any{
 		"machine_start_gcode":              []string{"G28\nG1 X0 ; note=\"quoted\""},

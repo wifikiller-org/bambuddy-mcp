@@ -541,14 +541,20 @@ func normalizeGCodeTemplate(value string) string {
 	trimmed := strings.TrimSpace(value)
 	var decoded string
 	if json.Unmarshal([]byte(trimmed), &decoded) == nil {
-		trimmed = decoded
-	} else if len(trimmed) >= 2 && strings.HasPrefix(trimmed, `"`) && strings.HasSuffix(trimmed, `"`) {
+		return finishGCodeTemplateNormalization(decoded)
+	}
+	if len(trimmed) >= 2 && strings.HasPrefix(trimmed, `"`) && strings.HasSuffix(trimmed, `"`) {
 		trimmed = trimmed[1 : len(trimmed)-1]
 	}
 	trimmed = strings.ReplaceAll(trimmed, `\r\n`, "\n")
 	trimmed = strings.ReplaceAll(trimmed, `\n`, "\n")
 	trimmed = strings.ReplaceAll(trimmed, `\r`, "\n")
 	trimmed = strings.ReplaceAll(trimmed, `\"`, `"`)
+	return finishGCodeTemplateNormalization(trimmed)
+}
+
+func finishGCodeTemplateNormalization(value string) string {
+	trimmed := value
 	trimmed = strings.ReplaceAll(trimmed, "\r\n", "\n")
 	return strings.TrimRight(trimmed, " \t\r\n")
 }

@@ -108,9 +108,17 @@ func SlicedObjectLabels(data []byte) (map[int][]SlicedObject, error) {
 		return nil, err
 	}
 	out := map[int][]SlicedObject{}
+	seenPlates := map[int]bool{}
 	for _, plate := range doc.Plates {
 		index, err := strconv.Atoi(metadataMap(plate.Metadata)["index"])
-		if err == nil && len(plate.Objects) > 0 {
+		if err != nil {
+			continue
+		}
+		if seenPlates[index] {
+			return nil, fmt.Errorf("duplicate slice_info plate index %d", index)
+		}
+		seenPlates[index] = true
+		if len(plate.Objects) > 0 {
 			out[index] = plate.Objects
 		}
 	}
