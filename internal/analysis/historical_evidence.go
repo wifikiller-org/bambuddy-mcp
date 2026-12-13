@@ -89,6 +89,9 @@ func ReadInspectableModelSettings(data []byte) (ModelSettings, error) {
 		return model, archiveErr
 	}
 	model, evidence := inspectHistoricalMetadata(data, p)
+	if len(model.Objects) > 0 && !evidence.ModelSettingsHasObjects {
+		return model, err
+	}
 	model.HistoricalMetadata = evidence
 	model.ResolutionState = "historical_metadata_evidence_only; standard model build and effective object/part slicer values are unavailable"
 	model.ConfigurationWarnings = append(model.ConfigurationWarnings, evidence.NotReconstructable...)

@@ -219,6 +219,9 @@ func TestMalformedHistoricalObjectsBlockEvenWithAcknowledgement(t *testing.T) {
 	hist[ModelSettingsMember] = `<config><object id="2"><metadata key="name" value="Laptop"/><metadata key="enable_support" value="1"/><metadata key="enable_support" value="0"/></object></config>`
 	req := reconstructRequest(geometry, hist)
 	req.AcceptObject = true
+	if _, err := ReadInspectableModelSettings(testfixtures.Zip(hist)); err == nil {
+		t.Fatal("strict inspection must retain the malformed historical object error")
+	}
 	plan, out, _ := ReconstructProjectWithSettings(req)
 	if out != nil || !strings.Contains(strings.Join(plan.Blockers, ";"), "failed strict parsing") {
 		t.Fatalf("malformed historical object records must block: %+v", plan.Blockers)
