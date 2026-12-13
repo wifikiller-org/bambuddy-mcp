@@ -189,6 +189,70 @@ func TestHistoricalIdentityEvidenceWithoutBuildStructure(t *testing.T) {
 	}
 }
 
+func TestHistoricalDuplicateIdentifyIDRemainsAmbiguous(t *testing.T) {
+	_, hist := twoPositionFilaments(t)
+	hist[ModelSettingsMember] = `<config><plate><metadata key="plater_id" value="1"/></plate></config>`
+	hist["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/><object identify_id="201" name="Laptop Stand Base.stl"/><object identify_id="201" name="Laptop Stand Base.stl"/></plate></config>`
+	hist["Metadata/plate_1.json"] = `{"bbox_objects":[{"id":320,"name":"Laptop Stand Base.stl"}]}`
+	hist["Metadata/plate_1.gcode"] = "; OBJECT_ID: 201\n" + hist["Metadata/plate_1.gcode"]
+	archive, _, _, err := inspectHistoricalSettings(testfixtures.Zip(hist))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, evidence := inspectHistoricalMetadata(testfixtures.Zip(hist), archive)
+	if len(evidence.Objects) != 1 || evidence.Objects[0].Classification != "ambiguous" {
+		t.Fatalf("duplicate identify ID must invalidate retained evidence: %+v", evidence.Objects)
+	}
+}
+
+func TestMalformedHistoricalObjectsBlockEvenWithAcknowledgement(t *testing.T) {
+	geometry, hist := twoPositionFilaments(t)
+	hist[ModelSettingsMember] = `<config><object id="2"><metadata key="name" value="Laptop"/><metadata key="enable_support" value="1"/><metadata key="enable_support" value="0"/></object></config>`
+	req := reconstructRequest(geometry, hist)
+	req.AcceptObject = true
+	plan, out, _ := ReconstructProjectWithSettings(req)
+	if out != nil || !strings.Contains(strings.Join(plan.Blockers, ";"), "failed strict parsing") {
+		t.Fatalf("malformed historical object records must block: %+v", plan.Blockers)
+	}
+}
+
+func TestExplicitHistoricalMappingOverridesAutomaticEndpoint(t *testing.T) {
+	geometry, hist := twoPositionFilaments(t)
+	hist[ModelSettingsMember] = `<config><plate><metadata key="plater_id" value="1"/></plate></config>`
+	hist["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/><object identify_id="201" name="Laptop Stand Base.stl"/></plate></config>`
+	hist["Metadata/plate_1.json"] = `{"bbox_objects":[{"id":320,"name":"Laptop Stand Base.stl"}]}`
+	hist["Metadata/plate_1.gcode"] = "; OBJECT_ID: 201\n" + hist["Metadata/plate_1.gcode"]
+	req := reconstructRequest(geometry, hist)
+	req.Geometry.Selection.Objects = []int{2, 4}
+	req.Objects = []ObjectMapping{{GeometryObject: 4, HistoricalObject: 201}}
+	req.AcceptObject = true
+	plan, out, _ := ReconstructProjectWithSettings(req)
+	if out == nil || strings.Contains(strings.Join(plan.Blockers, ";"), "ambiguous or duplicated") {
+		t.Fatalf("explicit endpoint must suppress the automatic pair: output=%v blockers=%+v", out != nil, plan.Blockers)
+	}
+	if got := plan.Settings.HistoricalMetadata.Objects[0].MappedGeometryObject; got != 0 {
+		t.Errorf("suppressed automatic pair remained applied: %d", got)
+	}
+}
+
+func TestIdentifyEvidenceDoesNotMixWithStrictModelObjectIDs(t *testing.T) {
+	geometry, hist := twoPositionFilaments(t)
+	hist[ModelSettingsMember] = geometry[ModelSettingsMember]
+	hist["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/><object identify_id="201" name="Laptop Stand Base.stl"/></plate></config>`
+	hist["Metadata/plate_1.json"] = `{"bbox_objects":[{"id":320,"name":"Laptop Stand Base.stl"}]}`
+	hist["Metadata/plate_1.gcode"] = "; OBJECT_ID: 201\n" + hist["Metadata/plate_1.gcode"]
+	req := reconstructRequest(geometry, hist)
+	req.Geometry.Selection.Objects = []int{2}
+	req.AcceptObject = true
+	plan, out, _ := ReconstructProjectWithSettings(req)
+	if out == nil {
+		t.Fatalf("strict model source should remain reconstructable after acknowledgement: %+v", plan.Blockers)
+	}
+	if got := plan.Settings.HistoricalMetadata.Objects[0].MappedGeometryObject; got != 0 {
+		t.Errorf("identify ID was mixed into the strict model object-ID namespace: %d", got)
+	}
+}
+
 func TestHistoricalObjectPrintOverridesRemainUnverifiable(t *testing.T) {
 	geometry, hist := twoPositionFilaments(t)
 	hist[ModelSettingsMember] = `<config><plate><metadata key="plater_id" value="1"/></plate></config>`
@@ -207,7 +271,7 @@ func TestHistoricalObjectPrintOverridesRemainUnverifiable(t *testing.T) {
 func TestStoredSettingsNormalizationIsConservative(t *testing.T) {
 	geometry, hist := twoPositionFilaments(t)
 	mergeTestSettings(t, hist, map[string]any{
-		"machine_start_gcode":              "G28\nG1 X0 ; note=\"quoted\"",
+		"machine_start_gcode":              []string{"G28\nG1 X0 ; note=\"quoted\""},
 		"independent_support_layer_height": true,
 		"enable_prime_tower":               false,
 	})
@@ -230,7 +294,7 @@ func TestStoredSettingsNormalizationIsConservative(t *testing.T) {
 	if out == nil || plan.Settings.Classification != "stored_settings_confirmed_by_gcode" {
 		t.Fatalf("equivalent template serialization was rejected: %+v", plan.Settings)
 	}
-	if !strings.Contains(strings.Join(plan.Settings.GCodeNormalizations, ","), "machine_start_gcode:escaped_newlines_in_gcode_template") {
+	if !strings.Contains(strings.Join(plan.Settings.GCodeNormalizations, ","), "machine_start_gcode:single_element_list_and_escaped_gcode_template") {
 		t.Errorf("normalization evidence missing: %+v", plan.Settings.GCodeNormalizations)
 	}
 	if !strings.Contains(strings.Join(plan.Settings.GCodeNormalizations, ","), "outer_wall_speed:single_element_list_and_scalar") {

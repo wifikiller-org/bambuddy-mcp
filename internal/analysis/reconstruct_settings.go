@@ -378,7 +378,11 @@ func plateBlockers(src mergeSource, hist map[string]json.RawMessage, accept bool
 func objectMappingBlockers(req ReconstructRequest, src mergeSource, histArchive *ProjectArchive, histModel ModelSettings, histMeta *HistoricalMetadataEvidence, plan *ReconstructPlan, hist map[string]json.RawMessage, mapping []int) []string {
 	geomModel, geomOK := archiveObjectModel(src.archive)
 	histOv := map[string]map[string]string{}
-	histOK := len(histModel.Objects) > 0
+	histOK := histMeta.ModelSettingsHasObjects && len(histModel.Objects) > 0
+	var blockers []string
+	if len(histModel.Objects) > 0 && !histMeta.ModelSettingsHasObjects {
+		blockers = append(blockers, "historical model_settings.config contains object records but failed strict parsing; historical overrides cannot be audited safely")
+	}
 	if histOK {
 		histOv = settingInventory("settings_source", histModel, hist, plan)
 	} else {
@@ -395,24 +399,33 @@ func objectMappingBlockers(req ReconstructRequest, src mergeSource, histArchive 
 	for _, o := range geomModel.Objects {
 		geomNames[o.ID] = o.Settings["name"]
 	}
-	for _, object := range histMeta.Objects {
-		if object.Classification == "verified" && object.IdentifyID != "" {
-			histNames[object.IdentifyID] = object.Name
-		}
-	}
-	var blockers []string
-	byHist, byGeom := map[int]int{}, map[int]int{}
-	requestedMappings := append([]ObjectMapping{}, req.Objects...)
-	for _, automatic := range deriveHistoricalObjectMappings(histMeta, geomNames, func(id int) bool { return src.objects[id] }) {
-		duplicate := false
-		for _, explicit := range req.Objects {
-			if explicit.GeometryObject == automatic.GeometryObject && explicit.HistoricalObject == automatic.HistoricalObject {
-				duplicate = true
-				break
+	if !histMeta.ModelSettingsHasObjects {
+		for _, object := range histMeta.Objects {
+			if object.Classification == "verified" && object.IdentifyID != "" {
+				histNames[object.IdentifyID] = object.Name
 			}
 		}
-		if !duplicate {
-			requestedMappings = append(requestedMappings, automatic)
+	}
+	byHist, byGeom := map[int]int{}, map[int]int{}
+	requestedMappings := append([]ObjectMapping{}, req.Objects...)
+	explicitHist, explicitGeom := map[int]bool{}, map[int]bool{}
+	for _, explicit := range req.Objects {
+		explicitHist[explicit.HistoricalObject] = true
+		explicitGeom[explicit.GeometryObject] = true
+	}
+	if !histMeta.ModelSettingsHasObjects {
+		for _, automatic := range deriveHistoricalObjectMappings(histMeta, geomNames, func(id int) bool { return src.objects[id] }) {
+			covered := explicitHist[automatic.HistoricalObject] || explicitGeom[automatic.GeometryObject]
+			if !covered {
+				requestedMappings = append(requestedMappings, automatic)
+				continue
+			}
+			for i := range histMeta.Objects {
+				if histMeta.Objects[i].IdentifyID == fmt.Sprint(automatic.HistoricalObject) {
+					histMeta.Objects[i].MappedGeometryObject = 0
+					histMeta.Objects[i].MappingBasis = "automatic correspondence not applied because an explicit mapping covers one endpoint"
+				}
+			}
 		}
 	}
 	for _, m := range requestedMappings {

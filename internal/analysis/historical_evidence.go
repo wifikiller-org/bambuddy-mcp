@@ -181,10 +181,16 @@ func inspectHistoricalMetadata(data []byte, p *ProjectArchive) (ModelSettings, *
 	}
 
 	seen := map[string]bool{}
+	seenByIdentify := map[string]int{}
 	for plate, objects := range labels {
 		for _, object := range objects {
 			key := strconv.Itoa(plate) + "/" + object.IdentifyID
 			if seen[key] {
+				if first, ok := seenByIdentify[object.IdentifyID]; ok {
+					ev.Objects[first].Classification = "ambiguous"
+					ev.Objects[first].GeometryObjectCandidates = nil
+					ev.Objects[first].MappedGeometryObject = 0
+				}
 				ev.Ambiguous = append(ev.Ambiguous, fmt.Sprintf("plate %d repeats identify_id %s in slice_info.config", plate, object.IdentifyID))
 				continue
 			}
@@ -194,8 +200,17 @@ func inspectHistoricalMetadata(data []byte, p *ProjectArchive) (ModelSettings, *
 				GCodeOccurrences: gcodeObjects[plate][object.IdentifyID],
 				Classification:   "derived", Basis: []string{"slice_info.config identify_id and name"},
 			}
+			if first, duplicate := seenByIdentify[object.IdentifyID]; duplicate {
+				row.Classification = "ambiguous"
+				ev.Objects[first].Classification = "ambiguous"
+				ev.Objects[first].GeometryObjectCandidates = nil
+				ev.Objects[first].MappedGeometryObject = 0
+				ev.Ambiguous = append(ev.Ambiguous, fmt.Sprintf("identify_id %s is repeated across historical slice_info records", object.IdentifyID))
+			}
 			if row.GCodeOccurrences > 0 {
-				row.Classification = "verified"
+				if row.Classification != "ambiguous" {
+					row.Classification = "verified"
+				}
 				row.Basis = append(row.Basis, "matching G-code OBJECT_ID on the same plate")
 			} else {
 				row.Classification = "ambiguous"
@@ -217,6 +232,7 @@ func inspectHistoricalMetadata(data []byte, p *ProjectArchive) (ModelSettings, *
 				ev.Ambiguous = append(ev.Ambiguous, fmt.Sprintf("historical identify_id %s has %d plate JSON objects named %q", row.IdentifyID, len(runtimeMatches), row.Name))
 			}
 			ev.Objects = append(ev.Objects, row)
+			seenByIdentify[object.IdentifyID] = len(ev.Objects) - 1
 		}
 	}
 	for plate, ids := range gcodeObjects {

@@ -515,10 +515,26 @@ func sameEvidenceConfigValue(key, a, b string) (bool, string) {
 		}
 		return true, ""
 	}
-	if strings.HasSuffix(key, "_gcode") && normalizeGCodeTemplate(a) == normalizeGCodeTemplate(b) {
-		return true, "escaped_newlines_in_gcode_template"
+	if strings.HasSuffix(key, "_gcode") {
+		a, aList := singleJSONTemplateElement(a)
+		b, bList := singleJSONTemplateElement(b)
+		if normalizeGCodeTemplate(a) == normalizeGCodeTemplate(b) {
+			if aList != bList {
+				return true, "single_element_list_and_escaped_gcode_template"
+			}
+			return true, "escaped_newlines_in_gcode_template"
+		}
 	}
 	return false, ""
+}
+
+func singleJSONTemplateElement(value string) (string, bool) {
+	var list []json.RawMessage
+	trimmed := strings.TrimSpace(value)
+	if strings.HasPrefix(trimmed, "[") && json.Unmarshal([]byte(trimmed), &list) == nil && len(list) == 1 {
+		return string(list[0]), true
+	}
+	return value, false
 }
 
 func normalizeGCodeTemplate(value string) string {
