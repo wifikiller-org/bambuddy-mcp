@@ -1,6 +1,6 @@
 # MCP tools
 
-Version 0.26.0 registers 141 tools. `get_server_info` reports the exact
+Version 0.27.0 registers 144 tools. `get_server_info` reports the exact
 runtime list and count, local-preset read evidence and configured write mode.
 It does not log in or attempt writes; write permissions remain `unverified`.
 
@@ -521,6 +521,9 @@ See [archive access, reconstruction and reprint workflow](archive-reprint.md).
 | `inspect_archive_3mf` | Settings, profiles, objects, parts, modifiers, plates, transforms, painting, slice report and layer summary for `library`, `archive` or `archive_source`. |
 | `preview_editable_project` | Read-only rebuild of a re-sliceable project, with optional object/plate selection, centering and settings changes. |
 | `preview_merge_3mf_projects` | Read-only merge of 2–8 explicit sources; returns selections, ID and filament mappings, conflicts, bounds, destination checks and deterministic result hash when ready. |
+| `preview_reconstruct_3mf_project` | Read-only rebuild of an editable project from a geometry source and a historical G-code 3MF settings source; returns settings evidence, filament and object mappings, blockers, hashes and destination checks. See [reconstruction](3mf-reconstruction.md). |
+| `reconstruct_3mf_project` | Save the previewed reconstruction to a new Library file using geometry, settings and result hashes; verify readback and unchanged sources before an optional native project link. |
+| `compare_sliced_gcode` | Read-only semantic comparison of two embedded plate G-code files with four documented classifications. |
 | `merge_3mf_projects` | Save the previewed merge to a new Library file using ordered source and result hashes. Verify stored bytes, file name and folder before optional native project associations. See [inputs and limits](3mf-merge.md). |
 | `create_editable_project` | Hash-checked, collision-checked, verified write of that project to a version folder. |
 | `list_process_profiles` | Process profiles filtered by printer, nozzle and material name. |

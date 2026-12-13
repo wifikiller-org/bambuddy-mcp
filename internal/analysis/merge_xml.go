@@ -182,6 +182,9 @@ func remapColorPaint(value string, filaments []int) (string, error) {
 		if state >= len(filaments) {
 			return "", fmt.Errorf("color paint references unknown filament %d", state)
 		}
+		if state > 0 && filaments[state] <= 0 {
+			return "", fmt.Errorf("color paint uses unmapped filament %d", state)
+		}
 		state = filaments[state]
 		if state < 3 {
 			out = append(out, hex[state<<2])
@@ -208,6 +211,9 @@ func mergeFilamentID(raw string, mapping []int) (string, error) {
 	n, err := parseCanonicalInt(raw, 0)
 	if err != nil || n >= len(mapping) {
 		return "", fmt.Errorf("invalid filament reference %q", raw)
+	}
+	if n > 0 && mapping[n] <= 0 {
+		return "", fmt.Errorf("filament position %d is used but not mapped", n)
 	}
 	return strconv.Itoa(mapping[n]), nil
 }

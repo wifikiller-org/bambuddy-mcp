@@ -184,6 +184,9 @@ func mergeSequence(raw []byte, plateMap map[int]int, count int, filaments []int,
 					if n < 1 || n >= len(filaments) {
 						return fmt.Errorf("invalid filament %d in %s", n, key)
 					}
+					if filaments[n] <= 0 {
+						return fmt.Errorf("filament %d in %s is used but not mapped", n, key)
+					}
 					v[i] = filaments[n]
 				}
 			case "nozzle_sequence":

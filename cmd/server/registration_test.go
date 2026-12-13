@@ -72,6 +72,7 @@ func TestProductionToolAllowlist(t *testing.T) {
  list_archives get_archive get_archive_print_runs get_archive_image inspect_archive_3mf get_print_errors
  preview_editable_project create_editable_project
  preview_merge_3mf_projects merge_3mf_projects
+ preview_reconstruct_3mf_project reconstruct_3mf_project compare_sliced_gcode
  list_process_profiles get_process_profile compare_process_profiles save_local_process_profile delete_local_process_profile`)
 	var got []string
 	for tool, err := range session.Tools(ctx, nil) {

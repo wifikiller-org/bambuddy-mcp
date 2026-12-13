@@ -275,6 +275,16 @@ func BuildMergedProject(inputs []MergeInput, assignments []MergePlateAssignment,
 	if len(plan.Conflicts) > 0 {
 		return blocked(fmt.Errorf("embedded project settings are incompatible"))
 	}
+	return composeVerifiedMerge(plan, sources, targets, occupancy, cfg)
+}
+
+// composeVerifiedMerge builds and verifies the result package; it is shared by
+// merges and reconstructions so both apply identical layout and slice checks.
+func composeVerifiedMerge(plan *MergePlan, sources []mergeSource, targets map[int]MergePlate, occupancy map[int]int, cfg map[string]json.RawMessage) (*MergePlan, []byte, error) {
+	blocked := func(err error) (*MergePlan, []byte, error) {
+		plan.Blocker = err.Error()
+		return plan, nil, nil
+	}
 	bed, ok := rectangularBed(cfg["printable_area"])
 	_, heightKnown := positiveConfigNumber(cfg["printable_height"])
 	if !ok || !heightKnown {

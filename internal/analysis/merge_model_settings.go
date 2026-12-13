@@ -20,6 +20,25 @@ type MergePart struct {
 	ResultID int `json:"result_part_id"`
 }
 
+func allPartsHaveExtruder(object *mergeElement) bool {
+	parts := 0
+	for _, child := range object.children {
+		if child.Name.Local != "part" {
+			continue
+		}
+		parts++
+		meta, err := child.metadata()
+		// extruder=0 inherits the object's (default) filament.
+		if err != nil || meta["extruder"] == nil {
+			return false
+		}
+		if n, err := strconv.Atoi(strings.TrimSpace(meta["extruder"].attr("value"))); err != nil || n <= 0 {
+			return false
+		}
+	}
+	return parts > 0
+}
+
 func remapScopedSettings(raw []byte, node *mergeElement, filaments []int, edits *[]layoutEdit) error {
 	meta, err := node.metadata()
 	if err != nil {
@@ -36,7 +55,13 @@ func remapScopedSettings(raw []byte, node *mergeElement, filaments []int, edits 
 			}
 		}
 	}
-	if node.Name.Local == "object" && meta["extruder"] == nil && filaments[1] != 1 {
+	// An object without its own extruder only uses the default filament if a
+	// part inherits it; parts with an explicit extruder never do.
+	usesDefault := node.Name.Local == "object" && meta["extruder"] == nil && !allPartsHaveExtruder(node)
+	if usesDefault && len(filaments) > 1 && filaments[1] <= 0 {
+		return fmt.Errorf("object without an explicit extruder uses unmapped default filament 1")
+	}
+	if usesDefault && filaments[1] != 1 {
 		metadata := fmt.Appendf(nil, `<metadata key="extruder" value="%d"/>`, filaments[1])
 		if node.closeAt == node.end {
 			expanded := append(append([]byte{'>'}, metadata...), "</object>"...)
