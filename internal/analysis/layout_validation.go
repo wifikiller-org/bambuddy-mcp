@@ -9,11 +9,13 @@ import (
 
 type InstanceGeometryCheck struct {
 	InstanceIdentity
-	PlateID    *int   `json:"plate_id"`
-	PlateXY    string `json:"plate_xy"`
-	BuildZ     string `json:"build_z"`
-	Exclusions string `json:"exclusion_areas"`
-	PrimeTower string `json:"prime_tower"`
+	PlateID            *int   `json:"plate_id"`
+	PlateXY            string `json:"plate_xy"`
+	BuildZ             string `json:"build_z"`
+	PrintableZ         string `json:"printable_parts_z,omitempty"`
+	ModifierBelowPlate bool   `json:"nonprinting_parts_below_plate,omitempty"`
+	Exclusions         string `json:"exclusion_areas"`
+	PrimeTower         string `json:"prime_tower"`
 }
 
 type NearbyInstances struct {

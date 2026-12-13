@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -72,6 +73,166 @@ func TestReconstructUsesHistoricalSettingsAndRemapsFilaments(t *testing.T) {
 	}
 	if plan.Merge.SlicePreflight == "" || strings.Contains(plan.Merge.SlicePreflight, "slicer_run") {
 		t.Errorf("preflight must not claim a slice: %s", plan.Merge.SlicePreflight)
+	}
+}
+
+func TestReconstructChecksPrintableAndModifierZSeparately(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		buildZ, modifierZ   float64
+		subtype, printableZ string
+		limit               string
+		wantBlocked         bool
+	}{
+		{"partially buried solid", -2, 0, "support_blocker", "partially_below_plate", "", false},
+		{"only modifier buried", 0, -20, "support_blocker", "inside", "", false},
+		{"modifier above cannot rescue buried solid", -41, 50, "support_blocker", "printable_part_not_above_plate", "", true},
+		{"solid only reaches plate from below", -40, 50, "support_blocker", "printable_part_not_above_plate", "", true},
+		{"unknown subtype cannot relax Z check", -2, 0, "unknown_test_part", "unknown_part_subtype", "", true},
+		{"upper build limit", -2, 0, "support_blocker", "partially_below_plate", "height", true},
+		{"XY bound", -2, 0, "support_blocker", "partially_below_plate", "xy", true},
+		{"bed exclusion", -2, 0, "support_blocker", "partially_below_plate", "excluded", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			geom, hist := twoPositionFilaments(t)
+			x := 150
+			switch tc.limit {
+			case "height":
+				mergeTestSettings(t, hist, map[string]any{"printable_height": "35"})
+			case "xy":
+				x = 260
+			case "excluded":
+				mergeTestSettings(t, hist, map[string]any{"bed_exclude_area": []string{"140x104", "146x104", "146x110", "140x110"}})
+			}
+			build := fmt.Sprintf("0 1 0 -1 0 0 0 0 1 %d 100 %g", x, tc.buildZ)
+			geom[mergeRoot] = strings.Replace(geom[mergeRoot], "0 1 0 -1 0 0 0 0 1 150 100 0", build, 1)
+			geom[ModelSettingsMember] = strings.Replace(geom[ModelSettingsMember], `subtype="modifier_part"`, `subtype="`+tc.subtype+`"`, 1)
+			modifier := fmt.Sprintf(`transform="1 0 0 0 1 0 0 0 1 0 0 %g"`, tc.modifierZ)
+			geom[mergeRoot] = strings.Replace(geom[mergeRoot], `p:UUID="00020001-b206-40ff-9872-83e8017abed1" transform="1 0 0 0 1 0 0 0 1 0 0 0"`, `p:UUID="00020001-b206-40ff-9872-83e8017abed1" `+modifier, 1)
+			req := reconstructRequest(geom, hist)
+			req.Geometry.Selection.Instances = []InstanceIdentity{{ObjectID: 4, InstanceID: 0}}
+			plan, out, err := ReconstructProjectWithSettings(req)
+			if err != nil || (out == nil) != tc.wantBlocked || plan.Merge.Geometry == nil {
+				t.Fatalf("unexpected result: %v, blockers: %v", err, plan.Blockers)
+			}
+			check := plan.Merge.Geometry.Checks[0]
+			if check.PrintableZ != tc.printableZ || (tc.limit == "xy" && check.PlateXY != "outside") ||
+				(tc.limit == "excluded" && check.Exclusions != "possible_conflict") ||
+				(tc.limit == "height" && check.BuildZ != "outside") {
+				t.Fatalf("wrong geometry evidence: %+v", check)
+			}
+			if tc.wantBlocked {
+				return
+			}
+			if !check.ModifierBelowPlate || check.BuildZ != tc.printableZ {
+				t.Fatalf("missing lower-Z evidence: %+v", check)
+			}
+			layout := resultLayout(t, out)
+			root := mustMember(t, out, mergeRoot)
+			mesh := mustMember(t, out, "3D/Objects/source_1/object_2.model")
+			if layout.Instances[0].Transform[11] != tc.buildZ || !bytes.Contains(root, []byte(modifier)) ||
+				!bytes.Contains(mustMember(t, out, ModelSettingsMember), []byte(`subtype="support_blocker"`)) ||
+				!bytes.Contains(mesh, []byte(`paint_supports="4" paint_seam="8"`)) {
+				t.Fatal("build Z, blocker transform, subtype or paint changed")
+			}
+			if tc.buildZ < 0 {
+				merged, data, err := BuildMergedProject([]MergeInput{req.Geometry, req.Geometry}, nil, nil)
+				if err != nil || data != nil || merged.Geometry == nil || merged.Geometry.Checks[0].BuildZ != "outside" {
+					t.Fatalf("ordinary merge lower-Z check changed: %+v, %v", merged, err)
+				}
+			}
+		})
+	}
+}
+
+func TestReconstructAppliesOnlyUnanimousHistoricalSupportHeight(t *testing.T) {
+	const key = "independent_support_layer_height"
+	geometry, baseline := twoPositionFilaments(t)
+	for _, tc := range []struct {
+		name, second, want string
+		stored             any
+	}{
+		{"string scalar", "; " + key + " = false\n", `"0"`, "1"},
+		{"boolean scalar", "; " + key + " = 0\n", "false", true},
+		{"missing value on second plate", "; layer_height = 0.16\n", "", "1"},
+		{"conflicting plate", "; " + key + " = 1\n", "", "1"},
+		{"duplicate even when last agrees with stored", "; " + key + " = 0\n; " + key + " = 1\n", "", "1"},
+		{"invalid boolean", "; " + key + " = 0.0\n", "", "1"},
+		{"multiple blocks", "; " + key + " = 0\n; CONFIG_BLOCK_END\n; CONFIG_BLOCK_START\n; " + key + " = 0\n", "", "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hist := historicalSource(t, baseline, map[string]any{
+				key: tc.stored, "filament_diameter_map": []string{"1.75", "1.75"}, "filament_dev_value_count": []string{"0", "0"},
+			}, map[string]string{
+				key: "0", "sparse_infill_pattern": "grid", "filament_dev_value_count": "0;0", "filament_diameter_map": `"";""`,
+				"different_settings_to_system": `"layer_height";"";""`,
+			})
+			hist["Metadata/plate_2.gcode"] = "; CONFIG_BLOCK_START\n" + tc.second + "; CONFIG_BLOCK_END\n"
+			plan, out, err := ReconstructProjectWithSettings(reconstructRequest(geometry, hist))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == "" {
+				if out != nil || len(plan.Settings.AppliedGCodeSettings) != 0 || !strings.Contains(strings.Join(plan.Blockers, " "), key) {
+					t.Fatalf("ambiguous historical settings accepted: %+v", plan)
+				}
+				return
+			}
+			if out == nil || len(plan.Settings.AppliedGCodeSettings) != 1 {
+				t.Fatalf("unanimous evidence not applied: %+v, %v", plan.Settings, plan.Blockers)
+			}
+			got, _ := readJSONObject(mustMember(t, out, ProjectSettingsMember))
+			want, _ := readJSONObject([]byte(hist[ProjectSettingsMember]))
+			if string(got[key]) != tc.want || len(got) != len(want) {
+				t.Fatalf("unexpected settings change: value=%s, count=%d want %d", got[key], len(got), len(want))
+			}
+			for setting, value := range want {
+				if setting != key && !equalJSON(got[setting], value) {
+					t.Errorf("unrelated historical %s changed: %s to %s", setting, value, got[setting])
+				}
+			}
+			manual := strings.Join(plan.Settings.ManualChangeCandidate, ",")
+			if strings.Contains(manual, key) || !strings.Contains(manual, "sparse_infill_pattern") ||
+				!strings.Contains(manual, "different_settings_to_system") || !strings.Contains(manual, "filament_diameter_map") ||
+				!strings.Contains(strings.Join(plan.Settings.GCodeNormalizations, ","), "filament_dev_value_count:") {
+				t.Fatalf("wrong distinction between applied settings, other deviations, and normalization: %+v", plan.Settings)
+			}
+		})
+	}
+}
+
+func TestReconstructRequiresCoverageOfAllEmbeddedGCodeForOverride(t *testing.T) {
+	const key = "independent_support_layer_height"
+	geometry, baseline := twoPositionFilaments(t)
+	for _, name := range []string{"Metadata/plate_2.gcode.gz", "Metadata/plate_2.GCODE", "Metadata/other.gcode"} {
+		t.Run(name, func(t *testing.T) {
+			hist := historicalSource(t, baseline, map[string]any{key: "1"}, map[string]string{key: "0"})
+			member := "; CONFIG_BLOCK_START\n; " + key + " = 1\n; CONFIG_BLOCK_END\n"
+			if strings.HasSuffix(name, ".gz") {
+				var compressed bytes.Buffer
+				w := gzip.NewWriter(&compressed)
+				if _, err := w.Write([]byte(member)); err != nil {
+					t.Fatal(err)
+				}
+				if err := w.Close(); err != nil {
+					t.Fatal(err)
+				}
+				member = compressed.String()
+			}
+			hist[name] = member
+			plan, out, err := ReconstructProjectWithSettings(reconstructRequest(geometry, hist))
+			if err != nil || out != nil || len(plan.Settings.AppliedGCodeSettings) != 0 ||
+				!strings.Contains(strings.Join(plan.Blockers, " "), name) {
+				t.Fatalf("unchecked G-code did not block the override: %v, %v", err, plan.Blockers)
+			}
+
+			delete(hist, "Metadata/plate_1.gcode")
+			plan, out, err = ReconstructProjectWithSettings(reconstructRequest(geometry, hist))
+			if err != nil || out == nil || plan.Settings.Classification != "stored_settings_only" ||
+				!strings.Contains(strings.Join(plan.Settings.NotReconstructable, " "), name) {
+				t.Fatalf("noncanonical G-code alone must leave stored settings unconfirmed: %v, %+v", err, plan)
+			}
+		})
 	}
 }
 

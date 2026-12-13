@@ -7,8 +7,9 @@ editable Bambu Studio project from two explicit sources:
   instances, transforms, mirroring, paint, modifiers, negative volumes,
   positional sidecars and plate positions (reuses the merge pipeline).
 - `settings_source`: historical G-code 3MF or archive. Its
-  `Metadata/project_settings.config` is copied **verbatim**. No build structure
-  is required. Only `wipe_tower_x/y` come from the geometry (warning issued).
+  `Metadata/project_settings.config` supplies the stored values. No build
+  structure is required. `wipe_tower_x/y` come from the geometry. Only the
+  explicitly supported G-code override below can replace a stored value.
 
 Arguments: `geometry_source` (`source_type`, `source_id`, optional `selection`),
 `settings_source`, `filament_mapping`, `object_mapping`,
@@ -20,9 +21,9 @@ Arguments: `geometry_source` (`source_type`, `source_id`, optional `selection`),
 
 `settings_evidence.classification` is `stored_settings_only`,
 `stored_settings_confirmed_by_gcode`, `stored_settings_partly_confirmed_by_gcode`
-or `stored_settings_deviate_from_gcode`. Keys differing from the embedded
-G-code CONFIG_BLOCK are listed as possible manual changes. Settings that
-neither source records are not reconstructable and are never claimed.
+or `stored_settings_deviate_from_gcode`. Deviations remain visible even when
+applied; unapplied discrepancies are candidates for review, not proof of
+manual changes. Settings that neither source records are not reconstructable.
 
 `settings_evidence.historical_metadata` independently audits the package
 without requiring a standard 3MF build:
@@ -63,8 +64,31 @@ and rule. Boolean or process values such as `enable_prime_tower` and
 `independent_support_layer_height` are not normalized beyond their established
 typed comparison.
 
+`independent_support_layer_height` is an allowlisted scalar boolean. If the
+stored value differs and every embedded plate G-code has exactly one complete
+CONFIG_BLOCK with one unambiguous, matching boolean assignment, the recorded
+G-code value takes precedence. The preview reports the override in
+`applied_gcode_settings` alongside the original discrepancy. An observed
+conflict blocks reconstruction if the evidence is incomplete or inconsistent,
+including when additional compressed or noncanonical G-code members cannot be
+checked. This does not convert arbitrary G-code fields to project settings:
+`different_settings_to_system` is preserved as stored override metadata,
+an equivalent `filament_dev_value_count` list is serialization evidence,
+and blank `filament_diameter_map` G-code entries do not prove an explicit
+diameter or justify replacing the stored map.
+
 ## Blockers
 
+- Reconstruction's lower-Z check accepts a partly submerged printable part
+  without lifting or clipping the model. A printable part entirely at or below
+  the plate does not pass, even if a modifier extends above it. Identified
+  support blockers, enforcers, negative volumes and parameter modifiers may
+  extend below the plate without counting as printable geometry. The preview
+  reports `printable_parts_z` and whether a nonprinting part extends below
+  the plate. Unknown part types and nonprintable build items retain the
+  original strict bounds check. Upper-Z, XY, exclusion and overlap checks
+  still use the full geometry and are unchanged, as are ordinary merge checks.
+  These are mesh bounding-box checks, not proof of sliceability.
 - Filament tables differ and no unique identical full profile match exists:
   pass `filament_mapping` (one historical position per geometry position,
   0 = unused; unused only). A used, unmapped filament blocks.

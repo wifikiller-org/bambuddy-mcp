@@ -261,6 +261,12 @@ type expandedInstance struct {
 	scale          float64
 	vertices       []vertex
 	triangles      []triangle
+	parts          []meshPartZ
+}
+
+type meshPartZ struct {
+	id       int
+	min, max float64
 }
 
 func walkGeometry(data []byte, visit func(expandedInstance) error) error {
@@ -268,6 +274,10 @@ func walkGeometry(data []byte, visit func(expandedInstance) error) error {
 }
 
 func walkGeometryContext(ctx context.Context, data []byte, visit func(expandedInstance) error) error {
+	return walkGeometryParts(ctx, data, false, visit)
+}
+
+func walkGeometryParts(ctx context.Context, data []byte, collectParts bool, visit func(expandedInstance) error) error {
 	zr, e := readArchive(data)
 	if e != nil {
 		return e
@@ -308,6 +318,20 @@ func walkGeometryContext(ctx context.Context, data []byte, visit func(expandedIn
 	}
 	var expand func(string, instance, []matrix, int) ([]vertex, []triangle, error)
 	expanded, triangles, visited := 0, 0, 0
+	var parts []meshPartZ
+	recordPart := func(id int, v []vertex, t []triangle) {
+		if !collectParts {
+			return
+		}
+		part := meshPartZ{id: id, min: math.Inf(1), max: math.Inf(-1)}
+		for _, tr := range t {
+			for _, i := range [...]int{tr.A, tr.B, tr.C} {
+				part.min = min(part.min, v[i].Z)
+				part.max = max(part.max, v[i].Z)
+			}
+		}
+		parts = append(parts, part)
+	}
 	expand = func(name string, in instance, parents []matrix, depth int) ([]vertex, []triangle, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
@@ -377,10 +401,16 @@ func walkGeometryContext(ctx context.Context, data []byte, visit func(expandedIn
 					return nil, nil, fmt.Errorf("invalid triangle index")
 				}
 			}
+			if depth == 0 && (len(v) > 0 || len(obj.Components) == 0) {
+				recordPart(in.ID, v, t)
+			}
 			for _, child := range obj.Components {
 				cv, ct, e := expand(name, child, chain, depth+1)
 				if e != nil {
 					return nil, nil, e
+				}
+				if depth == 0 {
+					recordPart(child.ID, cv, ct)
 				}
 				offset := len(v)
 				for _, tr := range ct {
@@ -395,6 +425,7 @@ func walkGeometryContext(ctx context.Context, data []byte, visit func(expandedIn
 
 	ordinals := map[int]int{}
 	for index, in := range m.Build {
+		parts = nil
 		v, t, e := expand(rootModel, in, nil, 0)
 		if e != nil {
 			return e
@@ -404,7 +435,7 @@ func walkGeometryContext(ctx context.Context, data []byte, visit func(expandedIn
 		}
 		ordinal := ordinals[in.ID]
 		ordinals[in.ID]++
-		if err := visit(expandedInstance{in, index, ordinal, componentPath(rootModel, in.Path), scale, v, t}); err != nil {
+		if err := visit(expandedInstance{in, index, ordinal, componentPath(rootModel, in.Path), scale, v, t, parts}); err != nil {
 			return err
 		}
 	}
