@@ -534,7 +534,7 @@ func objectMappingBlockers(req ReconstructRequest, src mergeSource, histArchive 
 			blockers = append(blockers, msg+"; map the object or set accept_untransferred_object_overrides")
 		}
 	}
-	blockers = append(blockers, historicalSidecarBlockers(req, histArchive, histModel, hist, plan)...)
+	blockers = append(blockers, historicalSidecarBlockers(req, histArchive, histModel, histMeta, hist, plan)...)
 	if len(summary) > 0 {
 		plan.Settings.ObjectOverrides = summary
 		if req.AcceptObject {
@@ -547,8 +547,8 @@ func objectMappingBlockers(req ReconstructRequest, src mergeSource, histArchive 
 // historicalSidecarBlockers reports historical plate overrides and height
 // range settings. Neither is transferred, and plate or object IDs alone do not
 // establish a correspondence with the geometry source.
-func historicalSidecarBlockers(req ReconstructRequest, histArchive *ProjectArchive, histModel ModelSettings, hist map[string]json.RawMessage, plan *ReconstructPlan) []string {
-	var found []string
+func historicalSidecarBlockers(req ReconstructRequest, histArchive *ProjectArchive, histModel ModelSettings, histMeta *HistoricalMetadataEvidence, hist map[string]json.RawMessage, plan *ReconstructPlan) []string {
+	found := append([]string(nil), histMeta.plateMetadataIssues...)
 	for _, plate := range histModel.Plates {
 		id := plate.Settings["plater_id"]
 		for key, value := range plate.Settings {

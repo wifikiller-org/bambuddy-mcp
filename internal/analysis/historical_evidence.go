@@ -34,6 +34,7 @@ type HistoricalMetadataEvidence struct {
 	Objects                 []HistoricalObjectEvidence `json:"objects"`
 	Ambiguous               []string                   `json:"ambiguous,omitempty"`
 	NotReconstructable      []string                   `json:"not_reconstructable,omitempty"`
+	plateMetadataIssues     []string
 }
 
 type historicalPlateObject struct {
@@ -45,6 +46,11 @@ type historicalPlateObject struct {
 
 type historicalPlateJSON struct {
 	Objects []historicalPlateObject `json:"bbox_objects"`
+}
+
+type historicalPlateIndex struct {
+	byName   map[string][]int
+	idCounts map[int]int
 }
 
 func readHistoricalModelSettings(p *ProjectArchive) (ModelSettings, bool, error) {
@@ -66,14 +72,28 @@ func readHistoricalModelSettings(p *ProjectArchive) (ModelSettings, bool, error)
 	if len(model.Objects) > 0 {
 		return model, false, fmt.Errorf("model settings contain object records but failed strict parsing")
 	}
+	return model, false, nil
+}
+
+func auditHistoricalPlateMetadata(model *ModelSettings) []string {
+	var issues []string
 	for i := range model.Plates {
 		plate := &model.Plates[i]
-		plate.Settings = metadataMap(plate.Metadata)
+		settings, duplicates := unambiguousMetadata(plate.Metadata)
+		plate.Settings = settings
+		for _, key := range duplicates {
+			issues = append(issues, fmt.Sprintf("historical %s plate record %d has ambiguous duplicate metadata key %q", ModelSettingsMember, i+1, key))
+		}
 		for j := range plate.Instances {
-			plate.Instances[j].Settings = metadataMap(plate.Instances[j].Metadata)
+			instance := &plate.Instances[j]
+			settings, duplicates := unambiguousMetadata(instance.Metadata)
+			instance.Settings = settings
+			for _, key := range duplicates {
+				issues = append(issues, fmt.Sprintf("historical %s plate record %d instance record %d has ambiguous duplicate metadata key %q", ModelSettingsMember, i+1, j+1, key))
+			}
 		}
 	}
-	return model, false, nil
+	return issues
 }
 
 // ReadInspectableModelSettings keeps the strict model reader for editing and
@@ -95,6 +115,7 @@ func ReadInspectableModelSettings(data []byte) (ModelSettings, error) {
 	model.HistoricalMetadata = evidence
 	model.ResolutionState = "historical_metadata_evidence_only; standard model build and effective object/part slicer values are unavailable"
 	model.ConfigurationWarnings = append(model.ConfigurationWarnings, evidence.NotReconstructable...)
+	model.ConfigurationWarnings = append(model.ConfigurationWarnings, evidence.Ambiguous...)
 	return model, nil
 }
 
@@ -133,15 +154,26 @@ func inspectHistoricalMetadata(data []byte, p *ProjectArchive) (ModelSettings, *
 	ev.ModelSettingsHasObjects = modelHasObjects
 	if err != nil {
 		ev.Sources = append(ev.Sources, HistoricalMetadataSource{Member: ModelSettingsMember, Classification: "not_reconstructable", Detail: err.Error()})
-		ev.NotReconstructable = append(ev.NotReconstructable, fmt.Sprintf("%s cannot be parsed: %v", ModelSettingsMember, err))
+		issue := fmt.Sprintf("%s cannot be parsed: %v", ModelSettingsMember, err)
+		ev.NotReconstructable = append(ev.NotReconstructable, issue)
+		if p.members[ModelSettingsMember] != nil {
+			ev.plateMetadataIssues = append(ev.plateMetadataIssues, issue)
+		}
 	} else {
 		detail := "valid plate metadata"
+		classification := "verified"
 		if modelHasObjects {
 			detail = fmt.Sprintf("%d explicit objects and %d plates", len(model.Objects), len(model.Plates))
 		} else {
 			detail = fmt.Sprintf("%d plate records, but no historical object records", len(model.Plates))
 		}
-		ev.Sources = append(ev.Sources, HistoricalMetadataSource{Member: ModelSettingsMember, Classification: "verified", Detail: detail})
+		ev.plateMetadataIssues = auditHistoricalPlateMetadata(&model)
+		if len(ev.plateMetadataIssues) > 0 {
+			classification = "ambiguous"
+			detail += "; repeated plate or instance metadata keys"
+			ev.Ambiguous = append(ev.Ambiguous, ev.plateMetadataIssues...)
+		}
+		ev.Sources = append(ev.Sources, HistoricalMetadataSource{Member: ModelSettingsMember, Classification: classification, Detail: detail})
 	}
 
 	labels, err := SlicedObjectLabels(data)
@@ -151,7 +183,7 @@ func inspectHistoricalMetadata(data []byte, p *ProjectArchive) (ModelSettings, *
 	} else {
 		ev.Sources = append(ev.Sources, HistoricalMetadataSource{Member: "Metadata/slice_info.config", Classification: "verified", Detail: fmt.Sprintf("%d sliced plates with object labels", len(labels))})
 	}
-	plateObjects := map[int][]historicalPlateObject{}
+	plateObjects := map[int]historicalPlateIndex{}
 	for name := range p.members {
 		var plate int
 		if _, err = fmt.Sscanf(name, "Metadata/plate_%d.json", &plate); err != nil || name != fmt.Sprintf("Metadata/plate_%d.json", plate) {
@@ -167,8 +199,20 @@ func inspectHistoricalMetadata(data []byte, p *ProjectArchive) (ModelSettings, *
 			ev.Sources = append(ev.Sources, HistoricalMetadataSource{Member: name, Classification: "ambiguous", Detail: readErr.Error()})
 			continue
 		}
-		plateObjects[plate] = doc.Objects
-		ev.Sources = append(ev.Sources, HistoricalMetadataSource{Member: name, Classification: "verified", Detail: fmt.Sprintf("%d bounding-box object records", len(doc.Objects))})
+		index := historicalPlateIndex{byName: map[string][]int{}, idCounts: map[int]int{}}
+		classification := "verified"
+		for _, object := range doc.Objects {
+			if object.Name != "" && object.Name != "wipe_tower" {
+				index.byName[object.Name] = append(index.byName[object.Name], object.ID)
+			}
+			index.idCounts[object.ID]++
+			if object.ID > 0 && index.idCounts[object.ID] == 2 {
+				classification = "ambiguous"
+				ev.Ambiguous = append(ev.Ambiguous, fmt.Sprintf("%s repeats runtime object ID %d", name, object.ID))
+			}
+		}
+		plateObjects[plate] = index
+		ev.Sources = append(ev.Sources, HistoricalMetadataSource{Member: name, Classification: classification, Detail: fmt.Sprintf("%d bounding-box object records", len(doc.Objects))})
 	}
 
 	gcodeObjects := map[int]map[string]int{}
@@ -219,16 +263,18 @@ func inspectHistoricalMetadata(data []byte, p *ProjectArchive) (ModelSettings, *
 				row.Classification = "ambiguous"
 				ev.Ambiguous = append(ev.Ambiguous, fmt.Sprintf("historical identify_id %s on plate %d is not present in that plate's G-code", row.IdentifyID, plate))
 			}
-			var runtimeMatches []historicalPlateObject
-			for _, candidate := range plateObjects[plate] {
-				if candidate.Name != "" && candidate.Name == object.Name && candidate.Name != "wipe_tower" {
-					runtimeMatches = append(runtimeMatches, candidate)
-				}
-			}
+			index := plateObjects[plate]
+			runtimeMatches := index.byName[object.Name]
 			switch len(runtimeMatches) {
 			case 1:
-				row.RuntimeObjectID = runtimeMatches[0].ID
-				row.Basis = append(row.Basis, "unique name-correlated plate JSON bounding box")
+				id := runtimeMatches[0]
+				if id <= 0 || index.idCounts[id] != 1 {
+					row.Classification = "ambiguous"
+					ev.Ambiguous = append(ev.Ambiguous, fmt.Sprintf("historical identify_id %s on plate %d matches a missing, invalid or repeated plate JSON runtime object ID %d", row.IdentifyID, plate, id))
+				} else {
+					row.RuntimeObjectID = id
+					row.Basis = append(row.Basis, "unique plate JSON name and runtime object ID on the same plate")
+				}
 			case 0:
 			default:
 				row.Classification = "ambiguous"

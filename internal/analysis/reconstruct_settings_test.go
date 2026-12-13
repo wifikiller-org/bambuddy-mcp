@@ -206,11 +206,84 @@ func TestHistoricalDuplicateIdentifyIDRemainsAmbiguous(t *testing.T) {
 }
 
 func TestHistoricalDuplicatePlateIndexIsRejected(t *testing.T) {
-	data := testfixtures.Zip(map[string]string{
-		"Metadata/slice_info.config": `<config><plate><metadata key="index" value="1"/><object identify_id="201" name="A"/></plate><plate><metadata key="index" value="1"/><object identify_id="202" name="B"/></plate></config>`,
-	})
-	if _, err := SlicedObjectLabels(data); err == nil || !strings.Contains(err.Error(), "duplicate slice_info plate index") {
-		t.Fatalf("duplicate plate records must not overwrite identity evidence: %v", err)
+	for _, xml := range []string{
+		`<config><plate><metadata key="index" value="1"/><object identify_id="201" name="A"/></plate><plate><metadata key="index" value="1"/><object identify_id="202" name="B"/></plate></config>`,
+		`<config><plate><metadata key="index" value="1"/><metadata key="index" value="2"/><object identify_id="201" name="A"/></plate></config>`,
+	} {
+		data := testfixtures.Zip(map[string]string{"Metadata/slice_info.config": xml})
+		if _, err := SlicedObjectLabels(data); err == nil || !strings.Contains(err.Error(), "duplicate slice_info plate index") {
+			t.Errorf("duplicate indices must not overwrite identity evidence: %v", err)
+		}
+	}
+}
+
+func TestHistoricalDuplicatePlateMetadataBlocksWithoutAcknowledgement(t *testing.T) {
+	geometry := twoFilamentFixture(t, false)
+	hist := historicalSource(t, twoFilamentFixture(t, true), map[string]any{"curr_bed_type": "Textured PEI Plate"}, nil)
+	hist[ModelSettingsMember] = `<config><plate><metadata key="plater_id" value="1"/><metadata key="bed_type" value="Cool Plate"/><metadata key="bed_type" value="Textured PEI Plate"/></plate></config>`
+	req := reconstructRequest(geometry, hist)
+	req.Geometry.Selection.Objects = []int{2}
+	req.AcceptObject = false
+	plan, out, err := ReconstructProjectWithSettings(req)
+	const diagnostic = `ambiguous duplicate metadata key "bed_type"`
+	if err != nil || out != nil || !strings.Contains(strings.Join(plan.Blockers, ";"), diagnostic) {
+		t.Fatalf("duplicate plate override must block: %v, %v", plan.Blockers, err)
+	}
+	model, err := ReadInspectableModelSettings(req.Settings)
+	if err != nil || model.HistoricalMetadata == nil || !strings.Contains(strings.Join(model.HistoricalMetadata.Ambiguous, ";"), diagnostic) {
+		t.Fatalf("inspection must report ambiguous plate evidence: %+v, %v", model.HistoricalMetadata, err)
+	}
+	if _, ok := model.Plates[0].Settings["bed_type"]; ok || model.Plates[0].Settings["plater_id"] != "1" {
+		t.Errorf("inspection must keep only unambiguous settings: %v", model.Plates[0].Settings)
+	}
+	req.AcceptObject = true
+	plan, out, err = ReconstructProjectWithSettings(req)
+	if err != nil || out == nil || !strings.Contains(strings.Join(plan.Warnings, ";"), diagnostic) {
+		t.Fatalf("acknowledgement must retain the ambiguity warning: %v, %v, %v", plan.Warnings, plan.Blockers, err)
+	}
+}
+
+func TestHistoricalRuntimeObjectIDsAreUniquePerPlate(t *testing.T) {
+	for _, samePlate := range []bool{true, false} {
+		_, hist := twoPositionFilaments(t)
+		const a = `<object identify_id="201" name="A"/>`
+		const b = `<object identify_id="202" name="B"/>`
+		const bboxA = `{"id":320,"name":"A"}`
+		const bboxB = `{"id":320,"name":"B"}`
+		gcode := hist["Metadata/plate_1.gcode"]
+		if samePlate {
+			hist["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/>` + a + b + `</plate></config>`
+			hist["Metadata/plate_1.json"] = `{"bbox_objects":[` + bboxA + `,` + bboxB + `]}`
+			hist["Metadata/plate_1.gcode"] = "; OBJECT_ID: 201\n; OBJECT_ID: 202\n" + gcode
+		} else {
+			hist["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/>` + a + `</plate><plate><metadata key="index" value="2"/>` + b + `</plate></config>`
+			hist["Metadata/plate_1.json"] = `{"bbox_objects":[` + bboxA + `]}`
+			hist["Metadata/plate_2.json"] = `{"bbox_objects":[` + bboxB + `]}`
+			hist["Metadata/plate_1.gcode"] = "; OBJECT_ID: 201\n" + gcode
+			hist["Metadata/plate_2.gcode"] = "; OBJECT_ID: 202\n" + gcode
+		}
+		data := testfixtures.Zip(hist)
+		archive, _, _, err := inspectHistoricalSettings(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, evidence := inspectHistoricalMetadata(data, archive)
+		mappings := deriveHistoricalObjectMappings(evidence, map[string]string{"2": "A", "3": "B"}, func(int) bool { return true })
+		if len(evidence.Objects) != 2 {
+			t.Fatalf("expected two evidence rows: %+v", evidence.Objects)
+		}
+		if samePlate {
+			if len(mappings) != 0 || !strings.Contains(strings.Join(evidence.Ambiguous, ";"), "repeats runtime object ID 320") {
+				t.Fatalf("a reused ID on one plate must not map: %+v, %+v", mappings, evidence)
+			}
+			for _, row := range evidence.Objects {
+				if row.Classification != "ambiguous" || row.RuntimeObjectID != 0 {
+					t.Errorf("shared runtime ID must not be reported as verified: %+v", row)
+				}
+			}
+		} else if len(mappings) != 2 || len(evidence.Ambiguous) != 0 {
+			t.Fatalf("separate plates have independent runtime IDs: %+v, %+v", mappings, evidence)
+		}
 	}
 }
 

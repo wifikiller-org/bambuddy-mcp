@@ -50,6 +50,26 @@ func metadataMap(m []Metadata) map[string]string {
 	}
 	return out
 }
+
+func unambiguousMetadata(entries []Metadata) (map[string]string, []string) {
+	values := make(map[string]string, len(entries))
+	duplicates := map[string]bool{}
+	var keys []string
+	for _, entry := range entries {
+		if entry.Key == "" || duplicates[entry.Key] {
+			continue
+		}
+		if _, seen := values[entry.Key]; seen {
+			delete(values, entry.Key)
+			duplicates[entry.Key] = true
+			keys = append(keys, entry.Key)
+		} else {
+			values[entry.Key] = entry.Value
+		}
+	}
+	return values, keys
+}
+
 func ReadModelSettings(data []byte) (ModelSettings, error) {
 	b, err := Member(data, ModelSettingsMember, 8<<20)
 	if err != nil {

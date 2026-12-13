@@ -13,7 +13,9 @@ model build.
   contains no `<object>` nodes.
 - Historical identities are joined across `slice_info.config`, G-code
   `OBJECT_ID` markers and `plate_<n>.json`. A unique, corroborated mapping can
-  be derived; names or IDs alone are never mapped implicitly.
+  be derived; names or IDs alone are never mapped implicitly. Repeated
+  plate-local runtime IDs are ambiguous, and duplicate historical plate
+  settings require explicit acknowledgement instead of taking the last value.
 - Conservative list and G-code-template serialization equivalence is reported.
   A literal backslash followed by `n` stays distinct from a newline.
   Real process/boolean deviations, including
