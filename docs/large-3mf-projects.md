@@ -24,19 +24,70 @@ Use spool resolution for a cross-printer slice. This submits the explicit machin
 
 BamBuddy applies selected machine settings and the process/filament presets in preset mode. Its source support carry-over and selected design overrides can contribute project values. Explicit process_overrides are applied last at the global process level through the upstream SliceRequest. Object and part settings remain scoped to those entities. The API does not expose an equally scoped per-slot filament-temperature override for this mode. Verify the selected filament preset's temperatures before submitting a slice with an exact temperature requirement. Spool colors are sent in the same order as the resolved filament references. Inspect the output for preserved slot positions and painting.
 
-## Magic GiftBox regression
+## Regression: large multi-part project
 
-The download of Library 112 was 53,813,998 compressed bytes, 238,525,378 declared expanded ZIP bytes and 221,889,000 model XML bytes across multiple members. Object 13 has several occurrences of part ID 9 and the root model reuses the same model member and resource with different transformations. The expand operation traverses 2,794,296 vertices.
+The original test used a multi-part project with repeated part IDs within
+one object. Its root model referenced the same resource in the same model
+member with different transforms. These measurements explain why a file
+that fits the download limit can still exceed the geometry limits:
 
-The settings preview previously stopped at its 32 MiB download ceiling. The geometry path failed at the 128 MiB cumulative model XML and 2,000,000 expanded vertex ceilings. The source also contains slice artifacts, so writes require reconstruction. The source SHA-256 was 01aee65504831ebcca82839d229ddbcb479db1e0cc631480451040313f87c518. The read-only local test uses the real production download and checks settings inspection, dry-run, reconstruction, preflight and source hash.
+| Measurement | Observed | Previous limit exceeded |
+| --- | ---: | ---: |
+| Compressed download | 53,813,998 bytes | 32 MiB (settings preview) |
+| Declared expanded ZIP size | 238,525,378 bytes | — |
+| Model XML across all members | 221,889,000 bytes | 128 MiB |
+| Expanded vertices | 2,794,296 | 2,000,000 |
 
-In the installed sidecar, SUNLU PETG @BBL A1 inherits 60 °C initial and regular from SUNLU PETG @base; Generic PETG @BBL A1 specifies 80 °C for both. The installed BamBuddy preset-values API only serves the process slot and SliceRequest has no per-slot filament-temperature override for explicit-preset slicing. Neither existing preset satisfies the 70 °C acceptance condition. No Library file or slice was created. Align compatible profiles before using the write and slice steps below.
+The local read-only check covered settings inspection, dry-run,
+reconstruction, preflight and source hash verification. The source included
+slice artifacts, so it required reconstruction before editing. Neither PETG
+profile met the 70 °C Textured PEI target: one specified 60 °C and the other
+80 °C for both initial and subsequent layers. **No Library file or slice was
+created.** The tested preset-values API served only the process slot, and
+`SliceRequest` had no per-slot filament-temperature override in preset mode.
 
-After the updated MCP server is available, use these requests in sequence. Do not retry an uncertain write. Resolve the names and verify conditions before moving to the next step.
+### Reproduce the check with your own files
 
-1. Call get_server_info, inspect_3mf with {"id":112}, inspect_model_settings with {"id":112}, inspect_project_instances with {"id":112}, and validate_project_geometry with {"id":112}. Use inspect_archive_3mf with {"source_type":"library","source_id":112} for the archive analysis.
-2. Call resolve_spool_filament_profile with printer {"source":"standard","id":"Bambu Lab A1 0.4 nozzle"} and resolution {"printer_model":"A1","nozzle_diameter":"0.4","spools":[{"spool_id":8},{"spool_id":3}]}. Verify names, colors and compatible 0.4 mm profiles. The inventory assigns spool 8 to SUNLU and spool 3 to Generic PETG. The queried local and standard slicer catalog contained no Elegoo-named profile. Verify 70 °C both initially and regularly for Textured PEI on both resolved profiles before slicing.
-3. Call preview_3mf_changes with {"id":112,"changes":{"layer_height":0.16,"enable_support":true,"support_type":"normal(auto)","brim_type":"outer_only","brim_width":5,"sparse_infill_pattern":"gyroid","enable_prime_tower":true}}. Call preview_editable_project with {"source_type":"library","source_id":112,"folder_id":38,"filename":"Magic_GiftBox_A1_016_PETG.3mf","changes":{"layer_height":0.16,"enable_support":true,"support_type":"normal(auto)","brim_type":"outer_only","brim_width":5,"sparse_infill_pattern":"gyroid","enable_prime_tower":true}}. Check successful preflight, unchanged object placements and free filename. In case of conflict choose a distinct name and preview it.
-4. Call create_editable_project with the exact editable preview arguments plus expected_source_sha256 and expected_result_sha256 from the preview. Require the original unchanged confirmation and verify the new ID and hash with inspect_archive_3mf.
-5. Call slice_model with {"id":NEW_ID,"plate":0,"folder_id":38,"printer":{"source":"standard","id":"Bambu Lab A1 0.4 nozzle"},"process":{"source":"standard","id":"0.16mm High Quality @BBL A1"},"resolution":{"printer_model":"A1","nozzle_diameter":"0.4","spools":[{"spool_id":8},{"spool_id":3}]},"bed_type":"Textured PEI Plate","process_overrides":{"layer_height":0.16,"enable_support":true,"support_type":"normal(auto)","brim_type":"outer_only","brim_width":5,"sparse_infill_pattern":"gyroid","enable_prime_tower":true}}.
-6. Call get_slice_status with {"id":JOB_ID} until terminal. Call get_slice_report with {"id":RESULT_ID} and validate_slice_filament_profiles with {"id":RESULT_ID,"expected_names":["SUNLU PETG @BBL A1","Generic PETG @BBL A1"],"nozzle_diameter":"0.4"}. Verify the G-code setting evidence, nozzle, bed type, temperatures, colors, placements, plate reports and warnings. Repeat the source hash readback for Library 112.
+Use a dedicated test project and [version folder](library-folders.md).
+Resolve all IDs in your own installation. Stop on ambiguous results and
+never repeat an uncertain write automatically.
+
+1. Check `get_server_info`. Use the exact Library file ID for `inspect_3mf`,
+   `inspect_model_settings`, `inspect_project_instances` and
+   `validate_project_geometry`. Record the source hash with
+   `inspect_archive_3mf` using `source_type: "library"` and that `source_id`.
+2. Use `resolve_spool_filament_profile` with the standard `Bambu Lab A1 0.4 nozzle`
+   preset and two ordered PETG spool IDs. Verify profile names, colors and
+   nozzle compatibility. Before writing or slicing, verify that both profiles
+   meet the 70 °C target for initial and subsequent layers.
+3. Pass the following `changes` to `preview_3mf_changes` and
+   `preview_editable_project`. For the latter, use the Library source, the
+   exact version folder ID and a distinct filename. Check preflight and
+   unchanged placements. If the name collides, choose another and preview again.
+
+   ```json
+   {
+     "layer_height": 0.16,
+     "enable_support": true,
+     "support_type": "normal(auto)",
+     "brim_type": "outer_only",
+     "brim_width": 5,
+     "sparse_infill_pattern": "gyroid",
+     "enable_prime_tower": true
+   }
+   ```
+
+4. For an authorized write, call `create_editable_project` with the exact
+   editable preview arguments plus `expected_source_sha256` and
+   `expected_result_sha256` from that preview. Confirm the original is
+   unchanged. Verify the new file ID, name, folder and hash by readback.
+5. For an authorized slice, call `slice_model` with the new file ID,
+   `plate: 0`, the same version folder, printer and spool resolution, the
+   standard `0.16mm High Quality @BBL A1` process and `Textured PEI Plate`.
+   Use the settings above as `process_overrides`.
+6. Poll `get_slice_status` with the exact job ID until placement is verified.
+   Use the result file ID for `get_slice_report` and
+   `validate_slice_filament_profiles` with the two resolved names in order
+   and `nozzle_diameter: "0.4"`. Check G-code settings, nozzle, bed type,
+   temperatures, colors, placements, plate reports and warnings. Recheck
+   the original file's hash.

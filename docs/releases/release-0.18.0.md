@@ -105,8 +105,8 @@ Required in production (not run here):
 
 1. Deploy the image and confirm with `get_server_info` that the version is
    0.18.0 and 126 tools are registered. Refresh the ChatGPT connector.
-2. Create an unsliced A1 copy of file 102 (or use 73) in the dedicated
-   `porta tag NEUTRO/V2_MaxCopies` folder. Then follow the workflow in
+2. Create an editable copy of the A1 reference slice or use the compatible
+   unsliced original in a dedicated test version folder. Follow the workflow in
    [Instance duplication and plate arrangement](../plate-arrangement.md#workflow-maximum-plate-occupancy).
    Run preview, patch, validation, `slice_model`, `get_slice_status` and
    `get_slice_report`.

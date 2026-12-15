@@ -47,21 +47,20 @@ Executed for this change:
 - `go mod tidy` with no module diff and Go formatting checks
 - `govulncheck` with no vulnerabilities
 - Docker image build
-- Four read-only BrickMan reconstruction previews against the production
-  BamBuddy 1.4.0 data, using a temporary server from this branch:
-  - Helm V5: `ready`; name metadata no longer blocks.
-  - Kopf and Hände: blocked because historical per-object overrides for the
-    mapped head are unavailable and the two historical `Hand.stp` identities
-    are ambiguous.
-  - Beine: blocked because historical per-object support overrides for both
-    feet are unavailable.
-  - Hüfte: blocked because historical per-object support overrides are
-    unavailable.
-- No productive files or BamBuddy records were written during the previews.
+- A temporary server running this revision completed four read-only
+  reconstruction previews against production data from BamBuddy 1.4.0.
+  The previews did not modify any files or BamBuddy records.
+
+| Case | Preview result | Reason |
+| --- | --- | --- |
+| Name metadata only | `ready` | The name was correctly classified as metadata, not a print override. |
+| Ambiguous part identities | Blocked | Two parts shared a filename and could not be matched uniquely. Historical overrides were also missing for a mapped object. |
+| Paired components | Blocked | Historical support overrides were unavailable for both components. |
+| Missing support settings | Blocked | The historical per-object support overrides could not be recovered. |
 
 Still required after deployment:
 
-- Re-run the four previews through the deployed MCP tunnel and record the
-  resulting product version and digest.
+- Repeat the four cases through the deployed MCP tunnel. Compare the
+  outcomes with the table and record the deployed version and image digest.
 - Re-slice the reconstructed project only after all relevant object overrides
   are independently verified; the preview is not proof of identical toolpaths.

@@ -69,6 +69,7 @@ is off by default; all other workflows keep using the existing API key.
 | LAN clients (Codex, VS Code, Claude Code), local HTTPS and 3MF transfer | [Local LAN access](docs/local-lan-access.md) |
 | MCP tool reference | [Tools](docs/mcp-tools.md) |
 | Library, 3MF editing and slicing | [3MF workflows](docs/3mf-workflows.md) |
+| Large 3MF files, resource limits and regression checks | [Large 3MF projects](docs/large-3mf-projects.md) |
 | Tree/support parameters, object overrides and filament/path evidence | [Support settings](docs/support-settings.md) |
 | Instance duplication and contour-based plate arrangement | [Plate arrangement](docs/plate-arrangement.md) |
 | Managed library folders, safe renames, cleanup preview and named slices | [Library workflows](docs/library-folders.md) |
@@ -86,8 +87,6 @@ is off by default; all other workflows keep using the existing API key.
 See the [changelog](CHANGELOG.md) for version summaries and the
 [release notes](docs/releases/README.md) for detailed notes and acceptance
 procedures.
-
-For bounded large-project processing and the Magic GiftBox regression workflow, see [large 3MF projects](docs/large-3mf-projects.md).
 
 ## Project policy
 

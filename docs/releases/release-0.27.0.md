@@ -18,6 +18,7 @@ tests (preview read-only, stale hashes, collision, verified readback),
 registration tests. Required before release: `go test -race ./...`, vet,
 format, tidy, vulnerability check, Docker build (see PR).
 
-Not yet done: Bambu Studio re-slice comparison against historical prints,
-the BrickMan end-to-end acceptance after deployment, object-level override
-transfer and object/plate-level process-conflict resolution (still blocked).
+Pending at release: compare a Bambu Studio re-slice with the historical
+print and run the full reconstruction workflow after deployment.
+Transferring object-level overrides and resolving process conflicts at
+object or plate level remained blocked.

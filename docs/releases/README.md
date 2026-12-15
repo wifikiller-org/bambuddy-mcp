@@ -7,9 +7,16 @@ tool counts and upstream limitations describe that release, not necessarily
 the current deployment. Use `get_server_info` for the runtime catalog.
 Acceptance instructions are not evidence that checks ran; recorded results
 remain in their original release documents.
+For your own checks, resolve file, folder, job and profile IDs in your
+installation. Historical IDs and checksums are not reusable inputs.
 
 | Version | Notes and acceptance |
 | --- | --- |
+| 0.27.3 | [Partially submerged geometry and historical support settings](release-0.27.3.md) |
+| 0.27.2 | [Historical object mapping and G-code evidence](release-0.27.2.md) |
+| 0.27.1 | [Bounded request queue and HTTP 429 handling](../../CHANGELOG.md#0271) (changelog only) |
+| 0.27.0 | [Historical settings reconstruction and G-code comparison](release-0.27.0.md) |
+| 0.26.0 | [Editable multi-source 3MF merges](release-0.26.0.md) |
 | 0.25.0 | [Scoped support settings and slice evidence](release-0.25.0.md) |
 | 0.24.0 | [Optional Base64 camera compatibility](release-0.24.0.md) |
 | 0.23.0 | [Read-only camera images and quality metrics](release-0.23.0.md) |
