@@ -42,7 +42,7 @@ No production deployment or acceptance requests were run.
 
 Local checks passed on Go 1.25: focused affine/arrangement regressions,
 full tests (including the production allowlist), race tests, vet,
-dependency lock check and the Linux/amd64 image build. The Magic GiftBox fixtures are synthetic; they
+dependency lock check and the Linux/amd64 image build. The synthetic fixtures
 include the mirrored matrix and representative dimensions and allowances
 without copying the production model.
 
@@ -85,22 +85,23 @@ printer state.
    using the [deployment guide](../deployment.md). Keep the existing
    authentication, API key, permissions and slice-state volume. Reconnect
    the MCP client and check `get_server_info`: require 0.21.0 and 126 tools.
-2. Read Library IDs 122 and 157, their source hashes, plates and instances.
-   Confirm the exact current workspace matrix, plate position and bounds
-   of object 26 / instance 0 on plate 3 of 157. Read process profile 12 and
-   filament profiles 9 (white) and 10 (blue). Confirm the A1 0.4 mm nozzle,
+2. Resolve the original and the working copy by exact Library ID. Read their
+   source hashes, plates and instances. Identify the mirrored instance on
+   plate 3 of the working copy by object ID and zero-based instance ID.
+   Check its workspace matrix, plate position and bounds. Read the process
+   and both filament profiles (white and blue). Confirm the A1 0.4 mm nozzle,
    0.16 mm layer height and Textured PEI settings; use the actual readback,
    not the historical workspace translation.
 3. Compute `dx = 72 - current_plate_x` and `dy = 200 - current_plate_y`
-   from ID 157. Preview that delta with Z=0 and no rotation. Require a
+   from the working copy. Preview that delta with Z=0 and no rotation. Require a
    negative determinant, bit-identical linear coefficients, unchanged Z
    and dimensions, and bounds shifted by the same XY delta. Check
    destination collisions. Only then patch with that preview's source hash
    and a distinct name in an exact managed version folder. Verify both the
    new ID/name/folder/hash and the unchanged source. Stop on ambiguity;
    never retry an uncertain write automatically.
-4. Confirm membership: plate 3 has objects 2, 17, 25 and 26; plate 5 has
-   23, 28, 29, 31, 33, 34, 35 and 36. Preview each plate on the current
+4. Verify the exact object IDs against the source: four objects on plate 3
+   and eight on plate 5. Preview each plate on the current
    verified copy with brim 8.1 mm (8 mm plus 0.1 mm gap), support allowance
    2 mm, min spacing 3 mm, edge margin 5 mm and no prime-tower reserve.
    Try rotation 0 at 2 mm resolution first. Inspect the actual clearances
@@ -119,9 +120,9 @@ printer state.
    paths, bed limits, G-code conflicts, omissions and all twelve objects
    across the final blue plates. The 2 mm planning allowance alone does
    not prove tree-support clearance. Report total time and material
-   against slice 126 (52,708 s, 201.56 g). Compute absolute and percentage
+   against the reference slice (52,708 s, 201.56 g). Compute absolute and percentage
    differences, and use the verified price per kg to compute cost
    difference; without such a price, report cost as unavailable.
-7. Preserve Library IDs 112, 122, 124-127, 137, 144, 146, 157 and all
+7. Preserve all source files, historical slices and
    intermediate copies. Use a separate test tree for experiments. Do not
    start, stop, pause, resume, cancel or queue any print.

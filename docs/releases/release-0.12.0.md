@@ -35,8 +35,8 @@ reports project read probes. See the [API coverage and examples](../native-proje
 5. Search for the exact name
    `BamBuddy-MCP_Projektverwaltung_Funktionstest`. Abort if any existing
    project has that name, if IDs are ambiguous, or if the snapshot is
-   incomplete. `BrickMan Cycling` and all other regular projects are
-   read-only throughout this check.
+   incomplete. Treat every project outside the designated test fixture
+   as read-only throughout this check.
 6. Obtain explicit authorization for the production writes below. Confirm
    the name, existing test file ID, optional archive ID and any disposable
    managed test folder. None of the designated fixtures may already be

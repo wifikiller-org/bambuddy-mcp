@@ -2,6 +2,9 @@
 
 [Back to the project](../README.md) · [Tool reference](mcp-tools.md) · [3MF workflows](3mf-workflows.md)
 
+The IDs and filenames below are examples. Resolve the exact files, folders,
+objects and instances in your own project before using any request.
+
 Four tools, added in 0.18.0, duplicate model instances and arrange them on a
 plate using their real XY contours:
 
@@ -172,7 +175,7 @@ version `folder_id`. The server performs these steps:
 ```json
 {"id": 140, "object_id": 2, "instance_id": 0, "copies": 3,
  "expected_source_sha256": "<source_sha256>", "expected_plan_sha256": "<plan_sha256>",
- "filename": "porta tag NEUTRO_4x.3mf", "folder_id": 141}
+ "filename": "ExampleTag_4x.3mf", "folder_id": 141}
 ```
 
 ## `preview_auto_arrange`
@@ -282,34 +285,34 @@ automatically.
 {"id": 140, "plate_id": 1, "mode": "maximize_copies", "object_id": 2, "instance_id": 0,
  "printer_profile": "Bambu Lab A1 0.4 nozzle", "max_duration_seconds": 30,
  "expected_source_sha256": "<source_sha256>", "expected_plan_sha256": "<plan_sha256>",
- "filename": "porta tag NEUTRO_MaxCopies.3mf", "folder_id": 141}
+ "filename": "ExampleTag_MaxCopies.3mf", "folder_id": 141}
 ```
 
 ## Workflow: maximum plate occupancy
 
-The example uses the production case. `porta tag NEUTRO.3mf` (library 73) and
-the A1-sliced `porta tag NEUTRO.gcode.3mf` (library 102) are in folder 29.
-The single slice took 980 s and 4.15 g. No IDs or results are built into the
-server.
+Use an editable tag model and its matching single-part A1 slice as a
+baseline. In this example the slice report gives 980 s and 4.15 g.
+Use the values from your own report for comparison.
 
-1. **Folders.** Use `list_folders` to find the project folder (29). Create or
+1. **Folders.** Use `list_folders` to find the project folder. Create or
    reuse the version subfolder `V2_MaxCopies` under it with `create_folder`
    (reuse an exact-name match; stop on ambiguity). Keep experiments in a
    separate test folder tree.
-2. **Editable source.** To keep the A1-tuned settings of file 102, run
+2. **Editable source.** To keep the A1 settings of the reference slice, run
    `preview_editable_project` / `create_editable_project` on it. Save
-   `porta tag NEUTRO_A1.3mf` into the version folder. Alternatively, use the
-   unsliced original 73 if its embedded settings already target the A1.
+   `ExampleTag_A1.3mf` into the version folder. Alternatively, use the
+   unsliced original if its embedded settings already target the A1.
 3. **Inspect.** Run `inspect_project_instances` and `validate_project_geometry`
    on the editable file. Note `object_id` 2, `instance_id` 0 and plate 1.
 4. **Preview.** Run `preview_auto_arrange` with `mode: maximize_copies`,
    `printer_profile: "Bambu Lab A1 0.4 nozzle"` and
-   `reference_sliced_file_id: 102`. Review `instance_count`, `writable`,
+   `reference_sliced_file_id` set to the baseline slice's Library ID.
+   Review `instance_count`, `writable`,
    `warnings`, `alternatives` and the PNG. If needed, try
    `rotation_step_degrees: 15`, `fixed_count` with 12, 15 or 16, or a
    different spacing. Counts are geometric results, not guarantees.
 5. **Write.** Run `patch_auto_arrange` with the preview hashes, filename
-   `porta tag NEUTRO_MaxCopies.3mf` and the version folder ID. Record the
+   `ExampleTag_MaxCopies.3mf` and the version folder ID. Record the
    new file ID.
 6. **Validate.** Run `validate_3mf`, `inspect_project_instances` (count,
    positions, rotations, plate 1) and `validate_project_geometry` on the new
@@ -332,12 +335,13 @@ server.
 Expected layout:
 
 ```
-porta tag NEUTRO/
-    porta tag NEUTRO.3mf
-    porta tag NEUTRO.gcode.3mf
+ExampleTag/
+    V1/
+        ExampleTag.3mf
+        ExampleTag.gcode.3mf
     V2_MaxCopies/
-        porta tag NEUTRO_MaxCopies.3mf
-        porta tag NEUTRO_MaxCopies.gcode.3mf
+        ExampleTag_MaxCopies.3mf
+        ExampleTag_MaxCopies.gcode.3mf
 ```
 
 On synthetic geometry approximating this tag (an open C of 65.5 × 70.9 mm
