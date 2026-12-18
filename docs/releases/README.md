@@ -12,6 +12,7 @@ installation. Historical IDs and checksums are not reusable inputs.
 
 | Version | Notes and acceptance |
 | --- | --- |
+| 0.29.0 | [Sequential validation and slice journal recovery](release-0.29.0.md) |
 | 0.28.0 | [Process overrides and sequential slice evidence](release-0.28.0.md) |
 | 0.27.3 | [Partially submerged geometry and historical support settings](release-0.27.3.md) |
 | 0.27.2 | [Historical object mapping and G-code evidence](release-0.27.2.md) |

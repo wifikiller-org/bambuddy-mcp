@@ -28,6 +28,7 @@ type sliceGate struct {
 	placement     *slicePlacement
 	lastPlacement *slicePlacement
 	statePath     string
+	journalError  string
 	jobCreatedAt  string
 	validation    *sliceValidationPlan
 }
@@ -39,6 +40,11 @@ func (g *sliceGate) submit(ctx context.Context, c *bambuddy.Client, source int, 
 func (g *sliceGate) submitWithNaming(ctx context.Context, c *bambuddy.Client, source int, input any, folder *int, naming sliceNaming, plans ...*sliceValidationPlan) (any, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.journalError != "" {
+		return nil, &sliceBlockedError{Code: "slice_journal_unreadable", Reason: "the persistent journal could not be decoded or verified",
+			JournalState: "unreadable", RecommendedAction: "Call recover_slice_journal in preview mode and restore a verified backup if available.",
+			RecoveryAvailable: true, ManualConfirmationRequired: true}
+	}
 	named := naming.filename != "" || naming.strategy != ""
 	if named && g.statePath == "" {
 		return nil, fmt.Errorf("named slice output requires MCP_SLICE_STATE_FILE")
@@ -47,23 +53,33 @@ func (g *sliceGate) submitWithNaming(ctx context.Context, c *bambuddy.Client, so
 		return nil, fmt.Errorf("positive destination folder ID required")
 	}
 	if g.uncertain {
-		return nil, fmt.Errorf("previous submission outcome unknown for source file %d; reconcile in BamBuddy before clearing the slice guard", g.pendingSource)
+		return nil, &sliceBlockedError{Code: "slice_submission_uncertain", Reason: fmt.Sprintf("the previous submission outcome is unknown for source file %d", g.pendingSource),
+			JournalState: "uncertain_submission", RecommendedAction: "Call recover_slice_journal in preview mode and reconcile the submission with BamBuddy; do not submit another slice.",
+			RecoveryAvailable: true, ManualConfirmationRequired: true}
 	}
 	if g.active > 0 {
 		if g.placement != nil {
-			return nil, fmt.Errorf("poll slice job %d to resolve its folder placement before submitting another job", g.active)
+			return nil, &sliceBlockedError{Code: "slice_job_placement_pending", JobID: g.active, Reason: "the active slice job has unresolved result placement",
+				JournalState: "placement_pending", RecommendedAction: "Call get_slice_status for this exact job; if it is missing, preview recover_slice_journal.",
+				RecoveryAvailable: true, ManualConfirmationRequired: true}
 		}
 		v, e := c.JSON(ctx, "GET", fmt.Sprintf("/slice-jobs/%d", g.active), nil)
 		if e != nil {
-			return nil, fmt.Errorf("cannot verify previous job: %w", e)
+			return nil, &sliceBlockedError{Code: "slice_job_status_unavailable", JobID: g.active, Reason: fmt.Sprintf("the active job status could not be verified: %v", e),
+				JournalState: "active", RecommendedAction: "Call recover_slice_journal in preview mode; do not resubmit until the journal is reconciled.",
+				RecoveryAvailable: true, ManualConfirmationRequired: true}
 		}
 		m, ok := v.(map[string]any)
 		if !ok || (g.jobCreatedAt != "" && m["created_at"] != g.jobCreatedAt) {
-			return nil, fmt.Errorf("previous job identity could not be verified; reconcile in BamBuddy")
+			return nil, &sliceBlockedError{Code: "slice_job_identity_unverified", JobID: g.active, Reason: "the active job identity does not match the journal",
+				JournalState: "active_identity_mismatch", RecommendedAction: "Inspect the exact job and journal; preview recover_slice_journal.",
+				RecoveryAvailable: true, ManualConfirmationRequired: true}
 		}
 		status, _ := m["status"].(string)
 		if status != "completed" && status != "failed" {
-			return nil, fmt.Errorf("slice job %d still outstanding", g.active)
+			return nil, &sliceBlockedError{Code: "slice_job_active", JobID: g.active, Reason: "the referenced slice job is still active",
+				JournalState: status, RecommendedAction: "Poll this exact job with get_slice_status.",
+				RecoveryAvailable: false, ManualConfirmationRequired: true}
 		}
 		g.active, g.jobCreatedAt = 0, ""
 	}

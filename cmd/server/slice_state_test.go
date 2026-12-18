@@ -156,7 +156,7 @@ func TestUncertainSliceSubmissionStaysBlockedAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = g.submit(ctx, client, 1, struct{}{}, nil); err == nil || !strings.Contains(err.Error(), "outcome unknown") {
+	if _, err = g.submit(ctx, client, 1, struct{}{}, nil); err == nil || !strings.Contains(err.Error(), "slice_submission_uncertain") {
 		t.Fatalf("unexpected error %v", err)
 	}
 	if posts.Load() != 1 {
