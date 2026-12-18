@@ -126,11 +126,25 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 			out.MissingOrConflicting = append(out.MissingOrConflicting, validation.Failures...)
 		}
 		plates := make(map[int]analysis.Plate, len(report.Plates))
+		resultPlateIDs := make(map[int]bool, len(report.Plates))
+		collisionWarningFound := false
 		for _, plate := range report.Plates {
 			plates[plate.Index] = plate
+			if resultPlateIDs[plate.Index] {
+				out.MissingOrConflicting = append(out.MissingOrConflicting, fmt.Sprintf("slice report contains duplicate plate %d entries", plate.Index))
+			}
+			resultPlateIDs[plate.Index] = true
+			for _, warning := range plate.Warnings {
+				out.SlicerWarnings = append(out.SlicerWarnings, fmt.Sprintf("plate %d warning %s (level %d): %s", plate.Index, warning.Code, warning.Level, warning.Message))
+				if explicitSequentialCollisionWarning(warning.Message) {
+					collisionWarningFound = true
+				}
+			}
 		}
-		hasSequential, hasLayered, allRequestedMatch := false, false, in.RequestedSequence != ""
+		sourcePlateIDs := make(map[int]bool, len(sourcePlan.Layout.Plates))
+		hasSequential, allSourcePlatesByLayer, allRequestedMatch := false, len(sourcePlan.Layout.Plates) > 0, in.RequestedSequence != ""
 		for _, plate := range sourcePlan.Layout.Plates {
+			sourcePlateIDs[plate.ID] = true
 			sourceEmbedded := decodeSequence(sourcePlan.Settings["print_sequence"])
 			sourceOverride := plate.Settings["print_sequence"]
 			sourceEffective := sourceEmbedded
@@ -169,8 +183,9 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 				effective = sourceEffective
 			}
 			isSequential := effective == "by object" || sourceEffective == "by object" || resultEffective == "by object"
-			isLayered := effective == "by layer" && sourceEffective != "by object" && resultEffective != "by object"
-			hasSequential, hasLayered = hasSequential || isSequential, hasLayered || isLayered
+			isLayered := gcodeSequence == "by layer" && sourceEffective != "by object" && resultEffective != "by object"
+			hasSequential = hasSequential || isSequential
+			allSourcePlatesByLayer = allSourcePlatesByLayer && isLayered
 			consistency := sequentialCheck{State: "unknown", Evidence: "requested, embedded and G-code sequence values are incomplete or inconsistent"}
 			if !isSequential && isLayered {
 				consistency = sequentialCheck{State: "not_applicable", Evidence: "plate is configured by layer"}
@@ -197,8 +212,12 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 			if order, ok := validation.ObjectOrder[plate.ID]; ok {
 				markerOrder = order
 			}
-			native := sequentialCheck{State: "not_applicable", Evidence: "by-object sequential printing is not indicated"}
-			clearance := sequentialCheck{State: "not_applicable", Evidence: "by-object sequential printing is not indicated"}
+			native := sequentialCheck{State: "unknown", Evidence: "sequence evidence is insufficient to determine whether sequential collision validation applies"}
+			clearance := sequentialCheck{State: "unknown", Evidence: "sequence evidence is insufficient to determine whether sequential clearance validation applies"}
+			if isLayered {
+				native = sequentialCheck{State: "not_applicable", Evidence: "plate is positively configured by layer"}
+				clearance = sequentialCheck{State: "not_applicable", Evidence: "plate is positively configured by layer"}
+			}
 			if isSequential {
 				native = sequentialCheck{State: "unknown", Evidence: "no native collision result is stored in this 3MF or returned by the BamBuddy job API"}
 				clearance = sequentialCheck{State: "unknown", Evidence: "complete machine geometry and toolpath-dependent clearance are not available to this check"}
@@ -207,7 +226,6 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 			if value, ok := plates[plate.ID]; ok {
 				warnings = value.Warnings
 				for _, warning := range warnings {
-					out.SlicerWarnings = append(out.SlicerWarnings, fmt.Sprintf("plate %d warning %s (level %d): %s", plate.ID, warning.Code, warning.Level, warning.Message))
 					if explicitSequentialCollisionWarning(warning.Message) {
 						native = sequentialCheck{State: "collision_detected", Evidence: fmt.Sprintf("slicer warning %s: %s", warning.Code, warning.Message)}
 						clearance = sequentialCheck{State: "unknown", Evidence: "explicit slicer collision warning is not a geometric clearance calculation"}
@@ -231,13 +249,23 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 			}
 			out.Plates = append(out.Plates, plateEvidence)
 		}
+		for plateID := range resultPlateIDs {
+			if !sourcePlateIDs[plateID] {
+				allSourcePlatesByLayer = false
+				allRequestedMatch = false
+				out.MissingOrConflicting = append(out.MissingOrConflicting, fmt.Sprintf("slice report contains result plate %d with no matching source plate", plateID))
+			}
+		}
 		switch {
-		case !hasSequential:
-			out.NativeCollisionCheck = sequentialCheck{State: "not_applicable", Evidence: "no by-object sequential plate is indicated by the requested, embedded or G-code sequence evidence"}
-			out.GeometricClearanceCheck = sequentialCheck{State: "not_applicable", Evidence: "no by-object sequential plate is indicated"}
-		case anyPlateCollisionState(out.Plates, "collision_detected"):
-			out.NativeCollisionCheck = sequentialCheck{State: "collision_detected", Evidence: "at least one plate contains an explicit slicer collision warning"}
+		case collisionWarningFound:
+			out.NativeCollisionCheck = sequentialCheck{State: "collision_detected", Evidence: "at least one result plate contains an explicit slicer collision warning"}
 			out.GeometricClearanceCheck = sequentialCheck{State: "unknown", Evidence: "a native warning reports collision, but no separate geometry clearance computation was performed"}
+		case allSourcePlatesByLayer:
+			out.NativeCollisionCheck = sequentialCheck{State: "not_applicable", Evidence: "all source plates are positively established as by-layer"}
+			out.GeometricClearanceCheck = sequentialCheck{State: "not_applicable", Evidence: "sequential by-object clearance does not apply to the established by-layer plates"}
+		case !hasSequential:
+			out.NativeCollisionCheck = sequentialCheck{State: "unknown", Evidence: "sequence evidence is incomplete; absence of by-object evidence does not establish by-layer printing"}
+			out.GeometricClearanceCheck = sequentialCheck{State: "unknown", Evidence: "sequence evidence is incomplete; clearance applicability is unknown"}
 		default:
 			out.NativeCollisionCheck = sequentialCheck{State: "unknown", Evidence: "G-code sequence and successful slicing are not native collision-clearance evidence"}
 			out.GeometricClearanceCheck = sequentialCheck{State: "unknown", Evidence: "no complete geometric clearance evaluation is available"}
@@ -250,10 +278,6 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 		} else {
 			out.RequestedSequenceStatus = "unknown"
 			out.MissingOrConflicting = append(out.MissingOrConflicting, "the requested sequence is not consistently established on every plate")
-		}
-		if hasLayered && !hasSequential && in.RequestedSequence != "by object" {
-			out.NativeCollisionCheck = sequentialCheck{State: "not_applicable", Evidence: "sequential by-object collision validation does not apply to the observed by-layer sequence"}
-			out.GeometricClearanceCheck = sequentialCheck{State: "not_applicable", Evidence: "sequential by-object geometric clearance does not apply"}
 		}
 		if out.SlicerWarnings == nil {
 			out.SlicerWarnings = []string{}

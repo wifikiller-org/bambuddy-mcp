@@ -78,6 +78,27 @@ func sequentialValidationSession(t *testing.T, source, result []byte) *mcp.Clien
 	return reviewMCPSession(t, newMCPServer(bambuddy.New(server.URL, "test")))
 }
 
+func sequentialValidationWithoutSequence(t *testing.T, extraCollisionPlate bool) ([]byte, []byte) {
+	t.Helper()
+	members := testfixtures.ArrangeProject(
+		[]testfixtures.ArrangeObject{{Name: "part", Parts: []testfixtures.Prism{testfixtures.Box(-5, -5, 5, 5, 10)}}},
+		[]testfixtures.ArrangeInstance{{X: 40, Y: 40, Plate: 1}}, 1, nil)
+	source := testfixtures.Zip(members)
+	report := `<config><plate><metadata key="index" value="1"/><metadata key="prediction" value="60"/><metadata key="weight" value="1"/><object identify_id="101" name="part"/></plate>`
+	resultMembers := map[string]string{}
+	for name, content := range members {
+		resultMembers[name] = content
+	}
+	resultMembers["Metadata/plate_1.gcode"] = "; CONFIG_BLOCK_START\n; layer_height = 0.2\n; CONFIG_BLOCK_END\n; OBJECT_ID: 101\n"
+	if extraCollisionPlate {
+		report += `<plate><metadata key="index" value="2"/><metadata key="prediction" value="60"/><metadata key="weight" value="1"/><warning msg="Sequential collision detected on an unmatched plate" level="1" error_code="SEQ_COLLISION"/></plate>`
+		resultMembers["Metadata/plate_2.gcode"] = "; CONFIG_BLOCK_START\n; layer_height = 0.2\n; CONFIG_BLOCK_END\n"
+	}
+	report += "</config>"
+	resultMembers["Metadata/slice_info.config"] = report
+	return source, testfixtures.Zip(resultMembers)
+}
+
 func TestValidateSequentialPrintReportsUnknownCollisionAndObservedMarkers(t *testing.T) {
 	source, result := sequentialValidationFixtures(t, false, false)
 	client := sequentialValidationSession(t, source, result)
@@ -164,6 +185,38 @@ func TestValidateSequentialPrintDoesNotAcceptSlicedSourceAsUnsliced(t *testing.T
 	}
 }
 
+func TestValidateSequentialPrintMissingSequenceIsUnknownAndExtraCollisionWarningIsKept(t *testing.T) {
+	source, result := sequentialValidationWithoutSequence(t, false)
+	client := sequentialValidationSession(t, source, result)
+	out, failed := callData(t, client, "validate_sequential_print", map[string]any{
+		"source_id": 328, "result_id": 334,
+	})
+	if out == nil || failed == nil || failed.IsError ||
+		out["native_collision_check"].(map[string]any)["state"] != "unknown" ||
+		out["geometric_clearance_check"].(map[string]any)["state"] != "unknown" ||
+		out["plates"].([]any)[0].(map[string]any)["native_collision_check"].(map[string]any)["state"] != "unknown" {
+		t.Fatalf("missing sequence evidence was treated as not applicable: %v, %s", out, errorText(failed))
+	}
+
+	source, result = sequentialValidationWithoutSequence(t, true)
+	client = sequentialValidationSession(t, source, result)
+	out, failed = callData(t, client, "validate_sequential_print", map[string]any{
+		"source_id": 328, "result_id": 334,
+	})
+	if out == nil || failed == nil || failed.IsError ||
+		out["native_collision_check"].(map[string]any)["state"] != "collision_detected" {
+		t.Fatalf("unmatched result-plate warning did not take precedence: %v, %s", out, errorText(failed))
+	}
+	warnings := out["slicer_warnings"].([]any)
+	if len(warnings) != 1 || !strings.Contains(warnings[0].(string), "plate 2") {
+		t.Fatalf("warning from unmatched result plate was omitted: %v", warnings)
+	}
+	missing := out["missing_or_conflicting_information"].([]any)
+	if !containsString(missing, "slice report contains result plate 2 with no matching source plate") {
+		t.Fatalf("unmatched result plate was not recorded: %v", missing)
+	}
+}
+
 func TestExplicitSequentialCollisionWarning(t *testing.T) {
 	for _, tc := range []struct {
 		message string
@@ -178,4 +231,13 @@ func TestExplicitSequentialCollisionWarning(t *testing.T) {
 			t.Errorf("explicitSequentialCollisionWarning(%q) = %t, want %t", tc.message, got, tc.want)
 		}
 	}
+}
+
+func containsString(values []any, expected string) bool {
+	for _, value := range values {
+		if value == expected {
+			return true
+		}
+	}
+	return false
 }

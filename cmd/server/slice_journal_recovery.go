@@ -145,17 +145,31 @@ func (g *sliceGate) recoverJournal(ctx context.Context, c *bambuddy.Client, in S
 				RecoveryAvailable: true, ManualConfirmationRequired: true}
 		}
 		if in.RestoreBackupSHA256 != "" {
+			if stateErr == nil {
+				return out, &sliceBlockedError{Code: "slice_journal_restore_requires_corrupt", Reason: "backup restoration is only allowed when the on-disk journal is corrupt",
+					JournalState: out.JournalState, RecommendedAction: "Use orphan recovery for a verified missing job; do not replace a valid journal with historical state.",
+					RecoveryAvailable: false, ManualConfirmationRequired: true}
+			}
+			if g.active > 0 || g.uncertain || g.placement != nil {
+				return out, &sliceBlockedError{Code: "slice_journal_restore_has_live_work", JobID: g.active, Reason: "the in-memory slice gate contains unresolved job or placement state",
+					JournalState: "in_memory_work", RecommendedAction: "Reconcile the in-memory job or placement with BamBuddy before restoring any backup.",
+					RecoveryAvailable: false, ManualConfirmationRequired: true}
+			}
 			return g.restoreSliceJournalBackup(out, raw, attrs, exists, in.RestoreBackupSHA256)
 		}
 	}
 	if stateErr != nil {
+		knownGateWork := g.active > 0 || g.uncertain || g.placement != nil
 		for _, backup := range out.Backups {
-			if backup.State == "valid" {
+			if backup.State == "valid" && !knownGateWork {
 				out.RecoveryAvailable = true
 				break
 			}
 		}
 		out.ManualConfirmationRequired = true
+		if knownGateWork {
+			out.RecommendedActions = append(out.RecommendedActions, "The in-memory slice gate contains unresolved work; do not restore an older backup or submit another slice.")
+		}
 		if in.Confirm {
 			return out, &sliceBlockedError{Code: "slice_journal_corrupt", Reason: "a corrupt journal cannot be cleared because its active-job state is unknown",
 				JournalState: "corrupt", RecommendedAction: "Restore a valid backup using restore_backup_sha256 and the unchanged journal hash.",
@@ -383,16 +397,27 @@ func listSliceJournalBackups(path string) ([]sliceJournalBackup, error) {
 	}
 	base := filepath.Base(path)
 	var names []string
+	var rollingBackup string
 	for _, entry := range entries {
 		name := entry.Name()
-		if name == base+".bak" || strings.HasPrefix(name, base+".recovery-") && strings.HasSuffix(name, ".bak") {
+		if name == base+".bak" {
+			rollingBackup = filepath.Join(filepath.Dir(path), name)
+		} else if strings.HasPrefix(name, base+".recovery-") && strings.HasSuffix(name, ".bak") {
 			names = append(names, filepath.Join(filepath.Dir(path), name))
 		}
 	}
 	sort.Strings(names)
-	if len(names) > 20 {
-		names = names[len(names)-20:]
+	limit := 20
+	if rollingBackup != "" {
+		limit--
 	}
+	if len(names) > limit {
+		names = names[len(names)-limit:]
+	}
+	if rollingBackup != "" {
+		names = append(names, rollingBackup)
+	}
+	sort.Strings(names)
 	out := make([]sliceJournalBackup, 0, len(names))
 	for _, name := range names {
 		item := sliceJournalBackup{Name: filepath.Base(name), State: "invalid"}
@@ -451,6 +476,7 @@ func (g *sliceGate) restoreSliceJournalBackup(out sliceJournalRecoveryPreview, c
 	if err != nil {
 		return out, fmt.Errorf("preserve current journal before backup restoration: %w", err)
 	}
+	g.journalError = "backup restoration outcome is unconfirmed"
 	if err := atomicWriteJournal(g.statePath, backup, attrs); err != nil {
 		return out, fmt.Errorf("restore journal backup %s (current journal backup %s): %w", matches[0].Name, filepath.Base(backupName), err)
 	}

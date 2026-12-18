@@ -279,6 +279,110 @@ func TestRecoverSliceJournalRestoresValidBackupFromCorruptJournal(t *testing.T) 
 	}
 }
 
+func TestBackupRestoreCannotReplaceValidJournalOrKnownInMemoryWork(t *testing.T) {
+	for _, corrupt := range []bool{false, true} {
+		t.Run(map[bool]string{false: "valid_journal", true: "corrupt_with_live_gate"}[corrupt], func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "slice-jobs.json")
+			gate, _ := orphanedJournal(t, path, nil)
+			backupRaw, err := json.Marshal(sliceState{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path+".bak", backupRaw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if corrupt {
+				if err := os.Chmod(path, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(`{"active_job_id":`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			current, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := bambuddy.New("http://127.0.0.1:1", "test")
+			preview, err := gate.recoverJournal(context.Background(), client, SliceJournalRecoveryInput{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if corrupt && preview.RecoveryAvailable {
+				t.Fatal("backup restore was offered despite unresolved in-memory job")
+			}
+			_, err = gate.recoverJournal(context.Background(), client, SliceJournalRecoveryInput{
+				Confirm: true, ExpectedJournalSHA256: sliceJournalSHA256(current),
+				RestoreBackupSHA256: sliceJournalSHA256(backupRaw),
+			})
+			if err == nil || !strings.Contains(err.Error(), "slice_journal_restore") {
+				t.Fatalf("unsafe backup restoration was accepted: %v", err)
+			}
+			after, err := os.ReadFile(path)
+			if err != nil || string(after) != string(current) || gate.active != 5 {
+				t.Fatalf("restore changed journal or discarded in-memory job: bytes=%q active=%d err=%v", after, gate.active, err)
+			}
+		})
+	}
+}
+
+func TestBackupRestoreWriteFailureKeepsSliceGateClosed(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "slice-jobs.json")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	backupRaw, err := json.Marshal(sliceState{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".recovery-test.bak", backupRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gate := &sliceGate{statePath: path}
+	out := sliceJournalRecoveryPreview{
+		JournalState: "corrupt",
+		Backups:      []sliceJournalBackup{{Name: "slice-jobs.json.recovery-test.bak", SHA256: sliceJournalSHA256(backupRaw), State: "valid"}},
+	}
+	_, err = gate.restoreSliceJournalBackup(out, []byte(`{"active_job_id":`), journalFileAttrs{mode: 0o600}, true, sliceJournalSHA256(backupRaw))
+	if err == nil || gate.journalError == "" {
+		t.Fatalf("failed restore did not leave the gate closed: %v, %q", err, gate.journalError)
+	}
+}
+
+func TestBackupListingAlwaysRetainsRollingBackup(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "slice-jobs.json")
+	raw := []byte(`{"active_job_id":0}`)
+	if err := os.WriteFile(path+".bak", raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 25 {
+		name := filepath.Join(dir, fmt.Sprintf("slice-jobs.json.recovery-%02d.bak", i))
+		if err := os.WriteFile(name, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	backups, err := listSliceJournalBackups(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(backups) != 20 {
+		t.Fatalf("backup list size = %d, want 20", len(backups))
+	}
+	foundRolling, recoveryCount := false, 0
+	for _, backup := range backups {
+		if backup.Name == "slice-jobs.json.bak" {
+			foundRolling = true
+		} else if strings.HasPrefix(backup.Name, "slice-jobs.json.recovery-") {
+			recoveryCount++
+		}
+	}
+	if !foundRolling || recoveryCount != 19 {
+		t.Fatalf("rolling backup not reserved: found=%t recovery_count=%d", foundRolling, recoveryCount)
+	}
+}
+
 func TestConcurrentSliceSubmissionsRemainSerialized(t *testing.T) {
 	var posts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
