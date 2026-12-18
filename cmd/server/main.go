@@ -236,7 +236,7 @@ func newMCPServerWithCameras(c *bambuddy.Client, gate *sliceGate, cameras []came
 			}
 			plan.FilamentProfiles = readSliceFilamentProfiles(ctx, c, resolved)
 		}
-		plan.Warnings = append(plan.Warnings, analysis.ModelOverrideWarnings(expectation.Model, overrides)...)
+		plan.Warnings = append(plan.Warnings, analysis.ModelOverrideWarningsForPlate(expectation.Model, overrides, expectation.RequestedPlate)...)
 		if !embedded {
 			if err := validateSliceSupportFilaments(expectation, plan.ProcessProfile.Values, overrides, len(in.Filaments)); err != nil {
 				return nil, Output{}, err

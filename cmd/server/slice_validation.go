@@ -179,7 +179,7 @@ func attachSliceEvidence(ctx context.Context, c *bambuddy.Client, value any, pla
 			validation.Parameters[key] = delta
 		}
 		if expectation != nil {
-			modelWarnings := analysis.ModelOverrideWarnings(expectation.Model, plan.ProcessOverrides)
+			modelWarnings := analysis.ModelOverrideWarningsForPlate(expectation.Model, plan.ProcessOverrides, expectation.RequestedPlate)
 			validation.Warnings = append(validation.Warnings, modelWarnings...)
 			if len(modelWarnings) > 0 {
 				markSliceUnknown(&validation, "requested global overrides are shadowed at object scope; per-object effective slice settings unavailable")

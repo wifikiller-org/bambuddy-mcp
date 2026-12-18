@@ -178,6 +178,12 @@ func settingShadowsGlobal(key, value string, global []SettingLayer) bool {
 }
 
 func ModelOverrideWarnings(model ModelSettings, changes map[string]string) []string {
+	return ModelOverrideWarningsForPlate(model, changes, 0)
+}
+
+// ModelOverrideWarningsForPlate limits plate metadata warnings to the sliced
+// plate; zero retains project-wide warnings.
+func ModelOverrideWarningsForPlate(model ModelSettings, changes map[string]string, selectedPlate int) []string {
 	warnings := []string{}
 	project := map[string]json.RawMessage{}
 	for key, value := range changes {
@@ -196,6 +202,9 @@ func ModelOverrideWarnings(model ModelSettings, changes map[string]string) []str
 		}
 	}
 	for _, plate := range model.Plates {
+		if selectedPlate != 0 && plate.Settings["plater_id"] != strconv.Itoa(selectedPlate) {
+			continue
+		}
 		for _, key := range slices.Sorted(maps.Keys(changes)) {
 			value := changes[key]
 			if recorded, ok := plate.Settings[key]; ok && !SameProcessConfigValue(key, value, recorded) {

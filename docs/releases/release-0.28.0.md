@@ -10,8 +10,9 @@ identities are unambiguous, reports per-plate G-code object marker order.
 It explicitly leaves sequential clearance and arbitrary custom toolpaths
 unverified. Missing G-code sequence evidence remains unknown even when a
 selected preset or result project records a sequence. Resolved preset conflicts
-are checked even without overrides. No configuration migration is required;
-refresh the MCP catalog after deployment.
+are checked even without overrides. Conflicting plate and G-code sequences
+are reported as unknown, and slice warnings are limited to selected plates.
+No configuration migration is required; refresh the MCP catalog after deployment.
 
 ## Limitations
 

@@ -269,7 +269,7 @@ func ValidateSliceContext(ctx context.Context, source *SliceExpectation, data []
 			requested[key] = configText(delta.Source)
 		}
 	}
-	modelWarnings := ModelOverrideWarnings(source.Model, requested)
+	modelWarnings := ModelOverrideWarningsForPlate(source.Model, requested, source.RequestedPlate)
 	out.Warnings = append(out.Warnings, modelWarnings...)
 	if len(modelWarnings) > 0 {
 		out.Unknown = append(out.Unknown, "explicit global settings are shadowed or unsupported at model scope; CONFIG_BLOCK is not per-object effective evidence")
@@ -295,9 +295,17 @@ func ValidateSliceContext(ctx context.Context, source *SliceExpectation, data []
 		}
 		for _, modelPlate := range result.Model.Plates {
 			if modelPlate.Settings["plater_id"] == strconv.Itoa(plate) && modelPlate.Settings["print_sequence"] != "" {
-				sequence = modelPlate.Settings["print_sequence"]
-				if gcodeSequence == "" && configText(result.Settings["print_sequence"]) == "" {
-					out.Unknown = append(out.Unknown, fmt.Sprintf("plate %d: G-code print_sequence unavailable; result plate setting is not sufficient to establish the sliced sequence", plate))
+				recorded := modelPlate.Settings["print_sequence"]
+				if gcodeSequence == "" {
+					sequence = recorded
+					if configText(result.Settings["print_sequence"]) == "" {
+						out.Unknown = append(out.Unknown, fmt.Sprintf("plate %d: G-code print_sequence unavailable; result plate setting is not sufficient to establish the sliced sequence", plate))
+					}
+				} else if !SameProcessConfigValue("print_sequence", gcodeSequence, recorded) {
+					out.Unknown = append(out.Unknown, fmt.Sprintf("plate %d: G-code print_sequence %q conflicts with result plate metadata %q", plate, gcodeSequence, recorded))
+					if SameProcessConfigValue("print_sequence", recorded, "by object") {
+						out.Evidence[fmt.Sprintf("plate_%d_sequential_collision_safety", plate)] = "unknown: conflicting plate and G-code sequence evidence does not establish collision clearance"
+					}
 				}
 			}
 		}

@@ -15,6 +15,8 @@
   sequential layout writes remain blocked.
 - Reject known sequential/smooth-timelapse conflicts in the selected process
   preset even without overrides; missing G-code sequence evidence stays unknown.
+- Report conflicting plate/G-code sequences without suppressing sequential
+  safety evidence, and scope slice warnings to selected plates.
 
 ## 0.27.3
 
