@@ -179,6 +179,9 @@ func ValidateSliceContext(ctx context.Context, source *SliceExpectation, data []
 	for _, plate := range report.Plates {
 		actual[plate.Index] = true
 		out.ReportedSliced = append(out.ReportedSliced, plate.Index)
+		for _, warning := range plate.Warnings {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("plate %d slicer warning %s (level %d): %s", plate.Index, warning.Code, warning.Level, warning.Message))
+		}
 	}
 	report.AddLayerEvidence(ctx, data)
 	out.PathEvidence, out.SupportPaths = report.PathEvidence, report.SupportPaths
@@ -265,8 +268,9 @@ func ValidateSliceContext(ctx context.Context, source *SliceExpectation, data []
 			requested[key] = configText(delta.Source)
 		}
 	}
-	out.Warnings = ModelOverrideWarnings(source.Model, requested)
-	if len(out.Warnings) > 0 {
+	modelWarnings := ModelOverrideWarnings(source.Model, requested)
+	out.Warnings = append(out.Warnings, modelWarnings...)
+	if len(modelWarnings) > 0 {
 		out.Unknown = append(out.Unknown, "explicit global settings are shadowed or unsupported at model scope; CONFIG_BLOCK is not per-object effective evidence")
 	}
 	out.Warnings = append(out.Warnings, result.Model.ConfigurationWarnings...)
@@ -277,6 +281,14 @@ func ValidateSliceContext(ctx context.Context, source *SliceExpectation, data []
 	compareSliceOccupancy(source, result, &out)
 	compareSliceInstances(source, result, &out)
 	out.Evidence = map[string]string{}
+	for _, plate := range out.ExpectedSliced {
+		gcode := gcodes[plate]
+		if SameProcessConfigValue("print_sequence", GCodeConfigBlock(gcode)["print_sequence"], "by object") ||
+			(source.EmbeddedSettings && configText(source.Settings["print_sequence"]) == "by object") {
+			out.Evidence[fmt.Sprintf("plate_%d_sequential_collision_safety", plate)] = "unknown: G-code configuration and successful slicing do not prove toolhead, gantry or rod clearance"
+			out.Unknown = append(out.Unknown, fmt.Sprintf("plate %d: sequential collision safety and object-wise toolpath order are not independently verified", plate))
+		}
+	}
 	compareSlicedObjects(source, data, &out)
 	compareGCodeConfig(source, gcodes, &out)
 	return

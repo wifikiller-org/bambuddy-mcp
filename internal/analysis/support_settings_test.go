@@ -25,6 +25,17 @@ func TestSupportGapRoundingWarning(t *testing.T) {
 	}
 }
 
+func TestProcessPlateOverrideWarning(t *testing.T) {
+	model := ModelSettings{Plates: []ModelPlate{{Settings: map[string]string{"plater_id": "2", "print_sequence": "by layer"}}}}
+	warnings := ModelOverrideWarnings(model, map[string]string{"print_sequence": "by object"})
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "plate 2") {
+		t.Fatalf("plate override not reported: %v", warnings)
+	}
+	if warnings := ModelOverrideWarnings(model, map[string]string{"print_sequence": "by layer"}); len(warnings) != 0 {
+		t.Fatalf("matching plate metadata warned: %v", warnings)
+	}
+}
+
 func TestSupportGapRoundingUsesObjectLayerHeight(t *testing.T) {
 	model := ModelSettings{Objects: []ModelObject{
 		{ID: "override", Settings: map[string]string{"layer_height": "0.2", "support_top_z_distance": "0.1"}},

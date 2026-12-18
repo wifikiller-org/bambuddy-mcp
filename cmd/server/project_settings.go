@@ -17,7 +17,7 @@ import (
 
 type ProjectChanges struct {
 	ID              int                           `json:"id" jsonschema:"Library 3MF ID; writes require an unsliced project"`
-	Changes         map[string]any                `json:"changes,omitempty" jsonschema:"Up to 64 typed global process/support/tree settings. Switches are JSON booleans; distances are mm. tree_support_wall_count=-1 means auto; support_filament/support_interface_filament=0 means automatic, positive integers select one-based project filament positions. Global changes never remove object overrides; use explicit model_changes."`
+	Changes         map[string]any                `json:"changes,omitempty" jsonschema:"Up to 64 typed global process settings; get_process_profile reports definitions. print_sequence accepts by layer or by object; timelapse_type accepts 0 (instant) or 1 (smooth). Switches are JSON booleans; distances are mm. Sequential collision safety requires separate validation. tree_support_wall_count=-1 means auto; support_filament/support_interface_filament=0 means automatic, positive integers select one-based project filament positions. Global changes never remove object overrides; use explicit model_changes."`
 	FilamentChanges []analysis.FilamentChange     `json:"filament_changes,omitempty" jsonschema:"Project-specific filament settings per one-based filament position (temperatures, cooling, flow, volumetric speed). Profiles and spools stay unchanged."`
 	ModelChanges    []analysis.ModelSettingChange `json:"model_changes,omitempty" jsonschema:"Explicit object/part/plate changes or removals by exact IDs; existing overrides are otherwise preserved. Support and tree settings are object-only. Up to 128."`
 }
@@ -118,6 +118,11 @@ func prepareSettingsChanges(data []byte, changes map[string]any, filaments []ana
 		}
 		plan.Process = append(plan.Process, analysis.SettingChange{Key: key, Before: before, After: updated, OverrideAdded: !explicit[key]})
 		cfg[key] = updated
+	}
+	if changes["print_sequence"] != nil || changes["timelapse_type"] != nil {
+		if err := analysis.ValidateSequentialConfiguration(cfg); err != nil {
+			return plan, nil, err
+		}
 	}
 	plan.Filament, plan.Warnings, err = analysis.ApplyFilamentChanges(cfg, filaments)
 	if err != nil {
@@ -381,6 +386,17 @@ func validateSliceProcessOverrides(overrides map[string]string, nozzle string, p
 	for _, key := range []string{"layer_height", "initial_layer_print_height"} {
 		if height, set := overrides[key]; set && !analysis.LayerHeightCompatible(map[string]json.RawMessage{"nozzle_diameter": nozzles}, height) {
 			return fmt.Errorf("%s %s mm exceeds the compatible layer height for the selected %s mm nozzle", key, height, nozzle)
+		}
+	}
+	if overrides["print_sequence"] != "" || overrides["timelapse_type"] != "" {
+		final := map[string]json.RawMessage{"print_sequence": process["print_sequence"], "timelapse_type": process["timelapse_type"]}
+		for _, key := range []string{"print_sequence", "timelapse_type"} {
+			if value, ok := overrides[key]; ok {
+				final[key], _ = json.Marshal(value)
+			}
+		}
+		if err := analysis.ValidateSequentialConfiguration(final); err != nil {
+			return err
 		}
 	}
 	const density = "sparse_infill_density"

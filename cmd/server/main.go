@@ -40,7 +40,7 @@ type Slice struct {
 	Filaments        []Preset         `json:"filaments,omitempty"`
 	Resolution       *SpoolResolution `json:"resolution,omitempty"`
 	BedType          string           `json:"bed_type,omitempty" jsonschema:"Explicit desired BamBuddy build-plate type; never infers the physically installed plate"`
-	ProcessOverrides map[string]any   `json:"process_overrides,omitempty" jsonschema:"Typed process/support/tree settings over selected presets in spool-resolution mode. Object overrides are preserved and reported if shadowing. tree_support_wall_count=-1 is auto; support_filament/support_interface_filament=0 is automatic, positive integers are one-based project positions, never AMS IDs."`
+	ProcessOverrides map[string]any   `json:"process_overrides,omitempty" jsonschema:"Typed allowlisted process settings over selected presets in spool-resolution mode. print_sequence: by layer or by object; timelapse_type: 0 (instant) or 1 (smooth); wall_generator: classic or arachne. Use get_process_profile for definitions and ranges. Sequential collision safety is not verified by configuration readback. Object overrides are preserved and reported if shadowing. tree_support_wall_count=-1 is auto; support_filament/support_interface_filament=0 is automatic, positive integers are one-based project positions, never AMS IDs."`
 }
 type Compare struct {
 	Original int `json:"original"`

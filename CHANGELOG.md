@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.28.0
+
+[Release notes and acceptance](docs/releases/release-0.28.0.md).
+
+- Add typed process overrides for print sequence, timelapse, wall generation,
+  compensation and fuzzy skin. Completed slice readback reports recorded
+  slicer warnings and does not claim sequential collision safety.
+- Sequential auto-arrangement and independent toolhead/gantry clearance
+  validation remain unsupported; such layout writes remain blocked.
+
 ## 0.27.3
 
 [Release notes and deployment](docs/releases/release-0.27.3.md).

@@ -350,6 +350,17 @@ func applyProcessChanges(values map[string]any, changes map[string]any) (map[str
 		}
 		next[key] = after
 	}
+	if changes["print_sequence"] != nil || changes["timelapse_type"] != nil {
+		settings := map[string]json.RawMessage{}
+		for _, key := range []string{"print_sequence", "timelapse_type"} {
+			if value, ok := next[key]; ok {
+				settings[key], _ = json.Marshal(value)
+			}
+		}
+		if err := analysis.ValidateSequentialConfiguration(settings); err != nil {
+			return nil, nil, err
+		}
+	}
 	return next, diff, nil
 }
 

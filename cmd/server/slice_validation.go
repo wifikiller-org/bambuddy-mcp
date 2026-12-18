@@ -210,6 +210,9 @@ func verifyProcessOverrides(config map[string]string, expected map[string]string
 			out.State = "failed"
 		}
 	}
+	if expected["print_sequence"] == "by object" && config["print_sequence"] == "" {
+		markSliceUnknown(out, fmt.Sprintf("plate %d: sequential collision safety and object-wise toolpath order are not independently verified", plate))
+	}
 }
 
 func validateResolvedSlice(data []byte, plan *sliceValidationPlan, plate int, report analysis.Report, out *analysis.SliceValidation) {

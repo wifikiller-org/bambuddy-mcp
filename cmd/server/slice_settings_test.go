@@ -77,7 +77,7 @@ func TestSliceBedTypeWithRepeatedSpoolAssignments(t *testing.T) {
 		if embedded {
 			in["filaments"] = []Preset{selection}
 		} else {
-			in["process_overrides"] = map[string]any{"layer_height": 0.16, "enable_support": true, "brim_type": "outer_only", "brim_width": 5}
+			in["process_overrides"] = map[string]any{"layer_height": 0.16, "enable_support": true, "brim_type": "outer_only", "brim_width": 5, "print_sequence": "by object", "timelapse_type": "0", "enable_prime_tower": false}
 			in["resolution"] = SpoolResolution{PrinterModel: "A1", Nozzle: "0.4", Spools: []SpoolSelection{{ID: 7}, {ID: 7}, {ID: 7}, {ID: 7}, {ID: 7}}}
 		}
 		result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "slice_model", Arguments: in})
@@ -102,7 +102,7 @@ func TestSliceBedTypeWithRepeatedSpoolAssignments(t *testing.T) {
 			}
 			continue
 		}
-		if string(payload["process_overrides"]) != `{"brim_type":"outer_only","brim_width":"5","enable_support":"1","layer_height":"0.16"}` ||
+		if string(payload["process_overrides"]) != `{"brim_type":"outer_only","brim_width":"5","enable_prime_tower":"0","enable_support":"1","layer_height":"0.16","print_sequence":"by object","timelapse_type":"0"}` ||
 			string(payload["filament_colours"]) != `["#FFFFFF","#FFFFFF","#FFFFFF","#FFFFFF","#FFFFFF"]` {
 			t.Fatalf("unexpected settings or color payload: %s", payload)
 		}

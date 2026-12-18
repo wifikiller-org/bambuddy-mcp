@@ -266,6 +266,17 @@ type settingRule struct {
 }
 
 var processRules = map[string]settingRule{
+	"print_sequence":                     {choices: "by layer|by object"},
+	"timelapse_type":                     {choices: "0 1"},
+	"reduce_crossing_wall":               {unit: "bool"},
+	"wall_generator":                     {choices: "classic arachne"},
+	"wall_sequence":                      {choices: "inner wall/outer wall|outer wall/inner wall|inner-outer-inner wall"},
+	"elefant_foot_compensation":          {unit: "mm", min: 0, max: math.MaxFloat64},
+	"xy_contour_compensation":            {unit: "mm", min: -math.MaxFloat64, max: math.MaxFloat64},
+	"xy_hole_compensation":               {unit: "mm", min: -math.MaxFloat64, max: math.MaxFloat64},
+	"fuzzy_skin":                         {choices: "none external all allwalls disabled_fuzzy"},
+	"fuzzy_skin_point_distance":          {unit: "mm", min: 0, max: 5},
+	"fuzzy_skin_thickness":               {unit: "mm", min: 0, max: 1},
 	"raft_layers":                        {min: 0, max: 100, integer: true},
 	"raft_expansion":                     {unit: "mm", min: 0, max: math.MaxFloat64},
 	"raft_contact_distance":              {unit: "mm", min: 0, max: math.MaxFloat64},
@@ -335,6 +346,13 @@ var processRules = map[string]settingRule{
 	"outer_wall_acceleration":            {unit: "mm/s²", min: 1, max: 20000},
 }
 
+func settingChoices(rule settingRule) []string {
+	if strings.Contains(rule.choices, "|") {
+		return strings.Split(rule.choices, "|")
+	}
+	return strings.Fields(rule.choices)
+}
+
 // ProjectSettingValue preserves legacy scalar encodings and the Bambu Studio
 // 2.8 single-entry speed/acceleration vectors. Multi-entry vectors have
 // printer-specific axes, which a scalar edit cannot address unambiguously.
@@ -384,13 +402,13 @@ func EncodeProcessSetting(key string, raw json.RawMessage) (string, error) {
 	if r.choices != "" {
 		var choice string
 		if json.Unmarshal(raw, &choice) == nil && choice != "" {
-			for _, value := range strings.Fields(r.choices) {
+			for _, value := range settingChoices(r) {
 				if choice == value {
 					return choice, nil
 				}
 			}
 		}
-		return "", fmt.Errorf("%s requires one of %s", key, r.choices)
+		return "", fmt.Errorf("%s requires one of %q", key, settingChoices(r))
 	}
 	if r.unit == "bool" {
 		var b *bool

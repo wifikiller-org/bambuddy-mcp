@@ -13,6 +13,9 @@ native projects, inventory and filament profiles.
   multi-plate copy with a read-only preview and hash-verified save.
 - Edit raft and extended support settings with three-way configuration
   evidence and G-code path analysis. See [raft workflows](docs/3mf-workflows.md#raft-and-support).
+- Configure typed process overrides including `print_sequence` (`by layer`
+  or `by object`). Sequential collision safety is not independently verified;
+  auto-arrangement of sequential projects remains blocked.
 - Set tree parameters, automatic or explicit support filament positions and
   targeted object overrides in verified project copies. Inspect shadowing,
   recorded setting provenance and actual Support/Interface/Brim feature tools;

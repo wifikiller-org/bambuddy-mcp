@@ -410,3 +410,26 @@ func TestProcessOverridesCompareEquivalentConfigValues(t *testing.T) {
 		t.Fatalf("unexpected comparison: %+v", out)
 	}
 }
+
+func TestSequentialReadbackReportsCollisionUncertainty(t *testing.T) {
+	members := sliceStructureMembers()
+	source, err := analysis.SnapshotSlice(projectFixture(t, members), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	members["Metadata/slice_info.config"] = `<config>` + sliceReportPlate(1, "22.82") + `</config>`
+	members["Metadata/plate_1.gcode"] = "; CONFIG_BLOCK_START\n; print_sequence = by object\n; CONFIG_BLOCK_END\n"
+	data := projectFixture(t, members)
+	report, err := analysis.Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := analysis.ValidateSlice(source, data, report)
+	if out.State != "unknown" || !strings.Contains(out.Evidence["plate_1_sequential_collision_safety"], "unknown") {
+		t.Fatalf("sequential slice was treated as collision-verified: %+v", out)
+	}
+	verifyProcessOverrides(map[string]string{"print_sequence": "by layer"}, map[string]string{"print_sequence": "by object"}, 1, &out)
+	if out.State != "failed" || !strings.Contains(strings.Join(out.Failures, "\n"), "print_sequence") {
+		t.Fatalf("mismatched sequence accepted: %+v", out)
+	}
+}
