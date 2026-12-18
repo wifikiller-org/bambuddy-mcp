@@ -231,3 +231,112 @@ func TestExpandedProcessSettingScope(t *testing.T) {
 		t.Fatal("unsupported scopes accepted")
 	}
 }
+
+func TestSequentialProcessParameters(t *testing.T) {
+	valid := map[string]string{
+		"print_sequence": `"by object"`, "timelapse_type": `"0"`, "reduce_crossing_wall": `true`,
+		"wall_generator": `"arachne"`, "wall_sequence": `"inner wall/outer wall"`,
+		"elefant_foot_compensation": `0.075`, "xy_contour_compensation": `-0.1`,
+		"xy_hole_compensation": `0.2`, "fuzzy_skin": `"external"`,
+		"fuzzy_skin_point_distance": `0.8`, "fuzzy_skin_thickness": `0.3`,
+	}
+	for key, raw := range valid {
+		if _, err := analysis.EncodeProcessSetting(key, json.RawMessage(raw)); err != nil {
+			t.Errorf("%s=%s: %v", key, raw, err)
+		}
+	}
+	for key, values := range map[string][]string{
+		"print_sequence": {`"by layer"`, `"by object"`},
+		"wall_sequence":  {`"inner wall/outer wall"`, `"outer wall/inner wall"`, `"inner-outer-inner wall"`},
+	} {
+		for _, raw := range values {
+			if _, err := analysis.EncodeProcessSetting(key, json.RawMessage(raw)); err != nil {
+				t.Errorf("%s=%s: %v", key, raw, err)
+			}
+		}
+	}
+	for key, values := range map[string][]string{
+		"print_sequence":            {`"by"`, `"object"`, `false`, `null`},
+		"timelapse_type":            {`0`, `"smooth"`},
+		"reduce_crossing_wall":      {`"1"`, `1`},
+		"wall_generator":            {`"unknown"`},
+		"wall_sequence":             {`"inner"`},
+		"elefant_foot_compensation": {`-0.1`},
+		"xy_contour_compensation":   {`"0"`},
+		"xy_hole_compensation":      {`false`},
+		"fuzzy_skin":                {`"unknown"`},
+		"fuzzy_skin_point_distance": {`-0.1`, `5.1`},
+		"fuzzy_skin_thickness":      {`-0.1`, `1.1`},
+	} {
+		for _, raw := range values {
+			if _, err := analysis.EncodeProcessSetting(key, json.RawMessage(raw)); err == nil {
+				t.Errorf("accepted %s=%s", key, raw)
+			}
+		}
+	}
+	definitions := analysis.ProcessParameterDefinitions()
+	if !slices.Equal(definitions["print_sequence"].Choices, []string{"by layer", "by object"}) {
+		t.Fatal(definitions["print_sequence"])
+	}
+}
+
+func TestSequentialConflictsAcrossSettingsPaths(t *testing.T) {
+	cfg := projectFixture(t, map[string]string{analysis.ProjectSettingsMember: `{"print_sequence":"by layer","timelapse_type":"1"}`})
+	if _, _, err := prepareProjectChanges(cfg, map[string]any{"print_sequence": "by object"}); err == nil {
+		t.Fatal("project accepted sequential smooth timelapse")
+	}
+	if _, _, err := applyProcessChanges(map[string]any{"print_sequence": "by object", "timelapse_type": "0"}, map[string]any{"timelapse_type": "1"}); err == nil {
+		t.Fatal("profile accepted sequential smooth timelapse")
+	}
+	profile := map[string]json.RawMessage{"print_sequence": json.RawMessage(`"by layer"`), "timelapse_type": json.RawMessage(`"1"`)}
+	if err := validateSliceProcessOverrides(map[string]string{"print_sequence": "by object"}, "0.6", profile); err == nil {
+		t.Fatal("slice accepted sequential smooth timelapse")
+	}
+	if err := validateSliceProcessOverrides(map[string]string{"print_sequence": "by object", "timelapse_type": "0"}, "0.6", profile); err != nil {
+		t.Fatal(err)
+	}
+	profile["print_sequence"] = json.RawMessage(`"by object"`)
+	for _, overrides := range []map[string]string{nil, {"wall_loops": "3"}} {
+		if err := validateSliceProcessOverrides(overrides, "0.6", profile); err == nil {
+			t.Fatalf("slice accepted conflicting selected profile with overrides %v", overrides)
+		}
+	}
+	if err := validateSliceProcessOverrides(map[string]string{"print_sequence": "by layer"}, "0.6", profile); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSequentialTPUProcessOverridesReadback(t *testing.T) {
+	overrides, err := sliceProcessOverrides(map[string]any{
+		"print_sequence": "by object", "sparse_infill_density": 10,
+		"sparse_infill_pattern": "gyroid", "wall_loops": 3,
+		"enable_support": false, "enable_prime_tower": false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := map[string]json.RawMessage{
+		"print_sequence":        json.RawMessage(`"by layer"`),
+		"timelapse_type":        json.RawMessage(`"0"`),
+		"sparse_infill_density": json.RawMessage(`"15%"`),
+		"sparse_infill_pattern": json.RawMessage(`"grid"`),
+	}
+	if err := validateSliceProcessOverrides(overrides, "0.6", profile); err != nil {
+		t.Fatal(err)
+	}
+	config := map[string]string{
+		"print_sequence": "by object", "sparse_infill_density": "10%",
+		"sparse_infill_pattern": "gyroid", "wall_loops": "3",
+		"enable_support": "0", "enable_prime_tower": "0",
+	}
+	out := analysis.SliceValidation{State: "validated"}
+	verifyProcessOverrides(config, overrides, 1, &out)
+	if len(out.Failures) != 0 || len(out.Unknown) != 0 {
+		t.Fatalf("matching requested settings: %+v", out)
+	}
+	config["print_sequence"] = "by layer"
+	verifyProcessOverrides(config, overrides, 1, &out)
+	if out.State != "failed" {
+		t.Fatalf("sequence mismatch not detected: %+v", out)
+	}
+}

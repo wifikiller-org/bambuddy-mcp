@@ -142,7 +142,6 @@ func TestArrangeRejectsInvalidRequests(t *testing.T) {
 		req      AutoArrangeRequest
 		want     string
 	}{
-		"sequential":       {map[string]string{"print_sequence": `"by object"`}, AutoArrangeRequest{Mode: ModeMaximizeCopies, Target: first}, "sequential"},
 		"printer mismatch": {nil, AutoArrangeRequest{Mode: ModeMaximizeCopies, Target: first, PrinterProfile: "Bambu Lab X1 Carbon 0.4 nozzle"}, "differs"},
 		"unknown target":   {nil, AutoArrangeRequest{Mode: ModeMaximizeCopies, Target: &InstanceIdentity{ObjectID: 2, InstanceID: 5}}, "unknown object"},
 		"bad rotation":     {nil, AutoArrangeRequest{Mode: ModeMaximizeCopies, Target: first, Rotations: []float64{400}}, "rotations"},

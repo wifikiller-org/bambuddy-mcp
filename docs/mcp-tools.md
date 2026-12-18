@@ -243,6 +243,31 @@ settings; `inspect_archive_3mf` includes them in its support group.
 no resolution; in spool-resolution mode pass `process_overrides` explicitly.
 `get_slice_status` compares source, result and each plate's G-code.
 
+The shared process definitions also cover `print_sequence` (`by layer` or
+`by object`), `timelapse_type` (`"0"` instant or `"1"` smooth),
+`reduce_crossing_wall`, `wall_generator`, `wall_sequence`,
+`elefant_foot_compensation`, `xy_contour_compensation`,
+`xy_hole_compensation`, `fuzzy_skin`, `fuzzy_skin_point_distance` and
+`fuzzy_skin_thickness`. Use `get_process_profile` for exact types, enums and
+ranges. The definitions are based on Bambu Studio 02.09.01.70; the deployed
+slicer version may be unavailable. Smooth timelapse and by-object sequence
+are rejected together. An unspecified inherited setting is not proven safe.
+In particular, prime-tower compatibility depends on actual extruders.
+
+Slice readback compares requested overrides with each available G-code
+configuration block and reports plate metadata differences and recorded
+slicer warnings. If a selected or result sequence is known but its G-code
+setting is missing, the sliced sequence remains unknown. Resolved preset
+timelapse and sequence are checked together even without explicit overrides.
+Conflicting plate and G-code sequences remain unknown, and slice warnings
+consider plate metadata only for the selected plate.
+For by-object slices, `gcode_object_order` compares per-plate
+`OBJECT_ID` marker blocks with result instance and slice-label identities.
+Interleaved blocks are reported as a failure; missing or ambiguous evidence is
+unknown. Markers do not verify arbitrary custom G-code, extrusion or clearance.
+Sequential auto-arrange previews are XY-only and non-writable; no toolhead,
+rod or gantry collision-safe layout is automatically approved.
+
 The earlier raft-specific object allowlist adds `raft_layers`,
 `support_remove_small_overhang`, `support_expansion`,
 `support_critical_regions_only` and `support_object_first_layer_gap`.

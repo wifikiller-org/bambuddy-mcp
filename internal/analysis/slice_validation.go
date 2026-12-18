@@ -43,6 +43,7 @@ type SliceValidation struct {
 	Warnings                []string                            `json:"warnings,omitempty"`
 	PathEvidence            map[string]LayerEvidence            `json:"path_evidence,omitempty"`
 	SupportPaths            map[string]SupportPathEvidence      `json:"support_path_validation,omitempty"`
+	ObjectOrder             map[int]GCodeObjectOrder            `json:"gcode_object_order,omitempty"`
 }
 
 type SlicedObject struct {
@@ -179,6 +180,9 @@ func ValidateSliceContext(ctx context.Context, source *SliceExpectation, data []
 	for _, plate := range report.Plates {
 		actual[plate.Index] = true
 		out.ReportedSliced = append(out.ReportedSliced, plate.Index)
+		for _, warning := range plate.Warnings {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("plate %d slicer warning %s (level %d): %s", plate.Index, warning.Code, warning.Level, warning.Message))
+		}
 	}
 	report.AddLayerEvidence(ctx, data)
 	out.PathEvidence, out.SupportPaths = report.PathEvidence, report.SupportPaths
@@ -265,8 +269,9 @@ func ValidateSliceContext(ctx context.Context, source *SliceExpectation, data []
 			requested[key] = configText(delta.Source)
 		}
 	}
-	out.Warnings = ModelOverrideWarnings(source.Model, requested)
-	if len(out.Warnings) > 0 {
+	modelWarnings := ModelOverrideWarningsForPlate(source.Model, requested, source.RequestedPlate)
+	out.Warnings = append(out.Warnings, modelWarnings...)
+	if len(modelWarnings) > 0 {
 		out.Unknown = append(out.Unknown, "explicit global settings are shadowed or unsupported at model scope; CONFIG_BLOCK is not per-object effective evidence")
 	}
 	out.Warnings = append(out.Warnings, result.Model.ConfigurationWarnings...)
@@ -278,6 +283,54 @@ func ValidateSliceContext(ctx context.Context, source *SliceExpectation, data []
 	compareSliceInstances(source, result, &out)
 	out.Evidence = map[string]string{}
 	compareSlicedObjects(source, data, &out)
+	for _, plate := range out.ExpectedSliced {
+		gcode := gcodes[plate]
+		gcodeSequence := GCodeConfigBlock(gcode)["print_sequence"]
+		sequence := gcodeSequence
+		if gcodeSequence == "" {
+			sequence = configText(result.Settings["print_sequence"])
+			if sequence != "" {
+				out.Unknown = append(out.Unknown, fmt.Sprintf("plate %d: G-code print_sequence unavailable; result project setting is not sufficient to establish the sliced sequence", plate))
+			}
+		}
+		for _, modelPlate := range result.Model.Plates {
+			if modelPlate.Settings["plater_id"] == strconv.Itoa(plate) && modelPlate.Settings["print_sequence"] != "" {
+				recorded := modelPlate.Settings["print_sequence"]
+				if gcodeSequence == "" {
+					sequence = recorded
+					if configText(result.Settings["print_sequence"]) == "" {
+						out.Unknown = append(out.Unknown, fmt.Sprintf("plate %d: G-code print_sequence unavailable; result plate setting is not sufficient to establish the sliced sequence", plate))
+					}
+				} else if !SameProcessConfigValue("print_sequence", gcodeSequence, recorded) {
+					out.Unknown = append(out.Unknown, fmt.Sprintf("plate %d: G-code print_sequence %q conflicts with result plate metadata %q", plate, gcodeSequence, recorded))
+					if SameProcessConfigValue("print_sequence", recorded, "by object") {
+						out.Evidence[fmt.Sprintf("plate_%d_sequential_collision_safety", plate)] = "unknown: conflicting plate and G-code sequence evidence does not establish collision clearance"
+					}
+				}
+			}
+		}
+		if sequence == "" && source.EmbeddedSettings {
+			sequence = configText(source.Settings["print_sequence"])
+		}
+		if SameProcessConfigValue("print_sequence", sequence, "by object") {
+			out.Evidence[fmt.Sprintf("plate_%d_sequential_collision_safety", plate)] = "unknown: G-code configuration and successful slicing do not prove toolhead, gantry or rod clearance"
+			out.Unknown = append(out.Unknown, fmt.Sprintf("plate %d: sequential collision safety is not independently verified", plate))
+			if out.ObjectOrder == nil {
+				out.ObjectOrder = map[int]GCodeObjectOrder{}
+			}
+			order := inspectGCodeObjectOrder(ctx, gcode, plate, result, out.SlicedObjects[plate])
+			out.ObjectOrder[plate] = order
+			switch order.State {
+			case "interleaved":
+				out.Failures = append(out.Failures, fmt.Sprintf("plate %d: G-code object markers return to a previous object", plate))
+				if order.Reason != "" {
+					out.Unknown = append(out.Unknown, fmt.Sprintf("plate %d: %s", plate, order.Reason))
+				}
+			case "unknown":
+				out.Unknown = append(out.Unknown, fmt.Sprintf("plate %d: G-code object order unknown: %s", plate, order.Reason))
+			}
+		}
+	}
 	compareGCodeConfig(source, gcodes, &out)
 	return
 }
@@ -363,12 +416,17 @@ var gcodeConfigKeys = []string{
 // embedded-settings mode, missing blocks or missing values stay unverified.
 func compareGCodeConfig(source *SliceExpectation, gcodes map[int][]byte, out *SliceValidation) {
 	out.Evidence["gcode_config_block"] = "unavailable"
-	bedTypes := map[int]string{}
+	plateOverrides := map[int]map[string]string{}
 	for _, plate := range source.Layout.Plates {
+		overrides := map[string]string{}
 		// Bambu Studio maps a plate's bed_type metadata to that plate's curr_bed_type.
-		if bed := plate.Settings["bed_type"]; bed != "" && bed != "Default Plate" {
-			bedTypes[plate.ID] = bed
+		if bed := plate.Settings["bed_type"]; bed != "" && bed != "Default Plate" && source.Settings["curr_bed_type"] != nil {
+			overrides["curr_bed_type"] = bed
 		}
+		if sequence := plate.Settings["print_sequence"]; sequence != "" {
+			overrides["print_sequence"] = sequence
+		}
+		plateOverrides[plate.ID] = overrides
 	}
 	compared, missing := 0, []int{}
 	for _, plate := range out.ExpectedSliced {
@@ -388,16 +446,16 @@ func compareGCodeConfig(source *SliceExpectation, gcodes map[int][]byte, out *Sl
 		var absent []string
 		for _, key := range sliceConfigKeys() {
 			raw, embedded := source.Settings[key]
-			if !embedded {
+			value, plateOverride := plateOverrides[plate][key]
+			if !embedded && !plateOverride {
 				continue
 			}
-			value := configText(raw)
-			if bed, ok := bedTypes[plate]; ok && key == "curr_bed_type" {
-				value = bed
+			if !plateOverride {
+				value = configText(raw)
 			}
 			recorded, inGCode := config[key]
 			check := GCodeConfigCheck{Plate: plate, Embedded: value, GCode: recorded, State: "unavailable"}
-			if delta, ok := out.Parameters[key]; ok && delta.Result != nil && !(key == "curr_bed_type" && bedTypes[plate] != "") {
+			if delta, ok := out.Parameters[key]; ok && delta.Result != nil && !plateOverride {
 				check.Result = configText(delta.Result)
 				matches := SameProcessConfigValue(key, value, check.Result)
 				check.ResultMatches = &matches
@@ -409,7 +467,7 @@ func compareGCodeConfig(source *SliceExpectation, gcodes map[int][]byte, out *Sl
 					}
 				}
 			}
-			if _, process := processRules[key]; process && out.Parameters != nil && out.Parameters[key].Result == nil && source.EmbeddedSettings {
+			if _, process := processRules[key]; process && !plateOverride && out.Parameters != nil && out.Parameters[key].Result == nil && source.EmbeddedSettings {
 				out.Unknown = append(out.Unknown, fmt.Sprintf("plate %d: embedded %s unavailable in the result project", plate, key))
 			}
 			if !inGCode {

@@ -78,6 +78,53 @@ func arrangeSource() []byte {
 	return arrangeSourceWith([]testfixtures.ArrangeInstance{{X: 128, Y: 128, Plate: 1}})
 }
 
+func TestSequentialPreviewCannotBeWritten(t *testing.T) {
+	members := testfixtures.ArrangeProject(
+		[]testfixtures.ArrangeObject{{Name: "part", Parts: []testfixtures.Prism{testfixtures.Box(-5, -5, 5, 5, 10)}}},
+		[]testfixtures.ArrangeInstance{{X: 40, Y: 40, Plate: 1}, {X: 60, Y: 40, Plate: 1}}, 1,
+		map[string]string{"print_sequence": `"by layer"`})
+	members["Metadata/model_settings.config"] = strings.Replace(members["Metadata/model_settings.config"],
+		`<metadata key="plater_id" value="1"/>`, `<metadata key="plater_id" value="1"/><metadata key="print_sequence" value="by object"/>`, 1)
+	mock := &arrangeMock{source: testfixtures.Zip(members)}
+	server := mock.serve(t)
+	defer server.Close()
+	client := reviewMCPSession(t, newMCPServer(bambuddy.New(server.URL, "test")))
+	args := map[string]any{"id": 73, "plate_id": 1, "mode": "arrange_existing", "include_top_view": false, "resolution_mm": 1}
+	preview, failed := callData(t, client, "preview_auto_arrange", args)
+	if preview == nil || preview["writable"] != false || !strings.Contains(fmt.Sprint(preview["sequential_collision_safety"]), "unknown") {
+		t.Fatalf("preview %v: %s", preview, errorText(failed))
+	}
+	patchArgs := map[string]any{"id": 73, "plan_json": preview["plan_json"], "expected_source_sha256": preview["source_sha256"],
+		"expected_plan_sha256": preview["plan_sha256"], "filename": "new.3mf", "folder_id": 30}
+	result, failed := callData(t, client, "patch_auto_arrange", patchArgs)
+	if result != nil || !strings.Contains(errorText(failed), "collision safety is unverified") || mock.posts.Load() != 0 {
+		t.Fatalf("unexpected patch %v: %s; posts %d", result, errorText(failed), mock.posts.Load())
+	}
+	var forged analysis.ArrangePlan
+	if err := json.Unmarshal([]byte(preview["plan_json"].(string)), &forged); err != nil {
+		t.Fatal(err)
+	}
+	forged.Area.Sequential = false
+	hash, err := analysis.PlanHash(forged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	patchArgs["plan_json"], patchArgs["expected_plan_sha256"] = mustMarshalPlan(t, forged), hash
+	result, failed = callData(t, client, "patch_auto_arrange", patchArgs)
+	if result != nil || !strings.Contains(errorText(failed), "differ from the current source settings") || mock.posts.Load() != 0 {
+		t.Fatalf("forged plan accepted: %v: %s; posts %d", result, errorText(failed), mock.posts.Load())
+	}
+}
+
+func mustMarshalPlan(t *testing.T, plan analysis.ArrangePlan) string {
+	t.Helper()
+	raw, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
 func arrangeSourceWith(instances []testfixtures.ArrangeInstance) []byte {
 	tag := []testfixtures.Prism{testfixtures.Box(-27.5, -35.45, -18.5, 35.45, 8), testfixtures.Box(-18.5, -35.45, 27.5, -26.45, 8),
 		testfixtures.Box(-18.5, 26.45, 27.5, 35.45, 8), testfixtures.Box(-38, -8, -27.5, 8, 3)}

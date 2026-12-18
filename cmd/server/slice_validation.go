@@ -166,6 +166,7 @@ func attachSliceEvidence(ctx context.Context, c *bambuddy.Client, value any, pla
 	}
 	validation = analysis.ValidateSliceContext(ctx, expectation, data, report)
 	if plan != nil {
+		validateSelectedSequence(data, plan, &validation)
 		if validation.Parameters == nil {
 			validation.Parameters = map[string]analysis.ParameterDelta{}
 		}
@@ -178,7 +179,7 @@ func attachSliceEvidence(ctx context.Context, c *bambuddy.Client, value any, pla
 			validation.Parameters[key] = delta
 		}
 		if expectation != nil {
-			modelWarnings := analysis.ModelOverrideWarnings(expectation.Model, plan.ProcessOverrides)
+			modelWarnings := analysis.ModelOverrideWarningsForPlate(expectation.Model, plan.ProcessOverrides, expectation.RequestedPlate)
 			validation.Warnings = append(validation.Warnings, modelWarnings...)
 			if len(modelWarnings) > 0 {
 				markSliceUnknown(&validation, "requested global overrides are shadowed at object scope; per-object effective slice settings unavailable")
@@ -189,6 +190,38 @@ func attachSliceEvidence(ctx context.Context, c *bambuddy.Client, value any, pla
 		validateResolvedPlateSettings(data, plan, report, &validation)
 		if expectation != nil && len(plan.Filaments) > 0 {
 			validateResolvedSlice(data, plan, expectation.RequestedPlate, report, &validation)
+		}
+	}
+}
+
+// A selected preset is a request, not evidence that the slicer used it.
+func validateSelectedSequence(data []byte, plan *sliceValidationPlan, out *analysis.SliceValidation) {
+	expected := plan.ProcessOverrides["print_sequence"]
+	if expected == "" && plan.ProcessProfile.State == "resolved" {
+		raw := plan.ProcessProfile.Values["print_sequence"]
+		if len(raw) != 0 {
+			value, err := analysis.EncodeProcessSetting("print_sequence", raw)
+			if err != nil {
+				markSliceUnknown(out, "selected process print_sequence is unreadable: "+err.Error())
+				return
+			}
+			expected = value
+		}
+	}
+	if expected == "" {
+		return
+	}
+	for _, plate := range out.ExpectedSliced {
+		gcode, err := analysis.Member(data, fmt.Sprintf("Metadata/plate_%d.gcode", plate), 128<<20)
+		if err == nil && strings.TrimSpace(analysis.GCodeConfigBlock(gcode)["print_sequence"]) != "" {
+			continue
+		}
+		markSliceUnknown(out, fmt.Sprintf("plate %d: G-code print_sequence unavailable; selected process sequence %q is not verified", plate, expected))
+		if expected == "by object" {
+			if out.Evidence == nil {
+				out.Evidence = map[string]string{}
+			}
+			out.Evidence[fmt.Sprintf("plate_%d_sequential_collision_safety", plate)] = "unknown: selected process sequence does not establish toolhead, gantry or rod clearance"
 		}
 	}
 }
@@ -209,6 +242,9 @@ func verifyProcessOverrides(config map[string]string, expected map[string]string
 			out.Failures = append(out.Failures, fmt.Sprintf("plate %d: G-code %s=%q, expected %q", plate, key, value, expected[key]))
 			out.State = "failed"
 		}
+	}
+	if expected["print_sequence"] == "by object" && config["print_sequence"] == "" {
+		markSliceUnknown(out, fmt.Sprintf("plate %d: sequential collision safety and object-wise toolpath order are not independently verified", plate))
 	}
 }
 

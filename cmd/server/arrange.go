@@ -146,7 +146,12 @@ func planSummary(plan analysis.ArrangePlan, ev *analysis.PlanEvaluation) (map[st
 		}
 		out["bounding_box_check"] = box
 		out["result_sha256"] = digest(ev.Edited)
-		out["writable"] = v.Valid && len(plan.Placements) == plan.RequestedCount
+		out["writable"] = !plan.Area.Sequential && v.Valid && len(plan.Placements) == plan.RequestedCount
+	}
+	if plan.Area.Sequential {
+		out["sequential_collision_safety"] = "unknown: no native toolhead, gantry, rod or toolpath collision validation is available; XY geometry is not proof of safety"
+		out["sequential_print_order"] = "unknown: the slicer determines the actual order"
+		out["requires_slice_validation"] = "preview only: sequential collision safety is not established, so this plan cannot be written"
 	}
 	return out, nil
 }
@@ -161,6 +166,9 @@ func evaluate(ctx context.Context, data []byte, p *analysis.ProjectArchive, plan
 // writeVerifiedPlan stores an already validated plan result as a new file and
 // confirms the stored instances and the unchanged source by readback.
 func writeVerifiedPlan(ctx context.Context, c *bambuddy.Client, plan analysis.ArrangePlan, ev *analysis.PlanEvaluation, name string, folder int) (map[string]any, error) {
+	if plan.Area.Sequential {
+		return nil, fmt.Errorf("plan is not writable: sequential toolhead, gantry and rod collision safety is unverified")
+	}
 	if ev == nil || !ev.Validation.Valid || len(plan.Placements) != plan.RequestedCount {
 		return nil, fmt.Errorf("plan is not writable: it has collisions, area violations or unplaced instances; preview again")
 	}
@@ -297,7 +305,7 @@ func registerArrange(s *mcp.Server, c *bambuddy.Client) {
 		result["duplication"], result["plan_sha256"] = outcome, in.PlanSHA
 		return nil, Output{result}, nil
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "preview_auto_arrange", Description: "Read-only arrangement: arrange_existing, maximize_copies or fixed_count. Existing instances can use a conservative bounding-box layout before contour nesting. Both use spacing, edge margin, exclusions and brim/support/prime tower allowances. Reports validation method, search status and timings; an exhausted internal budget may return a non-writable result without a plan. Optional scale PNG. Results are heuristic.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AutoArrangeInput) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "preview_auto_arrange", Description: "Read-only arrangement: arrange_existing, maximize_copies or fixed_count. Existing instances can use a conservative bounding-box layout before contour nesting. Both use spacing, edge margin, exclusions and brim/support/prime tower allowances. Sequential projects get a non-writable XY-only candidate, not a toolhead, gantry, rod or toolpath collision check. Reports validation method, search status and timings; an exhausted internal budget may return a non-writable result without a plan. Optional scale PNG. Results are heuristic.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AutoArrangeInput) (*mcp.CallToolResult, Output, error) {
 		began := time.Now()
 		data, err := c.DownloadLimited(ctx, in.ID, analysis.ArchiveLimit())
 		if err != nil {
@@ -382,7 +390,7 @@ func registerArrange(s *mcp.Server, c *bambuddy.Client) {
 		out["total_duration_ms"] = time.Since(began).Milliseconds()
 		return result, Output{out}, nil
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "patch_auto_arrange", Description: "Save a previewed arrangement as a distinct unsliced 3MF in an exact version folder. Takes the exact plan or recomputes the preview arguments; either way the plan hash and source hash must match. Creates required copies, sets positions and rotations, refuses collisions and area violations, and verifies stored instances and the unchanged source by readback. No automatic retries.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(bool)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AutoArrangeWrite) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "patch_auto_arrange", Description: "Save a previewed arrangement as a distinct unsliced 3MF in an exact version folder. Takes the exact plan or recomputes the preview arguments; either way the plan hash and source hash must match. Sequential plans are refused because collision clearance is unverified. Creates required copies, sets positions and rotations, refuses XY collisions and area violations, and verifies stored instances and the unchanged source by readback. No automatic retries.", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(bool)}}, func(ctx context.Context, _ *mcp.CallToolRequest, in AutoArrangeWrite) (*mcp.CallToolResult, Output, error) {
 		if in.Folder < 1 {
 			return nil, Output{}, fmt.Errorf("positive destination folder ID required")
 		}

@@ -36,6 +36,7 @@ func (r Rect) height() float64 { return r.MaxY - r.MinY }
 // ArrangeArea is the resolved usable plate area and all reserved regions in
 // plate-local millimetres.
 type ArrangeArea struct {
+	Sequential        bool               `json:"sequential_preview_only,omitempty"`
 	PrinterSettingsID string             `json:"printer_settings_id"`
 	AreaSource        string             `json:"area_source"`
 	PrintableArea     Rect               `json:"printable_area_mm"`
@@ -156,13 +157,43 @@ func enabled(value string) bool { return value == "1" || value == "true" }
 // printerProfile must equal the embedded printer_settings_id. objects lists
 // the object IDs whose allowances are needed.
 func ResolveArrangeArea(archive *ProjectArchive, opts ArrangeOptions, printerProfile string, plateID int, objects []int) (ArrangeArea, error) {
+	return resolveArrangeArea(archive, opts, printerProfile, plateID, objects, false)
+}
+
+func resolveArrangeArea(archive *ProjectArchive, opts ArrangeOptions, printerProfile string, plateID int, objects []int, allowSequentialPreview bool) (ArrangeArea, error) {
 	area := ArrangeArea{ObjectAllowanceMM: map[string]float64{}, Exclusions: []Rect{}, Notes: []string{}}
 	cfg, err := ReadProjectConfig(archive)
 	if err != nil {
 		return area, err
 	}
-	if seq, _ := configEntry(cfg, "print_sequence", 0); seq == "by object" {
-		return area, fmt.Errorf("sequential (by object) printing is unsupported: arrangement requires layer-by-layer printing because no toolhead and gantry collision check is implemented")
+	seq, _ := configEntry(cfg, "print_sequence", 0)
+	if archive.members[ModelSettingsMember] != nil {
+		raw, err := archive.Read(ModelSettingsMember)
+		if err != nil {
+			return area, err
+		}
+		model, err := ParseModelSettings(raw)
+		if err != nil {
+			return area, err
+		}
+		for _, plate := range model.Plates {
+			if plate.Settings["plater_id"] == strconv.Itoa(plateID) {
+				if value := plate.Settings["print_sequence"]; value != "" {
+					seq = value
+				}
+			}
+		}
+	}
+	switch seq {
+	case "", "by layer":
+	case "by object":
+		area.Sequential = true
+		if !allowSequentialPreview {
+			return area, fmt.Errorf("sequential (by object) printing is unsupported for this operation: toolhead and gantry collision safety is not verified")
+		}
+		area.Notes = append(area.Notes, "Sequential preview only: XY placement is not a toolhead, gantry or rod collision check; the plan cannot be written.")
+	default:
+		return area, fmt.Errorf("plate %d has unsupported print_sequence %q", plateID, seq)
 	}
 	area.PrinterSettingsID, _ = configEntry(cfg, "printer_settings_id", 0)
 	if printerProfile != "" && printerProfile != area.PrinterSettingsID {

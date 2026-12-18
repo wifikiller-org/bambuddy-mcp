@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.28.0
+
+[Release notes and acceptance](docs/releases/release-0.28.0.md).
+
+- Add typed process overrides for print sequence, timelapse, wall generation,
+  compensation and fuzzy skin. Completed slice readback reports recorded
+  slicer warnings and does not claim sequential collision safety.
+- Allow non-writable XY-only previews for sequential projects and report
+  per-plate G-code object marker ordering when identities are unambiguous.
+  Independent toolhead/gantry clearance validation remains unsupported;
+  sequential layout writes remain blocked.
+- Reject known sequential/smooth-timelapse conflicts in the selected process
+  preset even without overrides; missing G-code sequence evidence stays unknown.
+- Report conflicting plate/G-code sequences without suppressing sequential
+  safety evidence, and scope slice warnings to selected plates.
+
 ## 0.27.3
 
 [Release notes and deployment](docs/releases/release-0.27.3.md).

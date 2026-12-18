@@ -40,7 +40,7 @@ type Slice struct {
 	Filaments        []Preset         `json:"filaments,omitempty"`
 	Resolution       *SpoolResolution `json:"resolution,omitempty"`
 	BedType          string           `json:"bed_type,omitempty" jsonschema:"Explicit desired BamBuddy build-plate type; never infers the physically installed plate"`
-	ProcessOverrides map[string]any   `json:"process_overrides,omitempty" jsonschema:"Typed process/support/tree settings over selected presets in spool-resolution mode. Object overrides are preserved and reported if shadowing. tree_support_wall_count=-1 is auto; support_filament/support_interface_filament=0 is automatic, positive integers are one-based project positions, never AMS IDs."`
+	ProcessOverrides map[string]any   `json:"process_overrides,omitempty" jsonschema:"Typed allowlisted process settings over selected presets in spool-resolution mode. print_sequence: by layer or by object; timelapse_type: 0 (instant) or 1 (smooth); wall_generator: classic or arachne. Use get_process_profile for definitions and ranges. Sequential collision safety is not verified by configuration readback. Object overrides are preserved and reported if shadowing. tree_support_wall_count=-1 is auto; support_filament/support_interface_filament=0 is automatic, positive integers are one-based project positions, never AMS IDs."`
 }
 type Compare struct {
 	Original int `json:"original"`
@@ -236,7 +236,7 @@ func newMCPServerWithCameras(c *bambuddy.Client, gate *sliceGate, cameras []came
 			}
 			plan.FilamentProfiles = readSliceFilamentProfiles(ctx, c, resolved)
 		}
-		plan.Warnings = append(plan.Warnings, analysis.ModelOverrideWarnings(expectation.Model, overrides)...)
+		plan.Warnings = append(plan.Warnings, analysis.ModelOverrideWarningsForPlate(expectation.Model, overrides, expectation.RequestedPlate)...)
 		if !embedded {
 			if err := validateSliceSupportFilaments(expectation, plan.ProcessProfile.Values, overrides, len(in.Filaments)); err != nil {
 				return nil, Output{}, err
@@ -253,7 +253,7 @@ func newMCPServerWithCameras(c *bambuddy.Client, gate *sliceGate, cameras []came
 		}
 		return nil, Output{v}, e
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "get_slice_status", Description: "Poll a slice job by exact job ID. With folder_id supplied at submission, verify and if necessary move only the completed result to that folder. Technical completion, archive validation and filament totals have separate evidence."}, func(ctx context.Context, _ *mcp.CallToolRequest, in ID) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "get_slice_status", Description: "Poll a slice job by exact job ID. With folder_id supplied at submission, verify and if necessary move only the completed result to that folder. Technical completion, archive validation and filament totals have separate evidence. Sequential slices report per-plate OBJECT_ID marker-block order when identities are unambiguous; markers do not prove actual extrusion or collision clearance."}, func(ctx context.Context, _ *mcp.CallToolRequest, in ID) (*mcp.CallToolResult, Output, error) {
 		if in.ID < 1 {
 			return nil, Output{}, fmt.Errorf("invalid job ID")
 		}

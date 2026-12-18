@@ -28,7 +28,7 @@ func ProcessParameterDefinitions() map[string]ProcessParameterDefinition {
 		d := ProcessParameterDefinition{Type: "number", Unit: rule.unit, Minimum: rule.min, Maximum: rule.max, Scopes: []string{"process_profile", "project", "slice_process_override"}}
 		switch {
 		case rule.choices != "":
-			d.Type, d.Choices = "string", strings.Fields(rule.choices)
+			d.Type, d.Choices = "string", settingChoices(rule)
 		case rule.unit == "bool":
 			d.Type = "boolean"
 		case rule.integer:
@@ -60,6 +60,15 @@ func ProcessSettingKeys() []string {
 	}
 	slices.Sort(keys)
 	return keys
+}
+
+// ValidateSequentialConfiguration checks only combinations established by
+// the pinned Bambu Studio definitions; absent values remain unknown.
+func ValidateSequentialConfiguration(settings map[string]json.RawMessage) error {
+	if configText(settings["print_sequence"]) == "by object" && configText(settings["timelapse_type"]) == "1" {
+		return fmt.Errorf("print_sequence by object is incompatible with smooth timelapse (timelapse_type=1) for multiple objects")
+	}
+	return nil
 }
 
 // ValidateSupportFilament uses project positions, never AMS or spool IDs.
@@ -169,6 +178,12 @@ func settingShadowsGlobal(key, value string, global []SettingLayer) bool {
 }
 
 func ModelOverrideWarnings(model ModelSettings, changes map[string]string) []string {
+	return ModelOverrideWarningsForPlate(model, changes, 0)
+}
+
+// ModelOverrideWarningsForPlate limits plate metadata warnings to the sliced
+// plate; zero retains project-wide warnings.
+func ModelOverrideWarningsForPlate(model ModelSettings, changes map[string]string, selectedPlate int) []string {
 	warnings := []string{}
 	project := map[string]json.RawMessage{}
 	for key, value := range changes {
@@ -184,6 +199,17 @@ func ModelOverrideWarnings(model ModelSettings, changes map[string]string) []str
 		}
 		if row.Unsupported {
 			warnings = append(warnings, fmt.Sprintf("object %s part %s contains unsupported %s metadata; it is not evidence of an effective part override", row.Target.ObjectID, row.Target.PartID, row.Key))
+		}
+	}
+	for _, plate := range model.Plates {
+		if selectedPlate != 0 && plate.Settings["plater_id"] != strconv.Itoa(selectedPlate) {
+			continue
+		}
+		for _, key := range slices.Sorted(maps.Keys(changes)) {
+			value := changes[key]
+			if recorded, ok := plate.Settings[key]; ok && !SameProcessConfigValue(key, value, recorded) {
+				warnings = append(warnings, fmt.Sprintf("global %s=%s differs from plate %s metadata %s=%s; effective plate settings are not verified", key, value, plate.Settings["plater_id"], key, recorded))
+			}
 		}
 	}
 	return warnings

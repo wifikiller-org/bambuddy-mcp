@@ -612,7 +612,7 @@ type arrangeSetup struct {
 	onPlate []ProjectInstance
 }
 
-func prepareArrange(ctx context.Context, data []byte, archive *ProjectArchive, plateID int, template *InstanceIdentity, rawOpts ArrangeOptions, printerProfile string) (*arrangeSetup, *ProjectInstance, error) {
+func prepareArrange(ctx context.Context, data []byte, archive *ProjectArchive, plateID int, template *InstanceIdentity, rawOpts ArrangeOptions, printerProfile string, allowSequentialPreview bool) (*arrangeSetup, *ProjectInstance, error) {
 	opts, err := rawOpts.Normalize()
 	if err != nil {
 		return nil, nil, err
@@ -661,7 +661,7 @@ func prepareArrange(ctx context.Context, data []byte, archive *ProjectArchive, p
 		ids = append(ids, id)
 	}
 	sort.Ints(ids)
-	if setup.area, err = ResolveArrangeArea(archive, opts, printerProfile, plateID, ids); err != nil {
+	if setup.area, err = resolveArrangeArea(archive, opts, printerProfile, plateID, ids, allowSequentialPreview); err != nil {
 		return nil, nil, err
 	}
 	return setup, src, ctx.Err()
@@ -860,7 +860,7 @@ func PlanAutoArrange(parent context.Context, data []byte, archive *ProjectArchiv
 	if req.Mode == ModeArrangeExisting && req.Target != nil {
 		return out, fmt.Errorf("arrange_existing arranges every printable instance on the plate; omit object_id and instance_id")
 	}
-	setup, src, err := prepareArrange(ctx, data, archive, plateID, req.Target, req.Options, req.PrinterProfile)
+	setup, src, err := prepareArrange(ctx, data, archive, plateID, req.Target, req.Options, req.PrinterProfile, true)
 	out.PhaseMS["preparation"] = time.Since(began).Milliseconds()
 	if err != nil {
 		return out, err
@@ -1273,7 +1273,7 @@ func VerifyArrangePlan(ctx context.Context, data []byte, archive *ProjectArchive
 	if plan.BoundingBoxes && plan.Mode != ModeArrangeExisting {
 		return fmt.Errorf("bounding-box validation is only supported for arrange_existing")
 	}
-	setup, _, err := prepareArrange(ctx, data, archive, plan.PlateID, plan.Template, plan.Options, plan.PrinterProfile)
+	setup, _, err := prepareArrange(ctx, data, archive, plan.PlateID, plan.Template, plan.Options, plan.PrinterProfile, true)
 	if err != nil {
 		return err
 	}
