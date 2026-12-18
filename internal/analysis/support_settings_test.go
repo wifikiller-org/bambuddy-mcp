@@ -185,6 +185,72 @@ func TestSupportInheritanceAndExplicitRemoval(t *testing.T) {
 	}
 }
 
+func TestNewProcessOverrideScopesAndValidationVisibility(t *testing.T) {
+	objectOnly := []string{
+		"wall_generator", "wall_sequence", "elefant_foot_compensation",
+		"xy_contour_compensation", "xy_hole_compensation",
+	}
+	objectAndPart := []string{"fuzzy_skin", "fuzzy_skin_point_distance", "fuzzy_skin_thickness"}
+	definitions := ProcessParameterDefinitions()
+	for _, key := range objectOnly {
+		if !SupportedModelOverride(ModelTarget{ObjectID: "2"}, key) ||
+			SupportedModelOverride(ModelTarget{ObjectID: "2", PartID: "1"}, key) ||
+			!slices.Contains(definitions[key].Scopes, "object") ||
+			slices.Contains(definitions[key].Scopes, "part") {
+			t.Errorf("%s has incorrect object/part scopes: %+v", key, definitions[key].Scopes)
+		}
+	}
+	for _, key := range objectAndPart {
+		if !SupportedModelOverride(ModelTarget{ObjectID: "2"}, key) ||
+			!SupportedModelOverride(ModelTarget{ObjectID: "2", PartID: "1"}, key) ||
+			!slices.Contains(definitions[key].Scopes, "object") ||
+			!slices.Contains(definitions[key].Scopes, "part") {
+			t.Errorf("%s has incorrect object/part scopes: %+v", key, definitions[key].Scopes)
+		}
+	}
+
+	model := ModelSettings{Objects: []ModelObject{{
+		ID: "2",
+		Settings: map[string]string{
+			"xy_contour_compensation": "0.2",
+			"fuzzy_skin":              "external",
+		},
+		Parts: []ModelPart{{
+			ID: "1",
+			Settings: map[string]string{
+				"xy_contour_compensation": "0.3",
+				"fuzzy_skin":              "all",
+			},
+		}},
+	}}}
+	globals := map[string]json.RawMessage{
+		"xy_contour_compensation": json.RawMessage(`0.1`),
+		"fuzzy_skin":              json.RawMessage(`"none"`),
+	}
+	rows := ResolveModelSettings(model, globals, nil, nil)
+	seenObject, seenPart, seenUnsupportedPart := false, false, false
+	for _, row := range rows {
+		switch {
+		case row.Key == "xy_contour_compensation" && row.Target.PartID == "":
+			seenObject = row.Source == "object" && row.Shadowed && !row.Unsupported
+		case row.Key == "fuzzy_skin" && row.Target.PartID == "1":
+			seenPart = row.Source == "part" && row.Shadowed && !row.Unsupported
+		case row.Key == "xy_contour_compensation" && row.Target.PartID == "1":
+			seenUnsupportedPart = row.Unsupported
+		}
+	}
+	if !seenObject || !seenPart || !seenUnsupportedPart {
+		t.Fatalf("model override evidence missing: object=%t part=%t unsupported_part=%t rows=%+v", seenObject, seenPart, seenUnsupportedPart, rows)
+	}
+	warnings := ModelOverrideWarnings(model, map[string]string{
+		"xy_contour_compensation": "0.1",
+		"fuzzy_skin":              "none",
+	})
+	if len(warnings) != 4 {
+		t.Fatalf("expected shadow and unsupported-part warnings, got %v", warnings)
+	}
+}
+
 func TestSupportPathsFilamentsAndBrim(t *testing.T) {
 	project := map[string]json.RawMessage{
 		"printer_model": json.RawMessage(`"Bambu Lab A1"`), "nozzle_diameter": json.RawMessage(`["0.2"]`),

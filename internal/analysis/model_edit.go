@@ -117,8 +117,11 @@ func SupportedModelOverride(target ModelTarget, key string) bool {
 	if target.PlateID != "" {
 		return key == "bed_type"
 	}
-	if r, ok := processRules[key]; ok && r.object {
-		return target.PartID == ""
+	if r, ok := processRules[key]; ok && (r.object || r.part) {
+		if target.PartID != "" {
+			return r.part
+		}
+		return r.object
 	}
 	switch key {
 	case "wall_loops", "sparse_infill_density", "sparse_infill_pattern", "top_shell_layers", "bottom_shell_layers", "extruder",

@@ -263,20 +263,21 @@ type settingRule struct {
 	integer  bool
 	choices  string
 	object   bool
+	part     bool
 }
 
 var processRules = map[string]settingRule{
 	"print_sequence":                     {choices: "by layer|by object"},
 	"timelapse_type":                     {choices: "0 1"},
 	"reduce_crossing_wall":               {unit: "bool"},
-	"wall_generator":                     {choices: "classic arachne"},
-	"wall_sequence":                      {choices: "inner wall/outer wall|outer wall/inner wall|inner-outer-inner wall"},
-	"elefant_foot_compensation":          {unit: "mm", min: 0, max: math.MaxFloat64},
-	"xy_contour_compensation":            {unit: "mm", min: -math.MaxFloat64, max: math.MaxFloat64},
-	"xy_hole_compensation":               {unit: "mm", min: -math.MaxFloat64, max: math.MaxFloat64},
-	"fuzzy_skin":                         {choices: "none external all allwalls disabled_fuzzy"},
-	"fuzzy_skin_point_distance":          {unit: "mm", min: 0, max: 5},
-	"fuzzy_skin_thickness":               {unit: "mm", min: 0, max: 1},
+	"wall_generator":                     {choices: "classic arachne", object: true},
+	"wall_sequence":                      {choices: "inner wall/outer wall|outer wall/inner wall|inner-outer-inner wall", object: true},
+	"elefant_foot_compensation":          {unit: "mm", min: 0, max: math.MaxFloat64, object: true},
+	"xy_contour_compensation":            {unit: "mm", min: -math.MaxFloat64, max: math.MaxFloat64, object: true},
+	"xy_hole_compensation":               {unit: "mm", min: -math.MaxFloat64, max: math.MaxFloat64, object: true},
+	"fuzzy_skin":                         {choices: "none external all allwalls disabled_fuzzy", object: true, part: true},
+	"fuzzy_skin_point_distance":          {unit: "mm", min: 0, max: 5, object: true, part: true},
+	"fuzzy_skin_thickness":               {unit: "mm", min: 0, max: 1, object: true, part: true},
 	"raft_layers":                        {min: 0, max: 100, integer: true},
 	"raft_expansion":                     {unit: "mm", min: 0, max: math.MaxFloat64},
 	"raft_contact_distance":              {unit: "mm", min: 0, max: math.MaxFloat64},
