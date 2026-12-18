@@ -256,10 +256,12 @@ In particular, prime-tower compatibility depends on actual extruders.
 
 Slice readback compares requested overrides with each available G-code
 configuration block and reports plate metadata differences and recorded
-slicer warnings. By-object G-code configuration does not prove the actual
-object order or toolhead, rod and gantry clearance: those remain unknown.
-Sequential projects are still rejected by auto-arrange; no collision-safe
-sequential layout is automatically approved.
+slicer warnings. For by-object slices, `gcode_object_order` compares per-plate
+`OBJECT_ID` marker blocks with result instance and slice-label identities.
+Interleaved blocks are reported as a failure; missing or ambiguous evidence is
+unknown. Markers do not verify arbitrary custom G-code, extrusion or clearance.
+Sequential auto-arrange previews are XY-only and non-writable; no toolhead,
+rod or gantry collision-safe layout is automatically approved.
 
 The earlier raft-specific object allowlist adds `raft_layers`,
 `support_remove_small_overhang`, `support_expansion`,

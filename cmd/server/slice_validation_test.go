@@ -14,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/wifikiller-org/bambuddy-mcp/internal/analysis"
 	"github.com/wifikiller-org/bambuddy-mcp/internal/bambuddy"
+	"github.com/wifikiller-org/bambuddy-mcp/internal/testfixtures"
 )
 
 func sliceStructureMembers() map[string]string {
@@ -417,6 +418,7 @@ func TestSequentialReadbackReportsCollisionUncertainty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	members["Metadata/slice_info.config"] = `<config>` + sliceReportPlate(1, "22.82") + `</config>`
 	members["Metadata/plate_1.gcode"] = "; CONFIG_BLOCK_START\n; print_sequence = by object\n; CONFIG_BLOCK_END\n"
 	data := projectFixture(t, members)
@@ -431,5 +433,38 @@ func TestSequentialReadbackReportsCollisionUncertainty(t *testing.T) {
 	verifyProcessOverrides(map[string]string{"print_sequence": "by layer"}, map[string]string{"print_sequence": "by object"}, 1, &out)
 	if out.State != "failed" || !strings.Contains(strings.Join(out.Failures, "\n"), "print_sequence") {
 		t.Fatalf("mismatched sequence accepted: %+v", out)
+	}
+}
+
+func TestSequentialReadbackReportsMarkerOrder(t *testing.T) {
+	members := testfixtures.ArrangeProject(
+		[]testfixtures.ArrangeObject{{Name: "part", Parts: []testfixtures.Prism{testfixtures.Box(-5, -5, 5, 5, 10)}}},
+		[]testfixtures.ArrangeInstance{{X: 40, Y: 40, Plate: 1}, {X: 60, Y: 40, Plate: 1}}, 1, nil)
+	source, err := analysis.SnapshotSlice(testfixtures.Zip(members), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	members["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/><metadata key="prediction" value="30"/><metadata key="weight" value="1"/><object identify_id="101" name="part"/><object identify_id="102" name="part"/></plate></config>`
+	for _, tc := range []struct {
+		name, markers, want string
+	}{
+		{"contiguous", "; OBJECT_ID: 102\n; OBJECT_ID: 101\n", "contiguous_marker_blocks"},
+		{"interleaved", "; OBJECT_ID: 101\n; OBJECT_ID: 102\n; OBJECT_ID: 101\n", "interleaved"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			members["Metadata/plate_1.gcode"] = "; CONFIG_BLOCK_START\n; print_sequence = by object\n; CONFIG_BLOCK_END\n" + tc.markers
+			data := testfixtures.Zip(members)
+			report, err := analysis.Parse(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := analysis.ValidateSlice(source, data, report)
+			if out.ObjectOrder[1].State != tc.want || !strings.Contains(out.Evidence["plate_1_sequential_collision_safety"], "unknown") {
+				t.Fatalf("unexpected evidence: %+v", out)
+			}
+			if tc.want == "interleaved" && out.State != "failed" {
+				t.Fatalf("interleaved sequence accepted: %+v", out)
+			}
+		})
 	}
 }

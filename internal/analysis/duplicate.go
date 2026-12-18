@@ -63,7 +63,7 @@ func PlanDuplication(ctx context.Context, data []byte, archive *ProjectArchive, 
 			plateID = *in.PlateID
 		}
 	}
-	setup, src, err := prepareArrange(ctx, data, archive, plateID, &target, req.Options, req.PrinterProfile)
+	setup, src, err := prepareArrange(ctx, data, archive, plateID, &target, req.Options, req.PrinterProfile, false)
 	if err != nil {
 		return plan, out, err
 	}

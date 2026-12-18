@@ -43,6 +43,7 @@ type SliceValidation struct {
 	Warnings                []string                            `json:"warnings,omitempty"`
 	PathEvidence            map[string]LayerEvidence            `json:"path_evidence,omitempty"`
 	SupportPaths            map[string]SupportPathEvidence      `json:"support_path_validation,omitempty"`
+	ObjectOrder             map[int]GCodeObjectOrder            `json:"gcode_object_order,omitempty"`
 }
 
 type SlicedObject struct {
@@ -281,15 +282,34 @@ func ValidateSliceContext(ctx context.Context, source *SliceExpectation, data []
 	compareSliceOccupancy(source, result, &out)
 	compareSliceInstances(source, result, &out)
 	out.Evidence = map[string]string{}
+	compareSlicedObjects(source, data, &out)
 	for _, plate := range out.ExpectedSliced {
 		gcode := gcodes[plate]
-		if SameProcessConfigValue("print_sequence", GCodeConfigBlock(gcode)["print_sequence"], "by object") ||
-			(source.EmbeddedSettings && configText(source.Settings["print_sequence"]) == "by object") {
+		sequence := GCodeConfigBlock(gcode)["print_sequence"]
+		for _, modelPlate := range result.Model.Plates {
+			if modelPlate.Settings["plater_id"] == strconv.Itoa(plate) && modelPlate.Settings["print_sequence"] != "" {
+				sequence = modelPlate.Settings["print_sequence"]
+			}
+		}
+		if sequence == "" && source.EmbeddedSettings {
+			sequence = configText(source.Settings["print_sequence"])
+		}
+		if SameProcessConfigValue("print_sequence", sequence, "by object") {
 			out.Evidence[fmt.Sprintf("plate_%d_sequential_collision_safety", plate)] = "unknown: G-code configuration and successful slicing do not prove toolhead, gantry or rod clearance"
-			out.Unknown = append(out.Unknown, fmt.Sprintf("plate %d: sequential collision safety and object-wise toolpath order are not independently verified", plate))
+			out.Unknown = append(out.Unknown, fmt.Sprintf("plate %d: sequential collision safety is not independently verified", plate))
+			if out.ObjectOrder == nil {
+				out.ObjectOrder = map[int]GCodeObjectOrder{}
+			}
+			order := inspectGCodeObjectOrder(ctx, gcode, plate, result, out.SlicedObjects[plate])
+			out.ObjectOrder[plate] = order
+			switch order.State {
+			case "interleaved":
+				out.Failures = append(out.Failures, fmt.Sprintf("plate %d: G-code object markers return to a previous object", plate))
+			case "unknown":
+				out.Unknown = append(out.Unknown, fmt.Sprintf("plate %d: G-code object order unknown: %s", plate, order.Reason))
+			}
 		}
 	}
-	compareSlicedObjects(source, data, &out)
 	compareGCodeConfig(source, gcodes, &out)
 	return
 }

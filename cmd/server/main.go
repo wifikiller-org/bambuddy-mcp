@@ -253,7 +253,7 @@ func newMCPServerWithCameras(c *bambuddy.Client, gate *sliceGate, cameras []came
 		}
 		return nil, Output{v}, e
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "get_slice_status", Description: "Poll a slice job by exact job ID. With folder_id supplied at submission, verify and if necessary move only the completed result to that folder. Technical completion, archive validation and filament totals have separate evidence."}, func(ctx context.Context, _ *mcp.CallToolRequest, in ID) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "get_slice_status", Description: "Poll a slice job by exact job ID. With folder_id supplied at submission, verify and if necessary move only the completed result to that folder. Technical completion, archive validation and filament totals have separate evidence. Sequential slices report per-plate OBJECT_ID marker-block order when identities are unambiguous; markers do not prove actual extrusion or collision clearance."}, func(ctx context.Context, _ *mcp.CallToolRequest, in ID) (*mcp.CallToolResult, Output, error) {
 		if in.ID < 1 {
 			return nil, Output{}, fmt.Errorf("invalid job ID")
 		}

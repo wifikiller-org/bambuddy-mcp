@@ -110,9 +110,11 @@ before exclusions, tower and allowances. BamBuddy's
 geometry comes from the printer settings embedded in the project. These are
 also the settings that embedded-settings slicing uses.
 
-Sequential ("by object") printing is refused: no toolhead and gantry
-collision check is implemented. Layer-by-layer printing of all objects is
-assumed.
+For sequential ("by object") printing, `preview_auto_arrange` returns only an
+XY candidate with `writable: false`; it does not calculate sequential clearance
+or determine object order. Toolhead, rod, gantry, support and toolpath collisions
+remain unknown. `patch_auto_arrange` and instance duplication refuse sequential
+plans. Plate-level print sequence overrides take precedence.
 
 ## `preview_instance_duplication`
 

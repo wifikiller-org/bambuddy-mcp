@@ -9,8 +9,10 @@
 - Add typed process overrides for print sequence, timelapse, wall generation,
   compensation and fuzzy skin. Completed slice readback reports recorded
   slicer warnings and does not claim sequential collision safety.
-- Sequential auto-arrangement and independent toolhead/gantry clearance
-  validation remain unsupported; such layout writes remain blocked.
+- Allow non-writable XY-only previews for sequential projects and report
+  per-plate G-code object marker ordering when identities are unambiguous.
+  Independent toolhead/gantry clearance validation remains unsupported;
+  sequential layout writes remain blocked.
 
 ## 0.27.3
 
