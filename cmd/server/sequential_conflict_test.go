@@ -8,6 +8,36 @@ import (
 	"github.com/wifikiller-org/bambuddy-mcp/internal/testfixtures"
 )
 
+func TestEmbeddedPlateSequenceOverridesProject(t *testing.T) {
+	members := testfixtures.ArrangeProject(
+		[]testfixtures.ArrangeObject{{Name: "part", Parts: []testfixtures.Prism{testfixtures.Box(-5, -5, 5, 5, 10)}}},
+		[]testfixtures.ArrangeInstance{{X: 40, Y: 40, Plate: 1}}, 1, nil)
+	members[analysis.ProjectSettingsMember] = `{"print_sequence":"by object"}`
+	members[analysis.ModelSettingsMember] = strings.Replace(members[analysis.ModelSettingsMember],
+		`<metadata key="plater_id" value="1"/>`,
+		`<metadata key="plater_id" value="1"/><metadata key="print_sequence" value="by layer"/>`, 1)
+	source, err := analysis.SnapshotSlice(testfixtures.Zip(members), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.EmbeddedSettings = true
+	members["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/><metadata key="prediction" value="30"/><metadata key="weight" value="1"/><object identify_id="101" name="part"/></plate></config>`
+	for _, sequence := range []string{"by layer", "by object"} {
+		members["Metadata/plate_1.gcode"] = "; CONFIG_BLOCK_START\n; print_sequence = " + sequence + "\n; CONFIG_BLOCK_END\n"
+		data := testfixtures.Zip(members)
+		report, err := analysis.Parse(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := analysis.ValidateSlice(source, data, report)
+		check := out.GCodeConfig[1]["print_sequence"]
+		if check.Embedded != "by layer" || check.ResultMatches != nil || check.Matches != (sequence == "by layer") ||
+			(out.State == "failed") != (sequence == "by object") {
+			t.Fatalf("incorrect embedded sequence comparison for %s: %+v", sequence, out)
+		}
+	}
+}
+
 func TestConflictingPlateAndGCodeSequence(t *testing.T) {
 	for _, tc := range []struct {
 		name, gcodeSequence, plateSequence string

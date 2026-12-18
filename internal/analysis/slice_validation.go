@@ -323,6 +323,9 @@ func ValidateSliceContext(ctx context.Context, source *SliceExpectation, data []
 			switch order.State {
 			case "interleaved":
 				out.Failures = append(out.Failures, fmt.Sprintf("plate %d: G-code object markers return to a previous object", plate))
+				if order.Reason != "" {
+					out.Unknown = append(out.Unknown, fmt.Sprintf("plate %d: %s", plate, order.Reason))
+				}
 			case "unknown":
 				out.Unknown = append(out.Unknown, fmt.Sprintf("plate %d: G-code object order unknown: %s", plate, order.Reason))
 			}
@@ -413,12 +416,17 @@ var gcodeConfigKeys = []string{
 // embedded-settings mode, missing blocks or missing values stay unverified.
 func compareGCodeConfig(source *SliceExpectation, gcodes map[int][]byte, out *SliceValidation) {
 	out.Evidence["gcode_config_block"] = "unavailable"
-	bedTypes := map[int]string{}
+	plateOverrides := map[int]map[string]string{}
 	for _, plate := range source.Layout.Plates {
+		overrides := map[string]string{}
 		// Bambu Studio maps a plate's bed_type metadata to that plate's curr_bed_type.
-		if bed := plate.Settings["bed_type"]; bed != "" && bed != "Default Plate" {
-			bedTypes[plate.ID] = bed
+		if bed := plate.Settings["bed_type"]; bed != "" && bed != "Default Plate" && source.Settings["curr_bed_type"] != nil {
+			overrides["curr_bed_type"] = bed
 		}
+		if sequence := plate.Settings["print_sequence"]; sequence != "" {
+			overrides["print_sequence"] = sequence
+		}
+		plateOverrides[plate.ID] = overrides
 	}
 	compared, missing := 0, []int{}
 	for _, plate := range out.ExpectedSliced {
@@ -438,16 +446,16 @@ func compareGCodeConfig(source *SliceExpectation, gcodes map[int][]byte, out *Sl
 		var absent []string
 		for _, key := range sliceConfigKeys() {
 			raw, embedded := source.Settings[key]
-			if !embedded {
+			value, plateOverride := plateOverrides[plate][key]
+			if !embedded && !plateOverride {
 				continue
 			}
-			value := configText(raw)
-			if bed, ok := bedTypes[plate]; ok && key == "curr_bed_type" {
-				value = bed
+			if !plateOverride {
+				value = configText(raw)
 			}
 			recorded, inGCode := config[key]
 			check := GCodeConfigCheck{Plate: plate, Embedded: value, GCode: recorded, State: "unavailable"}
-			if delta, ok := out.Parameters[key]; ok && delta.Result != nil && !(key == "curr_bed_type" && bedTypes[plate] != "") {
+			if delta, ok := out.Parameters[key]; ok && delta.Result != nil && !plateOverride {
 				check.Result = configText(delta.Result)
 				matches := SameProcessConfigValue(key, value, check.Result)
 				check.ResultMatches = &matches
@@ -459,7 +467,7 @@ func compareGCodeConfig(source *SliceExpectation, gcodes map[int][]byte, out *Sl
 					}
 				}
 			}
-			if _, process := processRules[key]; process && out.Parameters != nil && out.Parameters[key].Result == nil && source.EmbeddedSettings {
+			if _, process := processRules[key]; process && !plateOverride && out.Parameters != nil && out.Parameters[key].Result == nil && source.EmbeddedSettings {
 				out.Unknown = append(out.Unknown, fmt.Sprintf("plate %d: embedded %s unavailable in the result project", plate, key))
 			}
 			if !inGCode {

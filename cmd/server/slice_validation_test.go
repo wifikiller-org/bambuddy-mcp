@@ -439,17 +439,18 @@ func TestSequentialReadbackReportsCollisionUncertainty(t *testing.T) {
 func TestSequentialReadbackReportsMarkerOrder(t *testing.T) {
 	members := testfixtures.ArrangeProject(
 		[]testfixtures.ArrangeObject{{Name: "part", Parts: []testfixtures.Prism{testfixtures.Box(-5, -5, 5, 5, 10)}}},
-		[]testfixtures.ArrangeInstance{{X: 40, Y: 40, Plate: 1}, {X: 60, Y: 40, Plate: 1}}, 1, nil)
+		[]testfixtures.ArrangeInstance{{X: 40, Y: 40, Plate: 1}, {X: 60, Y: 40, Plate: 1}, {X: 80, Y: 40, Plate: 1}}, 1, nil)
 	source, err := analysis.SnapshotSlice(testfixtures.Zip(members), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	members["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/><metadata key="prediction" value="30"/><metadata key="weight" value="1"/><object identify_id="101" name="part"/><object identify_id="102" name="part"/></plate></config>`
+	members["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/><metadata key="prediction" value="30"/><metadata key="weight" value="1"/><object identify_id="101" name="part"/><object identify_id="102" name="part"/><object identify_id="103" name="part"/></plate></config>`
 	for _, tc := range []struct {
 		name, markers, want string
 	}{
-		{"contiguous", "; OBJECT_ID: 102\n; OBJECT_ID: 101\n", "contiguous_marker_blocks"},
-		{"interleaved", "; OBJECT_ID: 101\n; OBJECT_ID: 102\n; OBJECT_ID: 101\n", "interleaved"},
+		{"contiguous", "; OBJECT_ID: 102\n; OBJECT_ID: 101\n; OBJECT_ID: 103\n", "contiguous_marker_blocks"},
+		{"interleaved", "; OBJECT_ID: 101\n; OBJECT_ID: 102\n; OBJECT_ID: 101\n; OBJECT_ID: 103\n", "interleaved"},
+		{"interleaved incomplete", "; OBJECT_ID: 101\n; OBJECT_ID: 102\n; OBJECT_ID: 101\n", "interleaved"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			members["Metadata/plate_1.gcode"] = "; CONFIG_BLOCK_START\n; print_sequence = by object\n; CONFIG_BLOCK_END\n" + tc.markers
@@ -464,6 +465,10 @@ func TestSequentialReadbackReportsMarkerOrder(t *testing.T) {
 			}
 			if tc.want == "interleaved" && out.State != "failed" {
 				t.Fatalf("interleaved sequence accepted: %+v", out)
+			}
+			if tc.name == "interleaved incomplete" && (!strings.Contains(strings.Join(out.Unknown, "\n"), "do not cover") ||
+				!strings.Contains(strings.Join(out.Failures, "\n"), "return to a previous object")) {
+				t.Fatalf("missing coverage or interleaving evidence: %+v", out)
 			}
 		})
 	}

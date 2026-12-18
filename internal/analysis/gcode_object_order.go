@@ -86,7 +86,7 @@ func inspectGCodeObjectOrder(ctx context.Context, gcode []byte, plate int, resul
 	scanner := bufio.NewScanner(bytes.NewReader(gcode))
 	scanner.Buffer(make([]byte, 64<<10), 1<<20)
 	seen := map[string]bool{}
-	last, interleaved, lines := "", false, 0
+	last, lines := "", 0
 	for scanner.Scan() {
 		lines++
 		if lines%4096 == 0 && ctx.Err() != nil {
@@ -108,7 +108,7 @@ func inspectGCodeObjectOrder(ctx context.Context, gcode []byte, plate int, resul
 		}
 		if key != last {
 			if seen[key] {
-				interleaved = true
+				out.State = "interleaved"
 			} else {
 				out.Order = append(out.Order, GCodeOrderedObject{IdentifyID: key, InstanceIdentity: identity})
 				seen[key] = true
@@ -120,11 +120,8 @@ func inspectGCodeObjectOrder(ctx context.Context, gcode []byte, plate int, resul
 		return unknown("G-code marker scan failed: " + err.Error())
 	}
 	if len(seen) != len(byID) {
-		return unknown("OBJECT_ID markers do not cover all printable instances")
-	}
-	if interleaved {
-		out.State = "interleaved"
-	} else {
+		out.Reason = "OBJECT_ID markers do not cover all printable instances"
+	} else if out.State != "interleaved" {
 		out.State = "contiguous_marker_blocks"
 	}
 	return out
