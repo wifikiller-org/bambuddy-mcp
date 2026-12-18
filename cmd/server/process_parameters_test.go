@@ -295,6 +295,15 @@ func TestSequentialConflictsAcrossSettingsPaths(t *testing.T) {
 	if err := validateSliceProcessOverrides(map[string]string{"print_sequence": "by object", "timelapse_type": "0"}, "0.6", profile); err != nil {
 		t.Fatal(err)
 	}
+	profile["print_sequence"] = json.RawMessage(`"by object"`)
+	for _, overrides := range []map[string]string{nil, {"wall_loops": "3"}} {
+		if err := validateSliceProcessOverrides(overrides, "0.6", profile); err == nil {
+			t.Fatalf("slice accepted conflicting selected profile with overrides %v", overrides)
+		}
+	}
+	if err := validateSliceProcessOverrides(map[string]string{"print_sequence": "by layer"}, "0.6", profile); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestSequentialTPUProcessOverridesReadback(t *testing.T) {

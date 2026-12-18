@@ -166,6 +166,7 @@ func attachSliceEvidence(ctx context.Context, c *bambuddy.Client, value any, pla
 	}
 	validation = analysis.ValidateSliceContext(ctx, expectation, data, report)
 	if plan != nil {
+		validateSelectedSequence(data, plan, &validation)
 		if validation.Parameters == nil {
 			validation.Parameters = map[string]analysis.ParameterDelta{}
 		}
@@ -189,6 +190,38 @@ func attachSliceEvidence(ctx context.Context, c *bambuddy.Client, value any, pla
 		validateResolvedPlateSettings(data, plan, report, &validation)
 		if expectation != nil && len(plan.Filaments) > 0 {
 			validateResolvedSlice(data, plan, expectation.RequestedPlate, report, &validation)
+		}
+	}
+}
+
+// A selected preset is a request, not evidence that the slicer used it.
+func validateSelectedSequence(data []byte, plan *sliceValidationPlan, out *analysis.SliceValidation) {
+	expected := plan.ProcessOverrides["print_sequence"]
+	if expected == "" && plan.ProcessProfile.State == "resolved" {
+		raw := plan.ProcessProfile.Values["print_sequence"]
+		if len(raw) != 0 {
+			value, err := analysis.EncodeProcessSetting("print_sequence", raw)
+			if err != nil {
+				markSliceUnknown(out, "selected process print_sequence is unreadable: "+err.Error())
+				return
+			}
+			expected = value
+		}
+	}
+	if expected == "" {
+		return
+	}
+	for _, plate := range out.ExpectedSliced {
+		gcode, err := analysis.Member(data, fmt.Sprintf("Metadata/plate_%d.gcode", plate), 128<<20)
+		if err == nil && strings.TrimSpace(analysis.GCodeConfigBlock(gcode)["print_sequence"]) != "" {
+			continue
+		}
+		markSliceUnknown(out, fmt.Sprintf("plate %d: G-code print_sequence unavailable; selected process sequence %q is not verified", plate, expected))
+		if expected == "by object" {
+			if out.Evidence == nil {
+				out.Evidence = map[string]string{}
+			}
+			out.Evidence[fmt.Sprintf("plate_%d_sequential_collision_safety", plate)] = "unknown: selected process sequence does not establish toolhead, gantry or rod clearance"
 		}
 	}
 }

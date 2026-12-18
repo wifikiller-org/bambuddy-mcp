@@ -13,6 +13,8 @@
   per-plate G-code object marker ordering when identities are unambiguous.
   Independent toolhead/gantry clearance validation remains unsupported;
   sequential layout writes remain blocked.
+- Reject known sequential/smooth-timelapse conflicts in the selected process
+  preset even without overrides; missing G-code sequence evidence stays unknown.
 
 ## 0.27.3
 

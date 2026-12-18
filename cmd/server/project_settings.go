@@ -388,16 +388,14 @@ func validateSliceProcessOverrides(overrides map[string]string, nozzle string, p
 			return fmt.Errorf("%s %s mm exceeds the compatible layer height for the selected %s mm nozzle", key, height, nozzle)
 		}
 	}
-	if overrides["print_sequence"] != "" || overrides["timelapse_type"] != "" {
-		final := map[string]json.RawMessage{"print_sequence": process["print_sequence"], "timelapse_type": process["timelapse_type"]}
-		for _, key := range []string{"print_sequence", "timelapse_type"} {
-			if value, ok := overrides[key]; ok {
-				final[key], _ = json.Marshal(value)
-			}
+	finalSequence := map[string]json.RawMessage{"print_sequence": process["print_sequence"], "timelapse_type": process["timelapse_type"]}
+	for _, key := range []string{"print_sequence", "timelapse_type"} {
+		if value, ok := overrides[key]; ok {
+			finalSequence[key], _ = json.Marshal(value)
 		}
-		if err := analysis.ValidateSequentialConfiguration(final); err != nil {
-			return err
-		}
+	}
+	if err := analysis.ValidateSequentialConfiguration(finalSequence); err != nil {
+		return err
 	}
 	const density = "sparse_infill_density"
 	const pattern = "sparse_infill_pattern"

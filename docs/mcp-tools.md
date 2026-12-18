@@ -256,7 +256,10 @@ In particular, prime-tower compatibility depends on actual extruders.
 
 Slice readback compares requested overrides with each available G-code
 configuration block and reports plate metadata differences and recorded
-slicer warnings. For by-object slices, `gcode_object_order` compares per-plate
+slicer warnings. If a selected or result sequence is known but its G-code
+setting is missing, the sliced sequence remains unknown. Resolved preset
+timelapse and sequence are checked together even without explicit overrides.
+For by-object slices, `gcode_object_order` compares per-plate
 `OBJECT_ID` marker blocks with result instance and slice-label identities.
 Interleaved blocks are reported as a failure; missing or ambiguous evidence is
 unknown. Markers do not verify arbitrary custom G-code, extrusion or clearance.

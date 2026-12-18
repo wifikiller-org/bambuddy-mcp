@@ -8,8 +8,10 @@ slicing. Smooth timelapse and by-object sequence cannot be selected together.
 Completed slice validation includes recorded slicer warnings and, where
 identities are unambiguous, reports per-plate G-code object marker order.
 It explicitly leaves sequential clearance and arbitrary custom toolpaths
-unverified. No configuration migration is required; refresh the MCP catalog
-after deployment.
+unverified. Missing G-code sequence evidence remains unknown even when a
+selected preset or result project records a sequence. Resolved preset conflicts
+are checked even without overrides. No configuration migration is required;
+refresh the MCP catalog after deployment.
 
 ## Limitations
 

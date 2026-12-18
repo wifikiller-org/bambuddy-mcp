@@ -285,10 +285,20 @@ func ValidateSliceContext(ctx context.Context, source *SliceExpectation, data []
 	compareSlicedObjects(source, data, &out)
 	for _, plate := range out.ExpectedSliced {
 		gcode := gcodes[plate]
-		sequence := GCodeConfigBlock(gcode)["print_sequence"]
+		gcodeSequence := GCodeConfigBlock(gcode)["print_sequence"]
+		sequence := gcodeSequence
+		if gcodeSequence == "" {
+			sequence = configText(result.Settings["print_sequence"])
+			if sequence != "" {
+				out.Unknown = append(out.Unknown, fmt.Sprintf("plate %d: G-code print_sequence unavailable; result project setting is not sufficient to establish the sliced sequence", plate))
+			}
+		}
 		for _, modelPlate := range result.Model.Plates {
 			if modelPlate.Settings["plater_id"] == strconv.Itoa(plate) && modelPlate.Settings["print_sequence"] != "" {
 				sequence = modelPlate.Settings["print_sequence"]
+				if gcodeSequence == "" && configText(result.Settings["print_sequence"]) == "" {
+					out.Unknown = append(out.Unknown, fmt.Sprintf("plate %d: G-code print_sequence unavailable; result plate setting is not sufficient to establish the sliced sequence", plate))
+				}
 			}
 		}
 		if sequence == "" && source.EmbeddedSettings {
