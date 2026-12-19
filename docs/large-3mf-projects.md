@@ -12,7 +12,7 @@ The MCP process reads these environment variables at startup. Invalid values sto
 | MCP_3MF_EXPANDED_VERTICES | 4,000,000 | 12,000,000 |
 | MCP_3MF_EXPANDED_TRIANGLES | 8,000,000 | 24,000,000 |
 
-Use decimal byte values in the environment. The ZIP entry-count ceiling is 4,096. Metadata replacement remains limited to 8 MiB. Separate binary upload/download routes retain their own transport limits. BamBuddy JSON responses use a separate 4 MiB limit. The preview response contains only the settings deltas, source identity and warnings. Full inspector output remains available through the existing tools.
+Use decimal byte values in the environment. The ZIP entry-count ceiling is 4,096. Metadata replacement remains limited to 8 MiB. Other transport-specific limits apply as described below. BamBuddy JSON responses use a separate 4 MiB limit. The preview response contains only the settings deltas, source identity and warnings. Full inspector output remains available through the existing tools.
 
 Compose/Portainer stack variables are not automatically container environment
 variables. Add `MCP_3MF_ENTRY_BYTES: ${MCP_3MF_ENTRY_BYTES:-134217728}` under
@@ -27,8 +27,9 @@ An entry of 195084215 bytes fits the configured entry ceiling and the default
 total. If it is model XML, processing it additionally requires raising
 `MCP_3MF_MODEL_BYTES` above its default 96 MiB; the default aggregate model
 limit is 256 MiB. Pass any additional changed variables explicitly through
-Compose as well. The compressed archive defaults to 64 MiB, and `/files` and
-ChatGPT attachment transfers independently retain a 64 MiB limit. Individual
+Compose as well. The compressed archive and `GET /files/{id}` download
+default to 64 MiB and are governed by `MCP_3MF_ARCHIVE_BYTES`. `POST /files`
+and ChatGPT attachment imports independently retain a 64 MiB limit. Individual
 operations may impose smaller member limits, including 8 MiB for project
 metadata and 96 or 128 MiB for G-code depending on the operation. Entry count,
 path, duplicate-name, member type, integrity and geometry checks remain in
