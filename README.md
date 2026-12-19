@@ -16,8 +16,9 @@ native projects, inventory and filament profiles.
 - Configure typed process overrides including `print_sequence` (`by layer`
   or `by object`). Sequential auto-arrange offers an XY-only, non-writable
   preview; toolhead and gantry collision safety remains unverified. Use
-  `validate_sequential_print` to compare source/result, plate and G-code
-  sequence evidence without treating missing warnings as proof of clearance.
+  `validate_sequential_print` to inspect result-only or source/result plate,
+  G-code and OBJECT_ID evidence without treating missing warnings as proof
+  of clearance.
 - Recover a blocked slice journal through a hash-bound, read-only preview and
   explicitly confirmed recovery; see [slice journal recovery](docs/slice-journal-recovery.md).
 - Set tree parameters, automatic or explicit support filament positions and

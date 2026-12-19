@@ -270,11 +270,12 @@ unknown. Markers do not verify arbitrary custom G-code, extrusion or clearance.
 Sequential auto-arrange previews are XY-only and non-writable; no toolhead,
 rod or gantry collision-safe layout is automatically approved.
 
-`validate_sequential_print` takes exact `source_id` and `result_id` library
-file IDs and an optional `requested_sequence`. It separately reports source
-and result project sequence, plate overrides, per-plate G-code configuration,
+`validate_sequential_print` takes an exact `result_id`, optional `source_id`
+and an optional `requested_sequence`. It independently reports result
+plates, project/plate overrides, per-plate G-code configuration,
 marker-block ordering, object overrides, native collision warnings and
-geometric clearance. A specific slicer collision warning is
+geometric clearance. A sliced or damaged source does not stop result
+validation. A specific slicer collision warning is
 `collision_detected`; missing native collision evidence and all unperformed
 geometric checks remain `unknown`. A `verified` sequence means only that the
 requested sequence agrees with available project and G-code evidence; it does

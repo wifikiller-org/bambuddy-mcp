@@ -522,6 +522,59 @@ func TestBackupListingSelectsNewestByModificationTime(t *testing.T) {
 	}
 }
 
+func TestBackupListingSupportsManualTimestampAndRejectsSymlinksAndLargeFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "slice-jobs.json")
+	raw := []byte(`{"active_job_id":7,"uncertain_submission":false,"job_created_at":"2026-12-19T13:30:41Z","slice_validation":{"job":7,"source":323,"created_at":"2026-12-19T13:30:41Z","process_profile":{"state":"verified","reference":{"id":"test","name":"test","kind":"process"}}}}`)
+	manual := filepath.Join(dir, "slice-jobs.json.bak-20261219-133041")
+	if err := os.WriteFile(manual, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unknown := filepath.Join(dir, "slice-jobs.json.bak-not-a-timestamp")
+	if err := os.WriteFile(unknown, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	large := filepath.Join(dir, "slice-jobs.json.bak-20261218-133041")
+	f, err := os.OpenFile(large, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(8<<20 + 1); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	target := filepath.Join(dir, "outside.json")
+	if err := os.WriteFile(target, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "slice-jobs.json.bak-20261217-133041")); err != nil {
+		t.Fatal(err)
+	}
+	backups, err := listSliceJournalBackups(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]sliceJournalBackup{}
+	for _, backup := range backups {
+		found[backup.Name] = backup
+	}
+	if found["slice-jobs.json.bak-20261219-133041"].State != "valid" ||
+		found["slice-jobs.json.bak-20261219-133041"].ActiveJobID != 7 ||
+		!strings.HasPrefix(found["slice-jobs.json.bak-20261219-133041"].CreatedAt, "2026-12-19") {
+		t.Fatalf("manual backup missing or invalid: %v", found)
+	}
+	if found["slice-jobs.json.bak-not-a-timestamp"].State != "unknown_format" {
+		t.Fatalf("unknown backup format not classified: %v", found)
+	}
+	if found["slice-jobs.json.bak-20261218-133041"].State != "invalid" ||
+		!strings.Contains(found["slice-jobs.json.bak-20261218-133041"].Error, "8 MiB") {
+		t.Fatalf("oversized backup not rejected: %v", found)
+	}
+	if found["slice-jobs.json.bak-20261217-133041"].State != "invalid" {
+		t.Fatalf("symlink backup not rejected: %v", found)
+	}
+}
+
 func TestConcurrentSliceSubmissionsRemainSerialized(t *testing.T) {
 	var posts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
