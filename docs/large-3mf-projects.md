@@ -14,6 +14,26 @@ The MCP process reads these environment variables at startup. Invalid values sto
 
 Use decimal byte values in the environment. The ZIP entry-count ceiling is 4,096. Metadata replacement remains limited to 8 MiB. Separate binary upload/download routes retain their own transport limits. BamBuddy JSON responses use a separate 4 MiB limit. The preview response contains only the settings deltas, source identity and warnings. Full inspector output remains available through the existing tools.
 
+Compose/Portainer stack variables are not automatically container environment
+variables. Add `MCP_3MF_ENTRY_BYTES: ${MCP_3MF_ENTRY_BYTES:-134217728}` under
+the MCP service's `environment`, set the stack variable to `268435456` for a
+256 MiB entry ceiling, and redeploy the updated stack. Verify the effective
+value with `docker exec bambuddy-mcp printenv MCP_3MF_ENTRY_BYTES`.
+The production stack is maintained separately; updating this documentation
+does not update that stack.
+
+An entry of 195084215 bytes fits the configured entry ceiling and the default
+256 MiB total expansion ceiling, provided all other entries also fit in the
+total. If it is model XML, processing it additionally requires raising
+`MCP_3MF_MODEL_BYTES` above its default 96 MiB; the default aggregate model
+limit is 256 MiB. Pass any additional changed variables explicitly through
+Compose as well. The compressed archive defaults to 64 MiB, and `/files` and
+ChatGPT attachment transfers independently retain a 64 MiB limit. Individual
+operations may impose smaller member limits, including 8 MiB for project
+metadata and 96 or 128 MiB for G-code depending on the operation. Entry count,
+path, duplicate-name, member type, integrity and geometry checks remain in
+force. Increase only the limits needed and account for memory consumption.
+
 Model XML is decoded directly from bounded ZIP streams. The current Archive APIs retain compressed input bytes and materialized meshes in memory, and edits may retain both input and output archives. The upload sends multipart header, archive and trailer from separate readers, avoiding a second archive-sized multipart buffer. There is no temporary archive file to clean up. Set MCP_MAX_CONCURRENT_REQUESTS according to the host memory budget. HTTP requests honour context cancellation, while cancellation is not yet propagated through every CPU-only mesh operation.
 
 In 3MF resource XML, a resource ID is scoped to the model member. Component edges are occurrences that may share a resource and differ in transform or UUID. In Bambu model settings, a part may omit its ID or repeat a resource ID. Comparisons retain these occurrences in document order. Writes selected by object and part ID require exactly one node and report the matched count on failure. No IDs are reassigned.
