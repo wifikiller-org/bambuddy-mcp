@@ -84,6 +84,7 @@ Apply to your deployment's Compose file, service `bambuddy-mcp` only
       # existing BAMBUDDY_URL, BAMBUDDY_API_KEY, MCP_TOKEN, LISTEN_ADDR unchanged
       MCP_SLICE_STATE_FILE: /state/slice-jobs.json
       MCP_MAX_CONCURRENT_REQUESTS: "4"
+      MCP_3MF_ENTRY_BYTES: ${MCP_3MF_ENTRY_BYTES:-134217728}
     volumes:
       - bambuddy-mcp-state:/state
     ports:

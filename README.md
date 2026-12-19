@@ -64,6 +64,21 @@ TLS/authentication requirements and persistent slice state. After deployment,
 refresh the client tool catalog and check `get_server_info` for the live
 version, tool inventory and upstream read probes.
 
+For larger 3MF ZIP entries, explicitly pass the Portainer/Compose variable to
+the MCP service; defining a stack variable alone does not put it in the
+container:
+
+```yaml
+environment:
+  MCP_3MF_ENTRY_BYTES: ${MCP_3MF_ENTRY_BYTES:-134217728}
+```
+
+For example, set `MCP_3MF_ENTRY_BYTES=268435456` in Portainer and redeploy
+the updated stack. Verify with
+`docker exec bambuddy-mcp printenv MCP_3MF_ENTRY_BYTES`. Model XML, total
+expansion, archive and transport limits remain independent; see
+[large 3MF limits](docs/large-3mf-projects.md).
+
 On BamBuddy 1.3.2, local process and filament preset writes require a signed-in
 user with `settings:update`. [Optional preset write authentication](docs/deployment.md#optional-local-preset-write-authentication)
 is off by default; all other workflows keep using the existing API key.
