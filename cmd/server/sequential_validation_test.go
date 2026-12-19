@@ -217,6 +217,37 @@ func TestValidateSequentialPrintMissingSequenceIsUnknownAndExtraCollisionWarning
 	}
 }
 
+func TestValidateSequentialPrintRejectsAmbiguousGCodeSequence(t *testing.T) {
+	for name, block := range map[string]string{
+		"repeated assignment": "; CONFIG_BLOCK_START\n; print_sequence = by object\n; print_sequence = by layer\n; CONFIG_BLOCK_END\n",
+		"second block":        "; CONFIG_BLOCK_START\n; print_sequence = by layer\n; CONFIG_BLOCK_END\n; CONFIG_BLOCK_START\n; print_sequence = by object\n; CONFIG_BLOCK_END\n",
+		"incomplete block":    "; CONFIG_BLOCK_START\n; print_sequence = by layer\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			members := testfixtures.ArrangeProject(
+				[]testfixtures.ArrangeObject{{Name: "part", Parts: []testfixtures.Prism{testfixtures.Box(-5, -5, 5, 5, 10)}}},
+				[]testfixtures.ArrangeInstance{{X: 40, Y: 40, Plate: 1}}, 1, map[string]string{"print_sequence": `"by layer"`})
+			source := testfixtures.Zip(members)
+			resultMembers := map[string]string{}
+			for member, content := range members {
+				resultMembers[member] = content
+			}
+			resultMembers["Metadata/plate_1.gcode"] = block + "; OBJECT_ID: 101\n"
+			resultMembers["Metadata/slice_info.config"] = `<config><plate><metadata key="index" value="1"/><metadata key="prediction" value="60"/><metadata key="weight" value="1"/><object identify_id="101" name="part"/></plate></config>`
+			client := sequentialValidationSession(t, source, testfixtures.Zip(resultMembers))
+			out, failed := callData(t, client, "validate_sequential_print", map[string]any{
+				"source_id": 328, "result_id": 334, "requested_sequence": "by layer",
+			})
+			if out == nil || failed == nil || failed.IsError ||
+				out["requested_sequence_status"] == "verified" ||
+				out["native_collision_check"].(map[string]any)["state"] != "unknown" ||
+				out["geometric_clearance_check"].(map[string]any)["state"] != "unknown" {
+				t.Fatalf("ambiguous G-code sequence was accepted: %v, %s", out, errorText(failed))
+			}
+		})
+	}
+}
+
 func TestExplicitSequentialCollisionWarning(t *testing.T) {
 	for _, tc := range []struct {
 		message string

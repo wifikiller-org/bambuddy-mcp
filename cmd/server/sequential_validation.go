@@ -171,7 +171,10 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 			gcodeSequence := ""
 			if gcodeErr == nil {
 				gcodeConfig = analysis.GCodeConfigBlock(gcode)
-				gcodeSequence = gcodeConfig["print_sequence"]
+				var sequenceErr error
+				if gcodeSequence, sequenceErr = analysis.GCodeConfigSingleValue(gcode, "print_sequence"); sequenceErr != nil {
+					out.MissingOrConflicting = append(out.MissingOrConflicting, fmt.Sprintf("plate %d: G-code print_sequence is ambiguous: %v", plate.ID, sequenceErr))
+				}
 			} else {
 				out.MissingOrConflicting = append(out.MissingOrConflicting, fmt.Sprintf("plate %d: G-code unavailable: %v", plate.ID, gcodeErr))
 			}
