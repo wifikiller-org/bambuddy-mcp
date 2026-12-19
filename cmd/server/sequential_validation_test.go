@@ -118,6 +118,9 @@ func TestValidateSequentialPrintReportsUnknownCollisionAndObservedMarkers(t *tes
 		out["geometric_clearance_check"].(map[string]any)["state"] != "unknown" {
 		t.Fatalf("missing collision evidence was treated as safe: %v", out)
 	}
+	if out["checks"].(map[string]any)["source_to_result_comparison"].(map[string]any)["state"] != "verified" {
+		t.Fatalf("collision uncertainty changed source/result comparison: %v", out["checks"])
+	}
 	plates := out["plates"].([]any)
 	plate := plates[0].(map[string]any)
 	if plate["gcode_sequence"] != "by object" ||
@@ -189,6 +192,25 @@ func TestValidateSequentialPrintUnavailableSourceDoesNotInvalidateResultSequence
 	if out["checks"].(map[string]any)["source_inspection"].(map[string]any)["state"] != "invalid_input" ||
 		out["checks"].(map[string]any)["source_to_result_comparison"].(map[string]any)["state"] != "unknown" {
 		t.Fatalf("unavailable source not isolated: %v", out["checks"])
+	}
+}
+
+func TestValidateSequentialPrintResultOnlyPreservesIndependentResultFailures(t *testing.T) {
+	source, result := sequentialValidationWithoutSequence(t, true)
+	_ = source
+	client := sequentialValidationSession(t, source, result)
+	out, failed := callData(t, client, "validate_sequential_print", map[string]any{
+		"result_id": 334,
+	})
+	if out == nil || failed == nil || failed.IsError {
+		t.Fatalf("result-only validator failed: %v", errorText(failed))
+	}
+	if out["validation_status"] == "complete" {
+		t.Fatalf("result-only independent failures were ignored: %v", out)
+	}
+	missing := out["missing_or_conflicting_information"].([]any)
+	if len(missing) == 0 {
+		t.Fatalf("independent result failure was omitted: %v", out)
 	}
 }
 

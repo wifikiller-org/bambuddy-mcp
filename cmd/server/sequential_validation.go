@@ -148,17 +148,29 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 		sourceComparisonMismatch, sourceComparisonUnknown := false, false
 		if resultErr == nil {
 			markerValidation = analysis.ValidateSliceContext(ctx, resultPlan, result, report)
+			for _, failure := range markerValidation.Failures {
+				out.MissingOrConflicting = appendUniqueValidationMessage(out.MissingOrConflicting, failure)
+			}
+			for _, unknown := range markerValidation.Unknown {
+				out.MissingOrConflicting = appendUniqueValidationMessage(out.MissingOrConflicting, unknown)
+			}
 			if sourcePlan != nil {
 				validation = analysis.ValidateSliceContext(ctx, sourcePlan, result, report)
 				if len(validation.Failures) > 0 {
 					sourceComparisonMismatch = true
 				}
-				if len(validation.Unknown) > 0 {
-					sourceComparisonUnknown = true
+				for _, unknown := range validation.Unknown {
+					if isComparisonSpecificUnknown(unknown) {
+						sourceComparisonUnknown = true
+					}
 				}
 			}
-			out.MissingOrConflicting = append(out.MissingOrConflicting, validation.Unknown...)
-			out.MissingOrConflicting = append(out.MissingOrConflicting, validation.Failures...)
+			for _, unknown := range validation.Unknown {
+				out.MissingOrConflicting = appendUniqueValidationMessage(out.MissingOrConflicting, unknown)
+			}
+			for _, failure := range validation.Failures {
+				out.MissingOrConflicting = appendUniqueValidationMessage(out.MissingOrConflicting, failure)
+			}
 		}
 		plates := make(map[int]analysis.Plate, len(report.Plates))
 		resultPlateIDs := make(map[int]bool, len(report.Plates))
@@ -423,4 +435,19 @@ func anyPlateCollisionState(plates []sequentialPlateEvidence, state string) bool
 		}
 	}
 	return false
+}
+
+func appendUniqueValidationMessage(messages []string, message string) []string {
+	for _, existing := range messages {
+		if existing == message {
+			return messages
+		}
+	}
+	return append(messages, message)
+}
+
+func isComparisonSpecificUnknown(message string) bool {
+	lower := strings.ToLower(message)
+	return !strings.Contains(lower, "sequential collision safety") &&
+		!strings.Contains(lower, "collision safety")
 }
