@@ -152,6 +152,42 @@ func TestValidateSequentialPrintResultOnly(t *testing.T) {
 	if out["checks"].(map[string]any)["source_inspection"].(map[string]any)["state"] != "not_applicable" {
 		t.Fatalf("source-only check not marked not_applicable: %v", out["checks"])
 	}
+	if out["checks"].(map[string]any)["source_to_result_comparison"].(map[string]any)["state"] != "not_applicable" {
+		t.Fatalf("source comparison was marked from result-only evidence: %v", out["checks"])
+	}
+	plateResultOverrides, hasPlateOverrides := plate["source_object_overrides"]
+	if hasPlateOverrides && plateResultOverrides != nil {
+		t.Fatalf("result-only call leaked source_object_overrides: %v", plate["source_object_overrides"])
+	}
+}
+
+func TestValidateSequentialPrintUnavailableSourceDoesNotInvalidateResultSequence(t *testing.T) {
+	_, result := sequentialValidationFixtures(t, false, false)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/library/files/328/download":
+			http.Error(w, "unavailable", http.StatusBadGateway)
+		case "/api/v1/library/files/334/download":
+			_, _ = w.Write(result)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	client := reviewMCPSession(t, newMCPServer(bambuddy.New(server.URL, "test")))
+	out, failed := callData(t, client, "validate_sequential_print", map[string]any{
+		"source_id": 328, "result_id": 334, "requested_sequence": "by object",
+	})
+	if out == nil || failed == nil || failed.IsError {
+		t.Fatalf("validator failed: %v", errorText(failed))
+	}
+	if out["requested_sequence_status"] != "verified" {
+		t.Fatalf("unavailable source changed result sequence status: %v", out)
+	}
+	if out["checks"].(map[string]any)["source_inspection"].(map[string]any)["state"] != "invalid_input" ||
+		out["checks"].(map[string]any)["source_to_result_comparison"].(map[string]any)["state"] != "unknown" {
+		t.Fatalf("unavailable source not isolated: %v", out["checks"])
+	}
 }
 
 func TestValidateSequentialPrintReportsNativeWarningAndPlateOverride(t *testing.T) {
@@ -301,7 +337,8 @@ func TestValidateSequentialPrintRejectsAmbiguousGCodeSequence(t *testing.T) {
 			if out == nil || failed == nil || failed.IsError ||
 				out["requested_sequence_status"] == "verified" ||
 				out["native_collision_check"].(map[string]any)["state"] != "unknown" ||
-				out["geometric_clearance_check"].(map[string]any)["state"] != "unknown" {
+				out["geometric_clearance_check"].(map[string]any)["state"] != "unknown" ||
+				out["checks"].(map[string]any)["gcode_configuration"].(map[string]any)["state"] != "unknown" {
 				t.Fatalf("ambiguous G-code sequence was accepted: %v, %s", out, errorText(failed))
 			}
 		})

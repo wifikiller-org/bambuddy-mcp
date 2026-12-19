@@ -110,15 +110,15 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 				out.MissingOrConflicting = append(out.MissingOrConflicting, "source archive could not be classified: "+archiveErr.Error())
 			} else {
 				out.Checks["source_inspection"] = sequentialCheck{State: "verified", Evidence: "source archive established as unsliced"}
-			}
-			var sourceErr error
-			sourcePlan, sourceErr = analysis.PrepareSlice(source, 0)
-			if sourceErr != nil {
-				out.Checks["source_project_configuration"] = sequentialCheck{State: "unknown", Evidence: "source project configuration unavailable: " + sourceErr.Error()}
-				out.MissingOrConflicting = append(out.MissingOrConflicting, "source project configuration unavailable: "+sourceErr.Error())
-				sourcePlan = nil
-			} else {
-				out.Checks["source_project_configuration"] = sequentialCheck{State: "verified", Evidence: "source project layout and embedded configuration were read"}
+				var sourceErr error
+				sourcePlan, sourceErr = analysis.PrepareSlice(source, 0)
+				if sourceErr != nil {
+					out.Checks["source_project_configuration"] = sequentialCheck{State: "unknown", Evidence: "source project configuration unavailable: " + sourceErr.Error()}
+					out.MissingOrConflicting = append(out.MissingOrConflicting, "source project configuration unavailable: "+sourceErr.Error())
+					sourcePlan = nil
+				} else {
+					out.Checks["source_project_configuration"] = sequentialCheck{State: "verified", Evidence: "source project layout and embedded configuration were read"}
+				}
 			}
 		}
 
@@ -144,12 +144,12 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 			out.Checks["result_project_configuration"] = sequentialCheck{State: "verified", Evidence: "result project layout and embedded configuration were read"}
 		}
 		var validation analysis.SliceValidation
+		var markerValidation analysis.SliceValidation
 		if resultErr == nil {
-			comparisonSource := sourcePlan
-			if comparisonSource == nil {
-				comparisonSource = resultPlan
+			markerValidation = analysis.ValidateSliceContext(ctx, resultPlan, result, report)
+			if sourcePlan != nil {
+				validation = analysis.ValidateSliceContext(ctx, sourcePlan, result, report)
 			}
-			validation = analysis.ValidateSliceContext(ctx, comparisonSource, result, report)
 			out.MissingOrConflicting = append(out.MissingOrConflicting, validation.Unknown...)
 			out.MissingOrConflicting = append(out.MissingOrConflicting, validation.Failures...)
 		}
@@ -188,6 +188,7 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 			}
 		}
 		hasSequential, allResultPlatesByLayer, allRequestedMatch := false, len(report.Plates) > 0, in.RequestedSequence != ""
+		gcodeConfigComplete, sourceComparisonMismatch, sourceComparisonUnknown := true, false, false
 		for _, reportPlate := range report.Plates {
 			plateID := reportPlate.Index
 			sourceEmbedded, sourceOverride, sourceEffective := "", "", ""
@@ -219,14 +220,23 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 			gcode, gcodeErr := analysis.PlateGcode(result, plateID)
 			gcodeConfig := map[string]string(nil)
 			gcodeSequence := ""
+			gcodeSequenceReadable := false
 			if gcodeErr == nil {
 				gcodeConfig = analysis.GCodeConfigBlock(gcode)
 				var sequenceErr error
 				if gcodeSequence, sequenceErr = analysis.GCodeConfigSingleValue(gcode, "print_sequence"); sequenceErr != nil {
 					out.MissingOrConflicting = append(out.MissingOrConflicting, fmt.Sprintf("plate %d: G-code print_sequence is ambiguous: %v", plateID, sequenceErr))
+				} else if gcodeSequence != "" {
+					gcodeSequenceReadable = true
 				}
 			} else {
 				out.MissingOrConflicting = append(out.MissingOrConflicting, fmt.Sprintf("plate %d: G-code unavailable: %v", plateID, gcodeErr))
+			}
+			if !gcodeSequenceReadable {
+				gcodeConfigComplete = false
+				if sourcePlan != nil {
+					sourceComparisonUnknown = true
+				}
 			}
 			effective := gcodeSequence
 			if effective == "" {
@@ -247,10 +257,12 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 				if sourceEffective != "" && !analysis.SameProcessConfigValue("print_sequence", sourceEffective, gcodeSequence) {
 					out.MissingOrConflicting = append(out.MissingOrConflicting, fmt.Sprintf("plate %d: source effective sequence %q differs from G-code sequence %q", plateID, sourceEffective, gcodeSequence))
 					consistency = sequentialCheck{State: "unknown", Evidence: "requested sequence matches G-code, but source sequence conflicts"}
+					sourceComparisonMismatch = true
 				}
 				if resultEffective != "" && !analysis.SameProcessConfigValue("print_sequence", resultEffective, gcodeSequence) {
 					out.MissingOrConflicting = append(out.MissingOrConflicting, fmt.Sprintf("plate %d: result effective sequence %q differs from G-code sequence %q", plateID, resultEffective, gcodeSequence))
 					consistency = sequentialCheck{State: "unknown", Evidence: "requested sequence matches G-code, but result plate/project metadata conflicts"}
+					sourceComparisonMismatch = true
 				}
 			}
 			if in.RequestedSequence != "" && gcodeSequence != "" && analysis.SameProcessConfigValue("print_sequence", in.RequestedSequence, gcodeSequence) {
@@ -262,7 +274,7 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 			}
 
 			markerOrder := analysis.GCodeObjectOrder{State: "unknown", Scope: "OBJECT_ID marker blocks only; custom G-code, extrusion and collision safety are not verified", Reason: "marker evidence unavailable"}
-			if order, ok := validation.ObjectOrder[plateID]; ok {
+			if order, ok := markerValidation.ObjectOrder[plateID]; ok {
 				markerOrder = order
 			}
 			native := sequentialCheck{State: "unknown", Evidence: "sequence evidence is insufficient to determine whether sequential collision validation applies"}
@@ -295,7 +307,7 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 				ObjectMarkerOrder: markerOrder, SequenceConsistency: consistency,
 				NativeCollision: native, GeometricClearance: clearance, SlicerWarnings: warnings,
 			}
-			if validation.SourceObjectOverrides != nil {
+			if sourcePlan != nil && validation.SourceObjectOverrides != nil {
 				plateEvidence.SourceOverrides = validation.SourceObjectOverrides
 			}
 			if validation.ResultObjectOverrides != nil {
@@ -305,8 +317,9 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 		}
 		for plateID := range resultPlateIDs {
 			if !sourcePlateIDs[plateID] {
-				if sourceID > 0 {
+				if sourcePlan != nil {
 					allRequestedMatch = false
+					sourceComparisonMismatch = true
 					out.MissingOrConflicting = append(out.MissingOrConflicting, fmt.Sprintf("slice report contains result plate %d with no matching source plate", plateID))
 				}
 			}
@@ -334,7 +347,11 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 			out.RequestedSequenceStatus = "unknown"
 			out.MissingOrConflicting = append(out.MissingOrConflicting, "the requested sequence is not consistently established on every plate")
 		}
-		out.Checks["gcode_configuration"] = sequentialCheck{State: "verified", Evidence: "G-code CONFIG_BLOCK values were inspected independently for every result plate"}
+		if gcodeConfigComplete {
+			out.Checks["gcode_configuration"] = sequentialCheck{State: "verified", Evidence: "G-code CONFIG_BLOCK values were inspected independently for every result plate"}
+		} else {
+			out.Checks["gcode_configuration"] = sequentialCheck{State: "unknown", Evidence: "at least one result plate lacks readable, unambiguous G-code CONFIG_BLOCK print_sequence evidence"}
+		}
 		out.Checks["gcode_object_markers"] = sequentialCheck{State: "unknown", Evidence: "OBJECT_ID marker coverage was checked; marker blocks do not prove extrusion or collision safety"}
 		out.Checks["slicer_warnings"] = sequentialCheck{State: "verified", Evidence: "result slice report warnings were inspected"}
 		out.Checks["source_to_result_comparison"] = sequentialCheck{
@@ -342,10 +359,14 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 			Evidence: "no source_id was supplied",
 		}
 		if sourceID > 0 {
-			if len(out.MissingOrConflicting) == 0 {
-				out.Checks["source_to_result_comparison"] = sequentialCheck{State: "verified", Evidence: "usable source and result evidence agrees"}
+			if sourcePlan == nil {
+				out.Checks["source_to_result_comparison"] = sequentialCheck{State: "unknown", Evidence: "source evidence is unavailable or unsuitable for source-to-result comparison"}
+			} else if sourceComparisonMismatch {
+				out.Checks["source_to_result_comparison"] = sequentialCheck{State: "mismatch", Evidence: "usable source and result comparison evidence conflicts"}
+			} else if sourceComparisonUnknown {
+				out.Checks["source_to_result_comparison"] = sequentialCheck{State: "unknown", Evidence: "source-to-result comparison is limited by unreadable G-code configuration"}
 			} else {
-				out.Checks["source_to_result_comparison"] = sequentialCheck{State: "unknown", Evidence: "source-to-result comparison is limited by unavailable or conflicting evidence"}
+				out.Checks["source_to_result_comparison"] = sequentialCheck{State: "verified", Evidence: "usable source and result comparison evidence agrees"}
 			}
 		}
 		out.Checks["native_collision_check"] = out.NativeCollisionCheck
