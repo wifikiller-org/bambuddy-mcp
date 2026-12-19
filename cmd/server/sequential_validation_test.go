@@ -118,12 +118,99 @@ func TestValidateSequentialPrintReportsUnknownCollisionAndObservedMarkers(t *tes
 		out["geometric_clearance_check"].(map[string]any)["state"] != "unknown" {
 		t.Fatalf("missing collision evidence was treated as safe: %v", out)
 	}
+	if out["checks"].(map[string]any)["source_to_result_comparison"].(map[string]any)["state"] != "verified" {
+		t.Fatalf("collision uncertainty changed source/result comparison: %v", out["checks"])
+	}
 	plates := out["plates"].([]any)
 	plate := plates[0].(map[string]any)
 	if plate["gcode_sequence"] != "by object" ||
 		plate["object_marker_order"].(map[string]any)["state"] != "contiguous_marker_blocks" ||
 		plate["sequence_consistency"].(map[string]any)["state"] != "verified" {
 		t.Fatalf("sequence or marker evidence missing: %v", plate)
+	}
+}
+
+func TestValidateSequentialPrintResultOnly(t *testing.T) {
+	source, result := sequentialValidationFixtures(t, false, false)
+	_ = source
+	client := sequentialValidationSession(t, source, result)
+	out, failed := callData(t, client, "validate_sequential_print", map[string]any{
+		"result_id": 334, "requested_sequence": "by object",
+	})
+	if out == nil || failed == nil || failed.IsError {
+		t.Fatalf("result-only validator failed: %v", errorText(failed))
+	}
+	if out["validation_status"] != "partial" ||
+		out["requested_sequence_status"] != "verified" ||
+		len(out["plates"].([]any)) != 1 {
+		t.Fatalf("unexpected result-only validation: %v", out)
+	}
+	plate := out["plates"].([]any)[0].(map[string]any)
+	if plate["gcode_sequence"] != "by object" ||
+		plate["object_marker_order"].(map[string]any)["state"] != "contiguous_marker_blocks" ||
+		plate["native_collision_check"].(map[string]any)["state"] != "unknown" ||
+		plate["geometric_clearance_check"].(map[string]any)["state"] != "unknown" {
+		t.Fatalf("result-only evidence incomplete: %v", plate)
+	}
+	if out["checks"].(map[string]any)["source_inspection"].(map[string]any)["state"] != "not_applicable" {
+		t.Fatalf("source-only check not marked not_applicable: %v", out["checks"])
+	}
+	if out["checks"].(map[string]any)["source_to_result_comparison"].(map[string]any)["state"] != "not_applicable" {
+		t.Fatalf("source comparison was marked from result-only evidence: %v", out["checks"])
+	}
+	if _, hasSourceOverrides := plate["source_object_overrides"]; hasSourceOverrides {
+		t.Fatalf("result-only call leaked source_object_overrides: %v", plate["source_object_overrides"])
+	}
+	if plate["result_object_overrides"] == nil {
+		t.Fatalf("result-only call omitted result_object_overrides: %v", plate)
+	}
+}
+
+func TestValidateSequentialPrintUnavailableSourceDoesNotInvalidateResultSequence(t *testing.T) {
+	_, result := sequentialValidationFixtures(t, false, false)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/library/files/328/download":
+			http.Error(w, "unavailable", http.StatusBadGateway)
+		case "/api/v1/library/files/334/download":
+			_, _ = w.Write(result)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	client := reviewMCPSession(t, newMCPServer(bambuddy.New(server.URL, "test")))
+	out, failed := callData(t, client, "validate_sequential_print", map[string]any{
+		"source_id": 328, "result_id": 334, "requested_sequence": "by object",
+	})
+	if out == nil || failed == nil || failed.IsError {
+		t.Fatalf("validator failed: %v", errorText(failed))
+	}
+	if out["requested_sequence_status"] != "verified" {
+		t.Fatalf("unavailable source changed result sequence status: %v", out)
+	}
+	if out["checks"].(map[string]any)["source_inspection"].(map[string]any)["state"] != "invalid_input" ||
+		out["checks"].(map[string]any)["source_to_result_comparison"].(map[string]any)["state"] != "unknown" {
+		t.Fatalf("unavailable source not isolated: %v", out["checks"])
+	}
+}
+
+func TestValidateSequentialPrintResultOnlyPreservesIndependentResultFailures(t *testing.T) {
+	source, result := sequentialValidationWithoutSequence(t, true)
+	_ = source
+	client := sequentialValidationSession(t, source, result)
+	out, failed := callData(t, client, "validate_sequential_print", map[string]any{
+		"result_id": 334,
+	})
+	if out == nil || failed == nil || failed.IsError {
+		t.Fatalf("result-only validator failed: %v", errorText(failed))
+	}
+	if out["validation_status"] == "complete" {
+		t.Fatalf("result-only independent failures were ignored: %v", out)
+	}
+	missing := out["missing_or_conflicting_information"].([]any)
+	if len(missing) == 0 {
+		t.Fatalf("independent result failure was omitted: %v", out)
 	}
 }
 
@@ -211,7 +298,7 @@ func TestValidateSequentialPrintDoesNotAcceptSlicedSourceAsUnsliced(t *testing.T
 				t.Fatalf("sliced source was not rejected as unknown: %v, %s", out, errorText(failed))
 			}
 			missing := out["missing_or_conflicting_information"].([]any)
-			if len(missing) != 1 || !strings.Contains(missing[0].(string), "cannot be established as an unsliced project") {
+			if !containsString(missing, "source file contains sliced artifacts and is not suitable as an unsliced baseline") {
 				t.Fatalf("sliced source limitation missing: %v", missing)
 			}
 		})
@@ -248,6 +335,9 @@ func TestValidateSequentialPrintMissingSequenceIsUnknownAndExtraCollisionWarning
 	if !containsString(missing, "slice report contains result plate 2 with no matching source plate") {
 		t.Fatalf("unmatched result plate was not recorded: %v", missing)
 	}
+	if out["checks"].(map[string]any)["source_to_result_comparison"].(map[string]any)["state"] != "mismatch" {
+		t.Fatalf("structural plate mismatch was reported as verified: %v", out["checks"])
+	}
 }
 
 func TestValidateSequentialPrintRejectsAmbiguousGCodeSequence(t *testing.T) {
@@ -274,7 +364,8 @@ func TestValidateSequentialPrintRejectsAmbiguousGCodeSequence(t *testing.T) {
 			if out == nil || failed == nil || failed.IsError ||
 				out["requested_sequence_status"] == "verified" ||
 				out["native_collision_check"].(map[string]any)["state"] != "unknown" ||
-				out["geometric_clearance_check"].(map[string]any)["state"] != "unknown" {
+				out["geometric_clearance_check"].(map[string]any)["state"] != "unknown" ||
+				out["checks"].(map[string]any)["gcode_configuration"].(map[string]any)["state"] != "unknown" {
 				t.Fatalf("ambiguous G-code sequence was accepted: %v, %s", out, errorText(failed))
 			}
 		})

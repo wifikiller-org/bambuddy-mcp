@@ -44,6 +44,7 @@ type sliceJournalBackup struct {
 	SHA256      string `json:"sha256,omitempty"`
 	State       string `json:"state"`
 	ActiveJobID int    `json:"active_job_id,omitempty"`
+	CreatedAt   string `json:"created_at,omitempty"`
 	Error       string `json:"error,omitempty"`
 }
 
@@ -432,6 +433,7 @@ func listSliceJournalBackups(path string) ([]sliceJournalBackup, error) {
 	type candidate struct {
 		name    string
 		modTime time.Time
+		created string
 	}
 	var candidates []candidate
 	var rollingBackup string
@@ -443,6 +445,21 @@ func listSliceJournalBackups(path string) ([]sliceJournalBackup, error) {
 			item := candidate{name: filepath.Join(filepath.Dir(path), name)}
 			if info, err := entry.Info(); err == nil {
 				item.modTime = info.ModTime()
+			}
+			candidates = append(candidates, item)
+		} else if strings.HasPrefix(name, base+".bak-") {
+			item := candidate{name: filepath.Join(filepath.Dir(path), name)}
+			suffix := strings.TrimPrefix(name, base+".bak-")
+			if stamp, err := time.ParseInLocation("20060102-150405", suffix, time.Local); err == nil {
+				item.created = stamp.UTC().Format(time.RFC3339)
+				item.modTime = stamp
+			} else {
+				item.created = "unknown"
+			}
+			if info, err := entry.Info(); err == nil {
+				if item.modTime.IsZero() {
+					item.modTime = info.ModTime()
+				}
 			}
 			candidates = append(candidates, item)
 		}
@@ -462,8 +479,10 @@ func listSliceJournalBackups(path string) ([]sliceJournalBackup, error) {
 		candidates = candidates[:limit]
 	}
 	names := make([]string, 0, len(candidates)+1)
+	createdByName := map[string]string{}
 	for _, item := range candidates {
 		names = append(names, item.name)
+		createdByName[item.name] = item.created
 	}
 	if rollingBackup != "" {
 		names = append(names, rollingBackup)
@@ -472,9 +491,23 @@ func listSliceJournalBackups(path string) ([]sliceJournalBackup, error) {
 	out := make([]sliceJournalBackup, 0, len(names))
 	for _, name := range names {
 		item := sliceJournalBackup{Name: filepath.Base(name), State: "invalid"}
+		if createdByName[name] != "" {
+			item.CreatedAt = createdByName[name]
+		}
 		info, err := os.Lstat(name)
 		if err != nil || !info.Mode().IsRegular() {
 			item.Error = "backup is not a readable regular file"
+			out = append(out, item)
+			continue
+		}
+		if info.Size() > 8<<20 {
+			item.Error = "backup exceeds 8 MiB size limit"
+			out = append(out, item)
+			continue
+		}
+		if item.CreatedAt == "unknown" {
+			item.State = "unknown_format"
+			item.Error = "manual backup name does not match slice-jobs.json.bak-YYYYMMDD-HHMMSS"
 			out = append(out, item)
 			continue
 		}

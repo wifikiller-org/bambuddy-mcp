@@ -118,10 +118,12 @@ or determine object order. Toolhead, rod, gantry, support and toolpath collision
 remain unknown. `patch_auto_arrange` and instance duplication refuse sequential
 plans. Plate-level print sequence overrides take precedence.
 
-`validate_sequential_print` is a read-only audit of an exact unsliced source
-and sliced result. It reports requested, embedded, per-plate override, G-code
-and `OBJECT_ID` marker evidence separately, along with recorded slicer
-warnings. An explicit collision warning is reported as `collision_detected`;
+`validate_sequential_print` is a read-only audit of an exact sliced result,
+with an optional source comparison. It reports requested, embedded,
+per-plate override, G-code and `OBJECT_ID` marker evidence separately,
+along with recorded slicer warnings. A sliced or damaged source does not
+prevent independent result checks. An explicit collision warning is reported
+as `collision_detected`;
 otherwise native collision and geometric clearance remain `unknown` for
 by-object printing. Successful slicing or no warning is never clearance
 evidence. The validator does not change the arrangement write guard.

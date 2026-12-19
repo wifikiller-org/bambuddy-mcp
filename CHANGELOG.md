@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.30.0
+
+[Release notes and acceptance](docs/releases/release-0.30.0.md).
+
+- Make `validate_sequential_print` independently validate sliced results;
+  `source_id` is optional and result-only calls remain read-only.
+- Continue usable result checks for sliced, corrupted or missing sources,
+  report granular validation states, and keep collision clearance unknown
+  unless independently established.
+- Discover MCP recovery backups and manual `slice-jobs.json.bak-YYYYMMDD-HHMMSS`
+  backups with regular-file, size, JSON, SHA-256 and timestamp checks.
+
 ## 0.29.0
 
 [Release notes and acceptance](docs/releases/release-0.29.0.md).

@@ -34,6 +34,12 @@ that:
 
 Previews list at most 20 backups, choosing the newest recovery backups by
 modification time and always reserving one slot for the rolling `.bak`.
+They also discover manual `slice-jobs.json.bak-YYYYMMDD-HHMMSS` files in the
+same state directory. Candidates must be regular files (no symlinks), stay
+below 8 MiB and contain valid slice-journal JSON with the required fields.
+Names, timestamps, SHA-256 values and active historical job IDs are reported;
+unknown formats, unreadable files and oversized files are excluded from
+automatic restoration and distinguishable by state and error.
 
 The preview still labels a 404 as `not_found_or_not_visible`; it cannot
 prove that BamBuddy has no hidden or expired record. Human review is required.
