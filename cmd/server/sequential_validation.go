@@ -145,10 +145,17 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 		}
 		var validation analysis.SliceValidation
 		var markerValidation analysis.SliceValidation
+		sourceComparisonMismatch, sourceComparisonUnknown := false, false
 		if resultErr == nil {
 			markerValidation = analysis.ValidateSliceContext(ctx, resultPlan, result, report)
 			if sourcePlan != nil {
 				validation = analysis.ValidateSliceContext(ctx, sourcePlan, result, report)
+				if len(validation.Failures) > 0 {
+					sourceComparisonMismatch = true
+				}
+				if len(validation.Unknown) > 0 {
+					sourceComparisonUnknown = true
+				}
 			}
 			out.MissingOrConflicting = append(out.MissingOrConflicting, validation.Unknown...)
 			out.MissingOrConflicting = append(out.MissingOrConflicting, validation.Failures...)
@@ -188,7 +195,7 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 			}
 		}
 		hasSequential, allResultPlatesByLayer, allRequestedMatch := false, len(report.Plates) > 0, in.RequestedSequence != ""
-		gcodeConfigComplete, sourceComparisonMismatch, sourceComparisonUnknown := true, false, false
+		gcodeConfigComplete := true
 		for _, reportPlate := range report.Plates {
 			plateID := reportPlate.Index
 			sourceEmbedded, sourceOverride, sourceEffective := "", "", ""
@@ -310,7 +317,9 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 			if sourcePlan != nil && validation.SourceObjectOverrides != nil {
 				plateEvidence.SourceOverrides = validation.SourceObjectOverrides
 			}
-			if validation.ResultObjectOverrides != nil {
+			if markerValidation.ResultObjectOverrides != nil {
+				plateEvidence.ResultOverrides = markerValidation.ResultObjectOverrides
+			} else if validation.ResultObjectOverrides != nil {
 				plateEvidence.ResultOverrides = validation.ResultObjectOverrides
 			}
 			out.Plates = append(out.Plates, plateEvidence)
@@ -361,6 +370,8 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 		if sourceID > 0 {
 			if sourcePlan == nil {
 				out.Checks["source_to_result_comparison"] = sequentialCheck{State: "unknown", Evidence: "source evidence is unavailable or unsuitable for source-to-result comparison"}
+			} else if resultErr != nil {
+				out.Checks["source_to_result_comparison"] = sequentialCheck{State: "unknown", Evidence: "result project structure is unavailable for source-to-result comparison"}
 			} else if sourceComparisonMismatch {
 				out.Checks["source_to_result_comparison"] = sequentialCheck{State: "mismatch", Evidence: "usable source and result comparison evidence conflicts"}
 			} else if sourceComparisonUnknown {

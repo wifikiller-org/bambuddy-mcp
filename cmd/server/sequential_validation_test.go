@@ -155,9 +155,11 @@ func TestValidateSequentialPrintResultOnly(t *testing.T) {
 	if out["checks"].(map[string]any)["source_to_result_comparison"].(map[string]any)["state"] != "not_applicable" {
 		t.Fatalf("source comparison was marked from result-only evidence: %v", out["checks"])
 	}
-	plateResultOverrides, hasPlateOverrides := plate["source_object_overrides"]
-	if hasPlateOverrides && plateResultOverrides != nil {
+	if _, hasSourceOverrides := plate["source_object_overrides"]; hasSourceOverrides {
 		t.Fatalf("result-only call leaked source_object_overrides: %v", plate["source_object_overrides"])
+	}
+	if plate["result_object_overrides"] == nil {
+		t.Fatalf("result-only call omitted result_object_overrides: %v", plate)
 	}
 }
 
@@ -310,6 +312,9 @@ func TestValidateSequentialPrintMissingSequenceIsUnknownAndExtraCollisionWarning
 	missing := out["missing_or_conflicting_information"].([]any)
 	if !containsString(missing, "slice report contains result plate 2 with no matching source plate") {
 		t.Fatalf("unmatched result plate was not recorded: %v", missing)
+	}
+	if out["checks"].(map[string]any)["source_to_result_comparison"].(map[string]any)["state"] != "mismatch" {
+		t.Fatalf("structural plate mismatch was reported as verified: %v", out["checks"])
 	}
 }
 
