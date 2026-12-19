@@ -1,7 +1,10 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -170,18 +173,48 @@ func TestValidateSequentialPrintByLayerIsNotApplicable(t *testing.T) {
 }
 
 func TestValidateSequentialPrintDoesNotAcceptSlicedSourceAsUnsliced(t *testing.T) {
-	_, result := sequentialValidationFixtures(t, false, false)
-	client := sequentialValidationSession(t, result, result)
-	out, failed := callData(t, client, "validate_sequential_print", map[string]any{
-		"source_id": 328, "result_id": 334, "requested_sequence": "by object",
-	})
-	if out == nil || failed == nil || failed.IsError ||
-		out["native_collision_check"].(map[string]any)["state"] != "unknown" {
-		t.Fatalf("sliced source was not rejected as unknown: %v, %s", out, errorText(failed))
+	source, result := sequentialValidationFixtures(t, false, false)
+	withMember := func(name, content string) []byte {
+		r, err := zip.NewReader(bytes.NewReader(source), int64(len(source)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		members := map[string]string{name: content}
+		for _, f := range r.File {
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := io.ReadAll(rc)
+			rc.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			members[f.Name] = string(b)
+		}
+		return testfixtures.Zip(members)
 	}
-	missing := out["missing_or_conflicting_information"].([]any)
-	if len(missing) != 1 || !strings.Contains(missing[0].(string), "cannot be established as an unsliced project") {
-		t.Fatalf("sliced source limitation missing: %v", missing)
+	for name, sliced := range map[string][]byte{
+		"full sliced result":            result,
+		"plate G-code without metadata": withMember("Metadata/plate_1.gcode", "; CONFIG_BLOCK_START\n; print_sequence = by object\n; CONFIG_BLOCK_END\n"),
+		"G-code checksum only":          withMember("Metadata/plate_1.gcode.md5", "0"),
+		"oversized slice metadata":      withMember("Metadata/slice_info.config", strings.Repeat(" ", 8<<20+1)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := sequentialValidationSession(t, sliced, result)
+			out, failed := callData(t, client, "validate_sequential_print", map[string]any{
+				"source_id": 328, "result_id": 334, "requested_sequence": "by object",
+			})
+			if out == nil || failed == nil || failed.IsError ||
+				out["native_collision_check"].(map[string]any)["state"] != "unknown" ||
+				out["geometric_clearance_check"].(map[string]any)["state"] != "unknown" {
+				t.Fatalf("sliced source was not rejected as unknown: %v, %s", out, errorText(failed))
+			}
+			missing := out["missing_or_conflicting_information"].([]any)
+			if len(missing) != 1 || !strings.Contains(missing[0].(string), "cannot be established as an unsliced project") {
+				t.Fatalf("sliced source limitation missing: %v", missing)
+			}
+		})
 	}
 }
 

@@ -92,8 +92,12 @@ func registerSequentialValidation(s *mcp.Server, c *bambuddy.Client) {
 			out.GeometricClearanceCheck = sequentialCheck{State: "unknown", Evidence: "source geometry or machine inputs are unavailable"}
 			return nil, Output{Data: out}, nil
 		}
-		if _, err := analysis.Member(source, "Metadata/slice_info.config", 8<<20); err == nil {
-			out.MissingOrConflicting = append(out.MissingOrConflicting, "source file contains slice metadata and cannot be established as an unsliced project")
+		if archive, err := analysis.OpenProjectArchive(source); err != nil || archive.Sliced {
+			reason := "source file contains sliced artifacts (G-code, G-code checksum or slice metadata) and cannot be established as an unsliced project"
+			if err != nil {
+				reason = "source archive could not be classified as unsliced: " + err.Error()
+			}
+			out.MissingOrConflicting = append(out.MissingOrConflicting, reason)
 			out.NativeCollisionCheck = sequentialCheck{State: "unknown", Evidence: "source file is not established as unsliced"}
 			out.GeometricClearanceCheck = sequentialCheck{State: "unknown", Evidence: "source file is not established as unsliced"}
 			return nil, Output{Data: out}, nil
