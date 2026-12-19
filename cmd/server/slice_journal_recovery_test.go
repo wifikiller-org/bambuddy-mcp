@@ -357,6 +357,39 @@ func TestRecoverSliceJournalRestoresValidBackupFromCorruptJournal(t *testing.T) 
 	}
 }
 
+func TestSliceJournalWithoutGateFieldsIsNotValidBackup(t *testing.T) {
+	for _, raw := range []string{`null`, `{}`, `{"unrelated":true}`, `{"active_job_id":0}`, `{"uncertain_submission":false}`,
+		`{"active_job_id":null,"uncertain_submission":false}`, `{"active_job_id":0,"uncertain_submission":null}`} {
+		if _, err := decodeSliceState([]byte(raw)); err == nil {
+			t.Fatalf("journal %s was accepted without gate evidence", raw)
+		}
+		path := filepath.Join(t.TempDir(), "slice-jobs.json")
+		if err := os.WriteFile(path, []byte(`{"active_job_id":`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path+".bak", []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gate, err := loadSliceGate(path)
+		if err != nil || gate.journalError == "" {
+			t.Fatalf("corrupt journal did not start fail-closed: %v", err)
+		}
+		preview, err := gate.recoverJournal(context.Background(), bambuddy.New("http://127.0.0.1:1", "test"), SliceJournalRecoveryInput{})
+		if err != nil || len(preview.Backups) != 1 || preview.Backups[0].State == "valid" || preview.RecoveryAvailable {
+			t.Fatalf("backup %s offered for restore: %+v, %v", raw, preview, err)
+		}
+		_, err = gate.recoverJournal(context.Background(), bambuddy.New("http://127.0.0.1:1", "test"), SliceJournalRecoveryInput{
+			Confirm: true, ExpectedJournalSHA256: preview.JournalSHA256, RestoreBackupSHA256: preview.Backups[0].SHA256,
+		})
+		if current, _ := os.ReadFile(path); err == nil || string(current) != `{"active_job_id":` || gate.journalError == "" {
+			t.Fatalf("backup %s restored: %v, %q", raw, err, current)
+		}
+	}
+	if _, err := decodeSliceState([]byte(`{"active_job_id":0,"uncertain_submission":false}`)); err != nil {
+		t.Fatalf("minimal clear journal rejected: %v", err)
+	}
+}
+
 func TestBackupRestoreCannotReplaceValidJournalOrKnownInMemoryWork(t *testing.T) {
 	for _, corrupt := range []bool{false, true} {
 		t.Run(map[bool]string{false: "valid_journal", true: "corrupt_with_live_gate"}[corrupt], func(t *testing.T) {

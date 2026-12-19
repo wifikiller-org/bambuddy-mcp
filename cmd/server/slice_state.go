@@ -82,6 +82,17 @@ func loadSliceGate(path string) (*sliceGate, error) {
 
 func decodeSliceState(data []byte) (sliceState, error) {
 	var state sliceState
+	// The writer always emits both gate fields; null, {} or unrelated objects
+	// carry no evidence about unresolved work and must not open the gate.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return state, fmt.Errorf("decode slice state: %w", err)
+	}
+	for _, key := range []string{"active_job_id", "uncertain_submission"} {
+		if raw, ok := fields[key]; !ok || string(raw) == "null" {
+			return state, fmt.Errorf("slice state is missing required field %s", key)
+		}
+	}
 	if err := json.Unmarshal(data, &state); err != nil {
 		return state, fmt.Errorf("decode slice state: %w", err)
 	}

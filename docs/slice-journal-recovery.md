@@ -85,6 +85,9 @@ The current journal is backed up before restoration, and the restored bytes
 are read back and decoded. This restores the saved state; it does not declare
 any restored job complete or absent. Inspect that exact job before submitting
 another slice. A backup hash must identify exactly one valid backup.
+A valid journal or backup must contain non-null `active_job_id` and
+`uncertain_submission` fields. `null`, `{}` and unrelated JSON objects carry no
+evidence about unresolved work and are reported as invalid.
 
 ## Blocked slice errors and startup behavior
 
