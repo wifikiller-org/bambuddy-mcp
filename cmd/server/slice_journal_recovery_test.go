@@ -58,6 +58,12 @@ func serveRecoveryLibrary(w http.ResponseWriter, r *http.Request, files []recove
 		fmt.Fprint(w, `[{"id":74,"children":[]},{"id":80,"children":[]}]`)
 		return true
 	case r.URL.Path == "/api/v1/library/files":
+		// Recovery must keep concurrent move/rename/upload out while scanning.
+		if libraryWrites.TryLock() {
+			libraryWrites.Unlock()
+			http.Error(w, "library scan without libraryWrites", http.StatusInternalServerError)
+			return true
+		}
 		folder := r.URL.Query().Get("folder_id")
 		rows := []string{}
 		for _, f := range files {

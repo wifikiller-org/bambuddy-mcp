@@ -92,6 +92,10 @@ func registerSliceJournalRecovery(s *mcp.Server, c *bambuddy.Client, gate *slice
 func (g *sliceGate) recoverJournal(ctx context.Context, c *bambuddy.Client, in SliceJournalRecoveryInput) (sliceJournalRecoveryPreview, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	// Gate-before-library order: no move, rename or upload may change the
+	// visible library between the result scan and the journal write.
+	libraryWrites.Lock()
+	defer libraryWrites.Unlock()
 	out := sliceJournalRecoveryPreview{
 		Mode: "preview", JournalState: "unavailable", JobStatus: "not_checked", JobIdentity: "unknown",
 		SourceFileStatus: "not_checked", ResultFilesStatus: "not_checked",
