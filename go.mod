@@ -3,7 +3,7 @@ module github.com/wifikiller-org/bambuddy-mcp
 go 1.27.5
 
 require (
-	github.com/google/jsonschema-go v0.4.3
+	github.com/google/jsonschema-go v0.4.4
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/segmentio/encoding v0.5.4
 )
