@@ -142,6 +142,14 @@ to reconcile the file before resuming new submissions. The optional journal
 has no effect on jobs submitted directly to BamBuddy. An unset path retains
 the process-local behavior.
 
+For in-service journal diagnosis, use the read-only preview of
+[`recover_slice_journal`](slice-journal-recovery.md). It checks the exact
+recorded job, source and possible result files. Recovery requires the preview's
+unchanged SHA-256, creates a verified backup and preserves `last_placement`.
+It never removes files, retries a slice or automatically clears an unresolved
+job. No journal recovery is performed at startup or implicitly before a new
+slice.
+
 ## MCP 0.11.0
 
 | Surface | BamBuddy permission | Conditions |

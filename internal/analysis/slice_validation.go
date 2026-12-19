@@ -563,6 +563,19 @@ func visitGCodeConfigValues(gcode []byte, target string, visit func(string)) boo
 	return complete && starts == 1 && ends == 1
 }
 
+// GCodeConfigSingleValue returns key only from exactly one complete CONFIG_BLOCK
+// containing exactly one assignment for it.
+func GCodeConfigSingleValue(gcode []byte, key string) (string, error) {
+	values := []string{}
+	if !visitGCodeConfigValues(gcode, key, func(value string) { values = append(values, value) }) {
+		return "", fmt.Errorf("G-code does not contain exactly one complete CONFIG_BLOCK")
+	}
+	if len(values) != 1 {
+		return "", fmt.Errorf("G-code CONFIG_BLOCK contains %d %s assignments, want exactly one", len(values), key)
+	}
+	return values[0], nil
+}
+
 func configText(raw json.RawMessage) string {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {

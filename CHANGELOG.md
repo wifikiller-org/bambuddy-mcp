@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.29.0
+
+[Release notes and acceptance](docs/releases/release-0.29.0.md).
+
+- Add read-only `validate_sequential_print` to compare requested, project,
+  plate, G-code and object-marker ordering evidence. Explicit slicer collision
+  warnings are surfaced; absent warnings and successful slicing remain
+  `unknown` for collision safety. Sequential arrange/write guards are unchanged.
+- Add `recover_slice_journal` with a hash-bound preview, exact job/source/result
+  checks, identity protection for reused job IDs, verified backups, atomic
+  readback and explicit confirmation. Blocked slice errors now include
+  structured recovery guidance.
+- No automatic recovery, printer actions, production journal changes or
+  configuration migration.
+
 ## 0.28.0
 
 [Release notes and acceptance](docs/releases/release-0.28.0.md).

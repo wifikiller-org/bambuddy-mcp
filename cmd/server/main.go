@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/wifikiller-org/bambuddy-mcp/internal/limits"
 	"log"
 	"net/http"
 	"net/url"
@@ -16,6 +16,7 @@ import (
 	"github.com/wifikiller-org/bambuddy-mcp/internal/analysis"
 	"github.com/wifikiller-org/bambuddy-mcp/internal/bambuddy"
 	"github.com/wifikiller-org/bambuddy-mcp/internal/camera"
+	"github.com/wifikiller-org/bambuddy-mcp/internal/limits"
 )
 
 type ID struct {
@@ -251,6 +252,12 @@ func newMCPServerWithCameras(c *bambuddy.Client, gate *sliceGate, cameras []came
 		if job, ok := v.(map[string]any); e == nil && ok && len(plan.Warnings) > 0 {
 			job["warnings"] = plan.Warnings
 		}
+		var blocked *sliceBlockedError
+		if errors.As(e, &blocked) {
+			return structuredToolResult(&mcp.CallToolResult{
+				IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: blocked.Error()}},
+			}, map[string]any{"error": blocked})
+		}
 		return nil, Output{v}, e
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "get_slice_status", Description: "Poll a slice job by exact job ID. With folder_id supplied at submission, verify and if necessary move only the completed result to that folder. Technical completion, archive validation and filament totals have separate evidence. Sequential slices report per-plate OBJECT_ID marker-block order when identities are unambiguous; markers do not prove actual extrusion or collision clearance."}, func(ctx context.Context, _ *mcp.CallToolRequest, in ID) (*mcp.CallToolResult, Output, error) {
@@ -260,6 +267,8 @@ func newMCPServerWithCameras(c *bambuddy.Client, gate *sliceGate, cameras []came
 		v, e := gate.status(ctx, c, in.ID)
 		return nil, Output{v}, e
 	})
+	registerSliceJournalRecovery(s, c, gate)
+	registerSequentialValidation(s, c)
 	mcp.AddTool(s, &mcp.Tool{Name: "get_slice_report", Description: "Extract per-plate estimates, filament, recorded warnings and G-code path evidence from a sliced library file. Reports first model extrusion height and explicit raft evidence; Support labels alone cannot distinguish raft."}, func(ctx context.Context, _ *mcp.CallToolRequest, in ID) (*mcp.CallToolResult, analysis.Report, error) {
 		b, e := c.Download(ctx, in.ID)
 		if e != nil {

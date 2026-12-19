@@ -110,11 +110,21 @@ before exclusions, tower and allowances. BamBuddy's
 geometry comes from the printer settings embedded in the project. These are
 also the settings that embedded-settings slicing uses.
 
+## Sequential printing and auto-arrange
+
 For sequential ("by object") printing, `preview_auto_arrange` returns only an
 XY candidate with `writable: false`; it does not calculate sequential clearance
 or determine object order. Toolhead, rod, gantry, support and toolpath collisions
 remain unknown. `patch_auto_arrange` and instance duplication refuse sequential
 plans. Plate-level print sequence overrides take precedence.
+
+`validate_sequential_print` is a read-only audit of an exact unsliced source
+and sliced result. It reports requested, embedded, per-plate override, G-code
+and `OBJECT_ID` marker evidence separately, along with recorded slicer
+warnings. An explicit collision warning is reported as `collision_detected`;
+otherwise native collision and geometric clearance remain `unknown` for
+by-object printing. Successful slicing or no warning is never clearance
+evidence. The validator does not change the arrangement write guard.
 
 ## `preview_instance_duplication`
 

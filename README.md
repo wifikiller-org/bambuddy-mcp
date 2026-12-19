@@ -15,7 +15,11 @@ native projects, inventory and filament profiles.
   evidence and G-code path analysis. See [raft workflows](docs/3mf-workflows.md#raft-and-support).
 - Configure typed process overrides including `print_sequence` (`by layer`
   or `by object`). Sequential auto-arrange offers an XY-only, non-writable
-  preview; toolhead and gantry collision safety remains unverified.
+  preview; toolhead and gantry collision safety remains unverified. Use
+  `validate_sequential_print` to compare source/result, plate and G-code
+  sequence evidence without treating missing warnings as proof of clearance.
+- Recover a blocked slice journal through a hash-bound, read-only preview and
+  explicitly confirmed recovery; see [slice journal recovery](docs/slice-journal-recovery.md).
 - Set tree parameters, automatic or explicit support filament positions and
   targeted object overrides in verified project copies. Inspect shadowing,
   recorded setting provenance and actual Support/Interface/Brim feature tools;

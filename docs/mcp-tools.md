@@ -1,6 +1,6 @@
 # MCP tools
 
-Version 0.27.3 registers 144 tools. `get_server_info` reports the exact
+Version 0.29.0 registers 146 tools. `get_server_info` reports the exact
 runtime list and count, local-preset read evidence and configured write mode.
 It does not log in or attempt writes; write permissions remain `unverified`.
 
@@ -35,6 +35,7 @@ unchanged. See [camera client examples, evidence and limits](cameras.md#tools-an
 - `get_server_info`
 - `get_slice_report`
 - `get_slice_status`
+- `recover_slice_journal`
 - `get_spool`
 - `import_3mf`
 - `inspect_3mf`
@@ -83,6 +84,7 @@ unchanged. See [camera client examples, evidence and limits](cameras.md#tools-an
 - `validate_ams_mapping`
 - `validate_filament_profile_import`
 - `validate_slice_filament_profiles`
+- `validate_sequential_print`
 - `validate_project_geometry`
 - `verify_filament_profile_import`
 
@@ -267,6 +269,24 @@ Interleaved blocks are reported as a failure; missing or ambiguous evidence is
 unknown. Markers do not verify arbitrary custom G-code, extrusion or clearance.
 Sequential auto-arrange previews are XY-only and non-writable; no toolhead,
 rod or gantry collision-safe layout is automatically approved.
+
+`validate_sequential_print` takes exact `source_id` and `result_id` library
+file IDs and an optional `requested_sequence`. It separately reports source
+and result project sequence, plate overrides, per-plate G-code configuration,
+marker-block ordering, object overrides, native collision warnings and
+geometric clearance. A specific slicer collision warning is
+`collision_detected`; missing native collision evidence and all unperformed
+geometric checks remain `unknown`. A `verified` sequence means only that the
+requested sequence agrees with available project and G-code evidence; it does
+not mean collision-free. See [sequential validation limits](plate-arrangement.md#sequential-printing-and-auto-arrange).
+
+`recover_slice_journal` defaults to a read-only inspection. To mutate the
+journal, pass `confirm: true` and the exact `expected_journal_sha256` from the
+preview. It refuses uncertain submissions, active or identity-mismatched
+jobs, possible result files and started file moves. Corrupt journals can only
+be restored from a valid previewed backup using its exact
+`restore_backup_sha256`. Details and examples are in
+[slice journal recovery](slice-journal-recovery.md).
 
 The earlier raft-specific object allowlist adds `raft_layers`,
 `support_remove_small_overhang`, `support_expansion`,
