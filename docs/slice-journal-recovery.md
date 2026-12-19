@@ -25,8 +25,15 @@ that:
 - The exact job endpoint returns HTTP 404. Any network, authentication,
   authorization or server error is inconclusive.
 - The source file is still readable and its identity can be checked.
-- No possible slice result is found in the source folder.
+- No possible slice result is found in any visible library folder. Because
+  BamBuddy file listings omit slice provenance, every listed file is read back
+  by exact ID; any failed readback blocks recovery. Results from the same
+  source created before the journaled job are reported but not attributed to
+  it. An absent journal is normal before the first slice and needs no recovery.
 - No uncertain submission or possibly-started placement is recorded.
+
+Previews list at most 20 backups, choosing the newest recovery backups by
+modification time and always reserving one slot for the rolling `.bak`.
 
 The preview still labels a 404 as `not_found_or_not_visible`; it cannot
 prove that BamBuddy has no hidden or expired record. Human review is required.

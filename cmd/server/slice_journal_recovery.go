@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/wifikiller-org/bambuddy-mcp/internal/bambuddy"
@@ -111,7 +112,7 @@ func (g *sliceGate) recoverJournal(ctx context.Context, c *bambuddy.Client, in S
 	state, stateErr := decodeSliceState(raw)
 	if !exists {
 		out.JournalState = "absent"
-		state = sliceState{}
+		state, stateErr = sliceState{}, nil
 	} else if stateErr != nil {
 		out.JournalState = "corrupt"
 		out.RecommendedActions = append(out.RecommendedActions, "Do not submit a slice. Restore a verified backup by its previewed SHA-256; a corrupt journal cannot safely establish whether a job is active.")
@@ -123,7 +124,9 @@ func (g *sliceGate) recoverJournal(ctx context.Context, c *bambuddy.Client, in S
 	if stateErr == nil {
 		out.ActiveJobID, out.JobCreatedAt, out.UncertainSubmission = state.Active, state.JobCreatedAt, boolPointer(state.Uncertain)
 		if state.Active == 0 && !state.Uncertain {
-			out.JournalState = "clear"
+			if exists {
+				out.JournalState = "clear"
+			}
 		} else if state.Uncertain {
 			out.JournalState = "uncertain_submission"
 		} else if state.Placement != nil {
@@ -310,8 +313,7 @@ func (g *sliceGate) inspectJournalJob(ctx context.Context, c *bambuddy.Client, o
 		out.SourceFileStatus = "source_identity_unavailable"
 		return fmt.Errorf("the journal does not contain a verified source file ID")
 	}
-	source, sourceErr := readLibraryFile(ctx, c, sourceID)
-	if sourceErr != nil {
+	if _, sourceErr := readLibraryFile(ctx, c, sourceID); sourceErr != nil {
 		out.SourceFileStatus = "unavailable"
 		return fmt.Errorf("the source file could not be read to confirm BamBuddy availability (%v)", sourceErr)
 	}
@@ -319,18 +321,9 @@ func (g *sliceGate) inspectJournalJob(ctx context.Context, c *bambuddy.Client, o
 	reachable := true
 	out.BamBuddyReachable = &reachable
 
-	folder := new(int)
-	if state.Placement != nil && state.Placement.SourceFolder != nil {
-		*folder = *state.Placement.SourceFolder
-	} else if !sameFolder(source.Folder, nil) {
-		if err := json.Unmarshal(source.Folder, folder); err != nil || *folder < 1 {
-			out.ResultFilesStatus = "source_folder_unverified"
-			return fmt.Errorf("source folder identity could not be verified")
-		}
-	} else {
-		folder = nil
-	}
-	rawFiles, filesErr := allLibraryFiles(ctx, c, FolderFilter{FolderID: folder})
+	// Results may have been moved, and list responses omit slice provenance, so every
+	// visible file is read back by exact ID.
+	rawFiles, filesErr := allLibraryFiles(ctx, c, FolderFilter{})
 	if filesErr != nil {
 		out.ResultFilesStatus = "unavailable"
 		return fmt.Errorf("possible result files could not be enumerated (%v)", filesErr)
@@ -340,33 +333,69 @@ func (g *sliceGate) inspectJournalJob(ctx context.Context, c *bambuddy.Client, o
 		out.ResultFilesStatus = "invalid_response"
 		return fmt.Errorf("BamBuddy returned an invalid library file listing")
 	}
+	jobCreated, jobCreatedErr := time.Parse(time.RFC3339Nano, state.JobCreatedAt)
+	historical := 0
 	for _, rawFile := range files {
 		entry, ok := rawFile.(map[string]any)
-		if !ok {
+		id, idOK := entry["id"].(float64)
+		if !ok || !idOK || id < 1 || id != float64(int(id)) {
 			out.ResultFilesStatus = "invalid_response"
 			return fmt.Errorf("BamBuddy returned an invalid library file entry")
 		}
-		metadata, _ := entry["metadata"].(map[string]any)
-		if metadata["sliced_from_library_file_id"] != float64(sourceID) {
+		if int(id) == sourceID {
+			continue
+		}
+		detail, err := readRecoveryCandidateFile(ctx, c, int(id))
+		if err != nil {
+			out.ResultFilesStatus = "provenance_unavailable"
+			return fmt.Errorf("library file %d could not be read back to check slice provenance (%v)", int(id), err)
+		}
+		if detail.Metadata == nil || detail.Metadata.SliceSource != sourceID {
+			continue
+		}
+		if created, err := time.Parse(time.RFC3339Nano, detail.CreatedAt); jobCreatedErr == nil && err == nil && created.Before(jobCreated) {
+			historical++
 			continue
 		}
 		out.ResultFiles = append(out.ResultFiles, map[string]any{
-			"id": entry["id"], "filename": entry["filename"], "folder_id": entry["folder_id"],
+			"id": detail.ID, "filename": detail.Filename, "folder_id": detail.Folder, "created_at": detail.CreatedAt,
 			"source_id": sourceID, "job_id": state.Active, "job_identity_verified": false,
 		})
 	}
+	if historical > 0 {
+		out.RecommendedActions = append(out.RecommendedActions, fmt.Sprintf("%d older result file(s) from the same source predate this job and were not attributed to it.", historical))
+	}
 	if len(out.ResultFiles) == 0 {
-		out.ResultFilesStatus = "none_found_in_source_folder"
+		out.ResultFilesStatus = "none_found_in_visible_library"
 	} else {
 		out.ResultFilesStatus = "found"
 	}
 	return nil
 }
 
+type recoveryCandidateFile struct {
+	ID        int             `json:"id"`
+	Filename  string          `json:"filename"`
+	Folder    json.RawMessage `json:"folder_id"`
+	CreatedAt string          `json:"created_at"`
+	Metadata  *struct {
+		SliceSource int `json:"sliced_from_library_file_id"`
+	} `json:"metadata"`
+}
+
+func readRecoveryCandidateFile(ctx context.Context, c *bambuddy.Client, id int) (recoveryCandidateFile, error) {
+	var f recoveryCandidateFile
+	err := c.DecodeJSON(ctx, http.MethodGet, fmt.Sprintf("/library/files/%d", id), nil, &f)
+	if err == nil && (f.ID != id || f.Filename == "" || len(f.Folder) == 0) {
+		err = fmt.Errorf("invalid readback for library file %d", id)
+	}
+	return f, err
+}
+
 func (g *sliceGate) canClearJournal(state sliceState, out sliceJournalRecoveryPreview) bool {
 	if state.Active < 1 || state.Uncertain || state.Validation == nil || state.Validation.Source < 1 ||
 		state.JobCreatedAt == "" || out.JobStatus != "not_found_or_not_visible" || out.JobIdentity != "unknown" ||
-		out.SourceFileStatus != "verified" || out.ResultFilesStatus != "none_found_in_source_folder" || len(out.ResultFiles) != 0 {
+		out.SourceFileStatus != "verified" || out.ResultFilesStatus != "none_found_in_visible_library" || len(out.ResultFiles) != 0 {
 		return false
 	}
 	if state.Placement != nil && state.Placement.Started {
@@ -396,23 +425,41 @@ func listSliceJournalBackups(path string) ([]sliceJournalBackup, error) {
 		return nil, err
 	}
 	base := filepath.Base(path)
-	var names []string
+	type candidate struct {
+		name    string
+		modTime time.Time
+	}
+	var candidates []candidate
 	var rollingBackup string
 	for _, entry := range entries {
 		name := entry.Name()
 		if name == base+".bak" {
 			rollingBackup = filepath.Join(filepath.Dir(path), name)
 		} else if strings.HasPrefix(name, base+".recovery-") && strings.HasSuffix(name, ".bak") {
-			names = append(names, filepath.Join(filepath.Dir(path), name))
+			item := candidate{name: filepath.Join(filepath.Dir(path), name)}
+			if info, err := entry.Info(); err == nil {
+				item.modTime = info.ModTime()
+			}
+			candidates = append(candidates, item)
 		}
 	}
-	sort.Strings(names)
+	// Recovery backup names carry random suffixes, so recency comes from the file timestamp.
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if !candidates[i].modTime.Equal(candidates[j].modTime) {
+			return candidates[i].modTime.After(candidates[j].modTime)
+		}
+		return candidates[i].name > candidates[j].name
+	})
 	limit := 20
 	if rollingBackup != "" {
 		limit--
 	}
-	if len(names) > limit {
-		names = names[len(names)-limit:]
+	if len(candidates) > limit {
+		candidates = candidates[:limit]
+	}
+	names := make([]string, 0, len(candidates)+1)
+	for _, item := range candidates {
+		names = append(names, item.name)
 	}
 	if rollingBackup != "" {
 		names = append(names, rollingBackup)

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/wifikiller-org/bambuddy-mcp/internal/bambuddy"
 )
@@ -40,6 +41,68 @@ func orphanedJournal(t *testing.T, path string, placement *placementState) (*sli
 	return gate, raw
 }
 
+type recoveryLibraryFile struct {
+	ID          int
+	Folder      int
+	CreatedAt   string
+	SliceSource int
+}
+
+// serveRecoveryLibrary mirrors BamBuddy: listings omit metadata, exact-ID details include it.
+func serveRecoveryLibrary(w http.ResponseWriter, r *http.Request, files []recoveryLibraryFile, failing map[int]bool) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	switch {
+	case r.URL.Path == "/api/v1/library/folders":
+		fmt.Fprint(w, `[{"id":74,"children":[]},{"id":80,"children":[]}]`)
+		return true
+	case r.URL.Path == "/api/v1/library/files":
+		folder := r.URL.Query().Get("folder_id")
+		rows := []string{}
+		for _, f := range files {
+			if folder == fmt.Sprint(f.Folder) {
+				rows = append(rows, fmt.Sprintf(`{"id":%d,"filename":"file-%d.3mf","folder_id":%d,"file_size":1}`, f.ID, f.ID, f.Folder))
+			}
+		}
+		fmt.Fprintf(w, "[%s]", strings.Join(rows, ","))
+		return true
+	}
+	for _, f := range files {
+		if r.URL.Path != fmt.Sprintf("/api/v1/library/files/%d", f.ID) {
+			continue
+		}
+		if failing[f.ID] {
+			http.Error(w, "unavailable", http.StatusInternalServerError)
+			return true
+		}
+		metadata := "null"
+		if f.SliceSource > 0 {
+			metadata = fmt.Sprintf(`{"sliced_from_library_file_id":%d}`, f.SliceSource)
+		}
+		fmt.Fprintf(w, `{"id":%d,"filename":"file-%d.3mf","folder_id":%d,"created_at":%q,"metadata":%s}`, f.ID, f.ID, f.Folder, f.CreatedAt, metadata)
+		return true
+	}
+	return false
+}
+
+func TestRecoverSliceJournalTreatsAbsentJournalAsClear(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "slice-jobs.json")
+	gate, err := loadSliceGate(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := bambuddy.New("http://127.0.0.1:1", "test")
+	preview, err := gate.recoverJournal(context.Background(), client, SliceJournalRecoveryInput{})
+	if err != nil || preview.JournalState != "absent" || preview.ManualConfirmationRequired || preview.RecoveryAvailable {
+		t.Fatalf("absent journal was not treated as normal: %+v, %v", preview, err)
+	}
+	_, err = gate.recoverJournal(context.Background(), client, SliceJournalRecoveryInput{Confirm: true, ExpectedJournalSHA256: preview.JournalSHA256})
+	if err == nil || !strings.Contains(err.Error(), "slice_journal_not_recoverable") || strings.Contains(err.Error(), "corrupt") {
+		t.Fatalf("absent journal confirmation = %v, want not_recoverable", err)
+	}
+}
+
 func TestRecoverOrphanedSliceJournalRequiresHashAndPreservesPriorPlacement(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "slice-jobs.json")
 	gate, original := orphanedJournal(t, path, &placementState{Source: 323, SourceFolder: intPtr(74), Target: 74, Filename: "new.gcode.3mf"})
@@ -48,10 +111,11 @@ func TestRecoverOrphanedSliceJournalRequiresHashAndPreservesPriorPlacement(t *te
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/slice-jobs/5":
 			http.NotFound(w, r)
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/library/files/323":
-			fmt.Fprint(w, `{"id":323,"filename":"source.3mf","folder_id":74}`)
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/library/files":
-			fmt.Fprint(w, `[]`)
+		case serveRecoveryLibrary(w, r, []recoveryLibraryFile{
+			{ID: 323, Folder: 74, CreatedAt: "2026-11-01T10:00:00Z"},
+			{ID: 331, Folder: 74, CreatedAt: "2026-11-29T15:00:00Z", SliceSource: 323},
+			{ID: 340, Folder: 80, CreatedAt: "2026-11-30T10:00:00Z", SliceSource: 99},
+		}, nil):
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/library/files/323/slice":
 			submissions.Add(1)
 			fmt.Fprint(w, `{"job_id":1}`)
@@ -67,7 +131,7 @@ func TestRecoverOrphanedSliceJournalRequiresHashAndPreservesPriorPlacement(t *te
 
 	preview, err := gate.recoverJournal(context.Background(), client, SliceJournalRecoveryInput{})
 	if err != nil || !preview.RecoveryAvailable || preview.JobStatus != "not_found_or_not_visible" ||
-		preview.ResultFilesStatus != "none_found_in_source_folder" || preview.JournalSHA256 != sliceJournalSHA256(original) ||
+		preview.ResultFilesStatus != "none_found_in_visible_library" || preview.JournalSHA256 != sliceJournalSHA256(original) ||
 		preview.UncertainSubmission == nil || *preview.UncertainSubmission {
 		t.Fatalf("unexpected recovery preview: %+v, %v", preview, err)
 	}
@@ -156,6 +220,7 @@ func TestRecoverSliceJournalFailsClosedForUnsafeEvidence(t *testing.T) {
 		response     string
 		placement    *placementState
 		resultFiles  bool
+		detailError  bool
 		networkError bool
 		wantStatus   string
 		wantIdentity string
@@ -169,10 +234,20 @@ func TestRecoverSliceJournalFailsClosedForUnsafeEvidence(t *testing.T) {
 		{name: "network error", networkError: true, wantStatus: "unavailable"},
 		{name: "started file move", status: http.StatusNotFound, placement: &placementState{Source: 323, SourceFolder: intPtr(74), Target: 75, Started: true}, wantStatus: "not_found_or_not_visible"},
 		{name: "result file exists", status: http.StatusNotFound, resultFiles: true, wantStatus: "not_found_or_not_visible"},
+		{name: "result provenance readback fails", status: http.StatusNotFound, resultFiles: true, detailError: true, wantStatus: "not_found_or_not_visible"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "slice-jobs.json")
 			gate, _ := orphanedJournal(t, path, tc.placement)
+			files := []recoveryLibraryFile{{ID: 323, Folder: 74, CreatedAt: "2026-11-01T10:00:00Z"}}
+			if tc.resultFiles {
+				// The result was moved away from the source folder after slicing.
+				files = append(files, recoveryLibraryFile{ID: 334, Folder: 80, CreatedAt: "2026-11-29T16:25:00Z", SliceSource: 323})
+			}
+			failing := map[int]bool{}
+			if tc.detailError {
+				failing[334] = true
+			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/slice-jobs/5":
@@ -188,14 +263,7 @@ func TestRecoverSliceJournalFailsClosedForUnsafeEvidence(t *testing.T) {
 					} else {
 						fmt.Fprint(w, tc.response)
 					}
-				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/library/files/323":
-					fmt.Fprint(w, `{"id":323,"filename":"source.3mf","folder_id":74}`)
-				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/library/files":
-					if tc.resultFiles {
-						fmt.Fprint(w, `[{"id":334,"filename":"result.gcode.3mf","folder_id":74,"metadata":{"sliced_from_library_file_id":323}}]`)
-					} else {
-						fmt.Fprint(w, `[]`)
-					}
+				case serveRecoveryLibrary(w, r, files, failing):
 				default:
 					t.Errorf("unexpected request %s %s", r.Method, r.URL)
 					http.NotFound(w, r)
@@ -206,7 +274,11 @@ func TestRecoverSliceJournalFailsClosedForUnsafeEvidence(t *testing.T) {
 			if err != nil || preview.JobStatus != tc.wantStatus || tc.wantIdentity != "" && preview.JobIdentity != tc.wantIdentity || preview.RecoveryAvailable {
 				t.Fatalf("unsafe state became recoverable: %+v, %v", preview, err)
 			}
-			if tc.resultFiles && (preview.ResultFilesStatus != "found" || len(preview.ResultFiles) != 1) {
+			if tc.detailError {
+				if preview.ResultFilesStatus != "provenance_unavailable" {
+					t.Fatalf("failed provenance readback was not reported: %+v", preview)
+				}
+			} else if tc.resultFiles && (preview.ResultFilesStatus != "found" || len(preview.ResultFiles) != 1 || preview.ResultFiles[0]["folder_id"] == nil) {
 				t.Fatalf("result file not reported: %+v", preview)
 			}
 			if tc.placement != nil && tc.placement.Started && preview.RecoveryAvailable {
@@ -380,6 +452,34 @@ func TestBackupListingAlwaysRetainsRollingBackup(t *testing.T) {
 	}
 	if !foundRolling || recoveryCount != 19 {
 		t.Fatalf("rolling backup not reserved: found=%t recovery_count=%d", foundRolling, recoveryCount)
+	}
+}
+
+func TestBackupListingSelectsNewestByModificationTime(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "slice-jobs.json")
+	raw := []byte(`{"active_job_id":0}`)
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for i := range 25 {
+		// Random-looking suffixes: lexical order is the reverse of creation order.
+		name := filepath.Join(dir, fmt.Sprintf("slice-jobs.json.recovery-%02d.bak", 99-i))
+		if err := os.WriteFile(name, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(name, base.Add(time.Duration(i)*time.Minute), base.Add(time.Duration(i)*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	backups, err := listSliceJournalBackups(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, backup := range backups {
+		names[backup.Name] = true
+	}
+	if len(backups) != 20 || !names["slice-jobs.json.recovery-75.bak"] || names["slice-jobs.json.recovery-99.bak"] {
+		t.Fatalf("newest backups were not selected: %v", names)
 	}
 }
 
