@@ -11,8 +11,16 @@ The MCP process reads these environment variables at startup. Invalid values sto
 | MCP_3MF_MODELS_TOTAL_BYTES | 256 MiB | 768 MiB |
 | MCP_3MF_EXPANDED_VERTICES | 4,000,000 | 12,000,000 |
 | MCP_3MF_EXPANDED_TRIANGLES | 8,000,000 | 24,000,000 |
+| MCP_GEOMETRY_MAX_FACES | 300,000 | 2,000,000 |
 
 Use decimal byte values in the environment. The ZIP entry-count ceiling is 4,096. Metadata replacement remains limited to 8 MiB. Other transport-specific limits apply as described below. BamBuddy JSON responses use a separate 4 MiB limit. The preview response contains only the settings deltas, source identity and warnings. Full inspector output remains available through the existing tools.
+
+`MCP_GEOMETRY_MAX_FACES` bounds the additional edge/topology workspace used by
+`inspect_geometry`. When an expanded instance is above this limit, the
+established dimensions and section sampling remain available while topology
+and mass properties are explicitly skipped for that instance. Raising the
+limit increases transient memory use; it does not raise the independent
+expanded vertex/triangle or archive limits.
 
 Compose/Portainer stack variables are not automatically container environment
 variables. Add `MCP_3MF_ENTRY_BYTES: ${MCP_3MF_ENTRY_BYTES:-134217728}` under
