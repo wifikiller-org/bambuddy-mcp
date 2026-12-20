@@ -112,6 +112,27 @@ func TestInspectReportsOpenAndDisconnectedMeshes(t *testing.T) {
 	}
 }
 
+func TestInspectDistantDisconnectedShellsUsesLocalReferences(t *testing.T) {
+	first := mustMesh(t, func() (Mesh, error) { return Box(Vec3{X: 2, Y: 3, Z: 4}, Vec3{}) })
+	second := mustMesh(t, func() (Mesh, error) {
+		return Box(Vec3{X: 2, Y: 3, Z: 4}, Vec3{X: 1e9, Y: 1e9, Z: 1e9})
+	})
+	offset := uint32(len(first.Vertices))
+	first.Vertices = append(first.Vertices, second.Vertices...)
+	for _, face := range second.Faces {
+		first.Faces = append(first.Faces, Face{face[0] + offset, face[1] + offset, face[2] + offset})
+	}
+	inspection, err := Inspect(context.Background(), first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspection.SurfaceComponents != 2 || inspection.VolumeMM3 == nil ||
+		math.Abs(*inspection.VolumeMM3-48) > 1e-9 ||
+		inspection.SignedVolumeMM3 <= 0 {
+		t.Fatalf("distant disconnected shells produced incorrect mass properties: %+v", inspection)
+	}
+}
+
 func TestInspectWithholdsVolumeForMixedShellOrientation(t *testing.T) {
 	mesh := mustMesh(t, func() (Mesh, error) { return Box(Vec3{X: 2, Y: 2, Z: 2}, Vec3{}) })
 	reversed := mustMesh(t, func() (Mesh, error) { return Box(Vec3{X: 1, Y: 1, Z: 1}, Vec3{X: 4}) })

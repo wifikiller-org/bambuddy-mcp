@@ -121,6 +121,8 @@ func Inspect(ctx context.Context, m Mesh) (Inspection, error) {
 	edges := make([]edgeUse, 0, len(m.Faces)*3)
 	componentVolume := make([]float64, len(m.Faces))
 	componentCentroidNumerator := make([]Vec3, len(m.Faces))
+	componentReference := make([]Vec3, len(m.Faces))
+	componentReferenceSet := make([]bool, len(m.Faces))
 	areaCentroidOffset := Vec3{}
 	usedVertices := make([]bool, len(m.Vertices))
 	reference := m.Vertices[0]
@@ -143,18 +145,11 @@ func Inspect(ctx context.Context, m Mesh) (Inspection, error) {
 
 		aOffset, bOffset, cOffset := subtract(a, reference), subtract(b, reference), subtract(c, reference)
 		areaCentroidOffset = add(areaCentroidOffset, scale(add(add(aOffset, bOffset), cOffset), area/3))
-		signedVolume := dot(aOffset, crossProduct(bOffset, cOffset)) / 6
-		if !finite(area) || !finite(signedVolume) {
-			return Inspection{}, fmt.Errorf("face %d exceeds numeric range during measurement", i)
+		if !finite(area) {
+			return Inspection{}, fmt.Errorf("face %d exceeds numeric range during area measurement", i)
 		}
-		root := uint32(i)
-		componentVolume[root] += signedVolume
-		componentCentroidNumerator[root] = add(componentCentroidNumerator[root], scale(add(add(aOffset, bOffset), cOffset), signedVolume/4))
-		out.SignedVolumeMM3 += signedVolume
-		if !finite(out.SurfaceAreaMM2) || !finite(out.SignedVolumeMM3) ||
-			!finite(areaCentroidOffset.X) || !finite(areaCentroidOffset.Y) || !finite(areaCentroidOffset.Z) ||
-			!finite(componentVolume[root]) || !finite(componentCentroidNumerator[root].X) ||
-			!finite(componentCentroidNumerator[root].Y) || !finite(componentCentroidNumerator[root].Z) {
+		if !finite(out.SurfaceAreaMM2) ||
+			!finite(areaCentroidOffset.X) || !finite(areaCentroidOffset.Y) || !finite(areaCentroidOffset.Z) {
 			return Inspection{}, errors.New("mesh measurements exceed numeric range")
 		}
 
@@ -227,13 +222,39 @@ func Inspect(ctx context.Context, m Mesh) (Inspection, error) {
 		root := find(parent, uint32(i))
 		if root == uint32(i) {
 			componentCount++
-		} else {
-			componentVolume[root] += componentVolume[i]
-			componentCentroidNumerator[root] = add(componentCentroidNumerator[root], componentCentroidNumerator[i])
-			if !finite(componentVolume[root]) || !finite(componentCentroidNumerator[root].X) ||
-				!finite(componentCentroidNumerator[root].Y) || !finite(componentCentroidNumerator[root].Z) {
-				return Inspection{}, errors.New("mesh component measurements exceed numeric range")
+			if !componentReferenceSet[root] {
+				componentReference[root] = m.Vertices[m.Faces[i][0]]
+				componentReferenceSet[root] = true
 			}
+		}
+	}
+	for i, f := range m.Faces {
+		if i&4095 == 0 {
+			if err := ctx.Err(); err != nil {
+				return Inspection{}, err
+			}
+		}
+		root := find(parent, uint32(i))
+		ref := componentReference[root]
+		a := subtract(m.Vertices[f[0]], ref)
+		b := subtract(m.Vertices[f[1]], ref)
+		c := subtract(m.Vertices[f[2]], ref)
+		signedVolume := dot(a, crossProduct(b, c)) / 6
+		if !finite(signedVolume) {
+			return Inspection{}, fmt.Errorf("face %d exceeds numeric range during volume measurement", i)
+		}
+		componentVolume[root] += signedVolume
+		componentCentroidNumerator[root] = add(
+			componentCentroidNumerator[root],
+			scale(add(add(a, b), c), signedVolume/4),
+		)
+		out.SignedVolumeMM3 += signedVolume
+		if !finite(out.SignedVolumeMM3) ||
+			!finite(componentVolume[root]) ||
+			!finite(componentCentroidNumerator[root].X) ||
+			!finite(componentCentroidNumerator[root].Y) ||
+			!finite(componentCentroidNumerator[root].Z) {
+			return Inspection{}, errors.New("mesh component measurements exceed numeric range")
 		}
 	}
 	out.SurfaceComponents = componentCount
@@ -283,13 +304,19 @@ func Inspect(ctx context.Context, m Mesh) (Inspection, error) {
 			volume := math.Abs(out.SignedVolumeMM3)
 			out.VolumeMM3 = &volume
 			out.VolumeStatus = "computed_from_closed_oriented_mesh"
-			var centroid Vec3
+			var centroidNumerator Vec3
 			for i := range parent {
 				if find(parent, uint32(i)) == uint32(i) {
-					centroid = add(centroid, componentCentroidNumerator[i])
+					centroidNumerator = add(
+						centroidNumerator,
+						add(
+							scale(componentReference[i], componentVolume[i]),
+							componentCentroidNumerator[i],
+						),
+					)
 				}
 			}
-			centroid = add(reference, scale(centroid, 1/out.SignedVolumeMM3))
+			centroid := scale(centroidNumerator, 1/out.SignedVolumeMM3)
 			if !finite(centroid.X) || !finite(centroid.Y) || !finite(centroid.Z) {
 				return Inspection{}, errors.New("mesh centroid exceeds numeric range")
 			}
