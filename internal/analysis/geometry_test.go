@@ -100,7 +100,7 @@ func TestGeometryCorrectsReflectedInstanceFaceWinding(t *testing.T) {
 		mesh := object["mesh_inspection"].(map[string]any)
 		metrics := mesh["metrics"].(geometry.Inspection)
 		if mesh["status"] != "computed" || metrics.VolumeStatus != "computed_from_closed_oriented_mesh" ||
-			metrics.VolumeMM3 == nil {
+			metrics.VolumeMM3 == nil || metrics.SignedVolumeMM3 <= 0 {
 			t.Fatalf("reflected instance winding was not corrected: %#v", mesh)
 		}
 		return
