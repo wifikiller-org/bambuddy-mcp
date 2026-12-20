@@ -52,27 +52,41 @@ or build records, and export the **resolved** profile directory containing
 `BBL.json`, `BBL/` and, when present, `OrcaFilamentLibrary.json` and
 `OrcaFilamentLibrary/`. First identify the container configured as the active
 slicer in BamBuddy, not merely a container that happens to be running. For
-example, on the host running Podman:
+example, on the Docker host:
 
 ```sh
+set -eu
 SLICER_CONTAINER='<active BamBuddy slicer container>'
-podman inspect --format '{{.Image}} {{.ImageName}}' "$SLICER_CONTAINER"
-PROFILE_DIR="$(podman exec "$SLICER_CONTAINER" printenv BUNDLED_PROFILES_PATH)"
-# Verify PROFILE_DIR is the active vendor directory, then resolve its parent.
-PROFILE_PATH="$(podman exec "$SLICER_CONTAINER" readlink -f "$PROFILE_DIR/..")"
+EXPORT_DIR='/path/to/new/profile-export'
+SLICER_VERSION='<version verified from image release or build records>'
+IMAGE_ID="$(docker inspect --format '{{.Image}}' "$SLICER_CONTAINER")"
+docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "$IMAGE_ID"
+PROFILE_DIR="$(docker exec "$SLICER_CONTAINER" printenv BUNDLED_PROFILES_PATH)"
+test -n "$PROFILE_DIR" && test "$PROFILE_DIR" != /
+PROFILE_VENDOR="$(docker exec "$SLICER_CONTAINER" readlink -f "$PROFILE_DIR")"
+PROFILE_PATH="$(docker exec "$SLICER_CONTAINER" readlink -f "$PROFILE_DIR/..")"
+test -n "$PROFILE_PATH" && test "$PROFILE_PATH" != /
+test "$PROFILE_VENDOR" = "$PROFILE_PATH/BBL"
+docker exec "$SLICER_CONTAINER" test -f "$PROFILE_PATH/BBL.json"
+docker exec "$SLICER_CONTAINER" test -d "$PROFILE_PATH/BBL"
+docker exec "$SLICER_CONTAINER" sh -c 'test ! -e "$1/OrcaFilamentLibrary.json" || test -d "$1/OrcaFilamentLibrary"' sh "$PROFILE_PATH"
 printf 'Resolved profile root: %s\n' "$PROFILE_PATH"
-mkdir -p "$EXPORT_DIR"
-podman cp --archive=false "$SLICER_CONTAINER:$PROFILE_PATH/." "$EXPORT_DIR/"
+mkdir "$EXPORT_DIR" # must not already exist
+docker cp "$SLICER_CONTAINER:$PROFILE_PATH/." "$EXPORT_DIR/"
+printf 'Record image ID %s, repository digest(s) above, slicer version %s and bundle digest below.\n' "$IMAGE_ID" "$SLICER_VERSION"
 ```
 
 Inspect the export for completeness and symlinks; the provider rejects
-symlinks. Use an immutable, access-controlled directory readable by UID/GID
+symlinks. Never reuse an export directory across image versions. Use an immutable, access-controlled directory readable by UID/GID
 65532. Calculate its local digest with the candidate MCP image:
 
 ```sh
-podman run --rm -v "$EXPORT_DIR:/profiles:ro" "$MCP_IMAGE" \
+docker run --rm -v "$EXPORT_DIR:/profiles:ro" "$MCP_IMAGE" \
   --profile-bundle-digest /profiles BBL "$SLICER_VERSION" "$PROVENANCE"
 ```
+
+On Podman hosts replace `docker` with `podman`; use
+`podman cp --archive=false` if ownership preservation is undesirable.
 
 The reported `bundle_sha256` covers every regular file in the export, including
 its relative path, with deterministic length framing. Record it independently

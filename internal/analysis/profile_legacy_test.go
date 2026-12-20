@@ -26,6 +26,7 @@ func TestOrcaLegacyNormalizationIsScopedAndPreservesInheritance(t *testing.T) {
 			"parent": `{"name":"parent","type":"machine","extruder_clearance_max_radius":"20"}`,
 		},
 	}
+
 	resolve := func() (ResolvedProfileBundle, error) {
 		return ResolveProvidedProfile(context.Background(), provider, "machine", "child")
 	}

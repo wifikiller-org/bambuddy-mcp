@@ -59,8 +59,15 @@ func ResolveProvidedProfile(ctx context.Context, provider ProfileProvider, categ
 		if err != nil {
 			return ResolvedProfileBundle{}, fmt.Errorf("profile %q: %w", alias, err)
 		}
-		if identity.SlicerVersion == "2.5.4" && identity.BundleDigest == "367bec5992beb1f5c1b663c5743a7ec0ff5b7ef4e1822c595097d4f17fd66a13" && category == "machine" {
-			for _, rule := range [][2]string{{"extruder_clearance_max_radius", "extruder_clearance_radius"}, {"machine_switch_extruder_time", "machine_tool_change_time"}} {
+		if identity.SlicerVersion == "2.5.4" && identity.BundleDigest == "367bec5992beb1f5c1b663c5743a7ec0ff5b7ef4e1822c595097d4f17fd66a13" {
+			var rules [][2]string
+			switch category {
+			case "machine":
+				rules = [][2]string{{"extruder_clearance_max_radius", "extruder_clearance_radius"}, {"machine_switch_extruder_time", "machine_tool_change_time"}}
+			case "filament":
+				rules = [][2]string{{"chamber_temperatures", "chamber_temperature"}}
+			}
+			for _, rule := range rules {
 				if value, present := values[rule[0]]; present {
 					if _, conflict := values[rule[1]]; conflict {
 						return ResolvedProfileBundle{}, fmt.Errorf("profile %q contains both legacy %q and %q", alias, rule[0], rule[1])

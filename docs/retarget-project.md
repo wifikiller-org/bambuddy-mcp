@@ -7,7 +7,12 @@ the MCP slicing path. Preservation slicing remains blocked.
 The current subset requires a single plate, a rectangular machine bed, an
 explicitly compatible target filament profile per existing filament position,
 one nozzle, and a Textured PEI Plate. Filament variants and nonempty
-filament/machine override groups are rejected. The source process profile name
+filament/machine override groups are rejected, as are explicit source extruder
+mapping/variant metadata and multicolor metadata until their conversions are
+supported. A source must identify one valid nozzle. Plate-specific bed
+overrides must be absent, default or match the target. Machine/filament
+settings present in the source but absent from the respective target profile
+are rejected unless handled by a separate verified rule. The source process profile name
 must match the embedded `print_settings_id`. Scoped settings and all ZIP
 members except `Metadata/project_settings.config` are retained byte-for-byte.
 The source remains unchanged. Layout is checked using bounding boxes, not
@@ -33,19 +38,50 @@ The schema does not authenticate a caller's profile values or prove that the
 profile bundle matches a running slicer. Its version check does not bind an
 arbitrary supplied bundle digest to this exact upstream revision.
 The complete real target profiles currently fail closed on the unclassified
-machine field `extruder_height_gap`; further target fields are also
+filament field `circle_compensation_speed`; further target fields are also
 unclassified. No real-profile transformation or slicer compatibility has been
 demonstrated.
 
-The field occurs in upstream `resources/profiles/BBL/machine/fdm_machine_common.json`
-but not in the extracted preset lists or the inspected `PrintConfig.cpp`
-definitions. At the pinned revision, `Preset.cpp:887` loads JSON;
-`Config.cpp:600-613` applies legacy conversion and `PrintConfig.cpp:10058-10062`
-clears keys not present in the configuration definition. The remaining work is
-to verify the complete registration and deserialization path for each such
-field, encode any justified ignored or converted-key rules with provenance,
-and then rerun the complete-profile transformation. Merely labeling these
-fields as machine or filament owned would be unsafe.
+The machine profile keys `extruder_height_gap` and `print_in_clockwise` do not
+occur as exact configuration-key strings in the complete pinned source tree.
+`Preset.cpp:887` loads JSON; `Config.cpp:600-613` applies legacy conversion and
+`PrintConfig.cpp:10058-10062` clears keys not present in the configuration
+definition. For the exact pinned profile bundle only, these target keys are
+recorded as ignored and not injected; an existing original project key is
+preserved. The unrelated `m_extruder_height_gap` in
+`GCode/TimelapsePosPicker.cpp:38` is a computed runtime member, not the
+profile key. The pinned source also converts `chamber_temperatures` to
+`chamber_temperature` at `PrintConfig.cpp:9935-9936`; the provider records
+that conversion and rejects same-record conflicts. No matching slicer binary
+was found for independent runtime verification.
+
+Other unclassified keys remain unresolved; the full profile inventory below
+prints values, chains, membership and source references in one pass.
+Registration, deserialization, alias and runtime behavior need review before
+handling them. Merely labeling them machine or filament owned would be unsafe.
+The inventory compares the A1 mini machine chain
+`fdm_machine_common -> fdm_bbl_3dp_001_common -> Bambu Lab A1 mini 0.4 nozzle`
+with the analogous A1 chain, and the filament chains
+`fdm_filament_common -> fdm_filament_pet -> Bambu PETG HF @base -> Bambu PETG HF @BBL A1M`
+and `fdm_filament_common -> fdm_filament_pet -> SUNLU PETG @base -> SUNLU PETG @BBL A1`.
+It inventories profile values, not the unavailable original project's values.
+The remaining unclassified filament keys are:
+`circle_compensation_speed`, `cooling_perimeter_transition_distance`,
+`cooling_slowdown_logic`, `counter_coef_1`, `counter_coef_2`, `counter_coef_3`,
+`counter_limit_max`, `counter_limit_min`, `diameter_limit`,
+`filament_bridge_speed`, `filament_contact_safe`, `filament_emission_safe`,
+`filament_enable_overhang_speed`, `filament_ingredients_safe`,
+`filament_long_retractions_when_ec`, `filament_metal_stickiness`,
+`filament_overhang_1_4_speed`, `filament_overhang_2_4_speed`,
+`filament_overhang_3_4_speed`, `filament_overhang_4_4_speed`,
+`filament_overhang_totally_speed`, `filament_retraction_distances_when_ec`,
+`filament_scarf_gap`, `filament_scarf_height`, `filament_scarf_length`,
+`filament_scarf_seam_type`, `filament_velocity_adaptation_factor`,
+`hole_coef_1`, `hole_coef_2`, `hole_coef_3`, `hole_limit_max`,
+`hole_limit_min`, `impact_strength_z`, `no_slow_down_for_cooling_on_outwalls`,
+`override_process_overhang_speed` and `pre_start_fan_time`. The last is present
+only in the source profile; `impact_strength_z` differs. Exact values and
+additional shared and metadata keys are emitted by the inventory test.
 
 To reproduce the pinned schema, obtain the source archive and verify its
 SHA-256 before extracting:
@@ -84,7 +120,7 @@ go run ./cmd/retarget-project \
 
 The JSON output contains source/output hashes, the actual diff, profile and
 ownership provenance, geometry checks and warnings. Review it, then repeat
-the command with `-source-sha256 <previewed-hash> -output /path/new.3mf`.
+the command with `-source-sha256 <previewed-source-hash> -output-sha256 <previewed-output-hash> -output /path/new.3mf`.
 The output must not already exist. The command rechecks the source hash,
 creates the destination exclusively and verifies the output digest by
 readback. If writing or readback fails, inspect the destination before any
@@ -96,6 +132,7 @@ upstream profile graph, run:
 ```sh
 ORCA254_PROFILE_DIR="$PWD/orca-source/resources/profiles" \
 ORCA254_OWNERSHIP="$PWD/internal/analysis/orca-2.5.4-ownership.json" \
+ORCA254_REQUIRED=1 \
 go test ./internal/analysis -run '^TestOrca254RealProfileTransformation$' -v
 ```
 
@@ -104,3 +141,7 @@ The pinned BBL and OrcaFilamentLibrary graph has bundle digest
 `TestOrca254RealProfileGraph` independently resolves all five relevant
 profiles; the transformation test uses real target and process profiles with
 a synthetic source project, not the original Tent Stake archive.
+Run `ORCA254_REQUIRED=1 ORCA254_PROFILE_DIR="$PWD/orca-source/resources/profiles"
+go test ./internal/analysis -run '^TestOrca254ProfileInventory$' -v` to inspect
+all missing, shared, metadata and unclassified profile keys. An explicitly
+selected fixture test fails rather than skips when its paths are absent.

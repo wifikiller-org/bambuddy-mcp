@@ -2,15 +2,33 @@ package analysis
 
 import (
 	"context"
+	"encoding/json"
+	"flag"
 	"os"
+	"regexp"
+	"sort"
 	"testing"
 )
 
-func TestOrca254RealProfileGraph(t *testing.T) {
-	dir := os.Getenv("ORCA254_PROFILE_DIR")
-	if dir == "" {
-		t.Skip("set ORCA254_PROFILE_DIR to the pinned OrcaSlicer v2.5.4 profile bundle")
+func requireOrcaFixture(t *testing.T, requireOwnership bool) (string, string) {
+	t.Helper()
+	dir, ownership := os.Getenv("ORCA254_PROFILE_DIR"), os.Getenv("ORCA254_OWNERSHIP")
+	if dir == "" || (requireOwnership && ownership == "") {
+		run := flag.Lookup("test.run")
+		selected := false
+		if run != nil && run.Value.String() != "" {
+			selected, _ = regexp.MatchString(run.Value.String(), t.Name())
+		}
+		if os.Getenv("ORCA254_REQUIRED") == "1" || dir != "" || (requireOwnership && ownership != "") || selected {
+			t.Fatal("requested Orca fixture requires ORCA254_PROFILE_DIR and, for transformation, ORCA254_OWNERSHIP")
+		}
+		t.Skip("set ORCA254_REQUIRED=1 and the pinned fixture paths to run")
 	}
+	return dir, ownership
+}
+
+func TestOrca254RealProfileGraph(t *testing.T) {
+	dir, _ := requireOrcaFixture(t, false)
 	ctx := context.Background()
 	provider, err := LoadLocalProfileBundle(ctx, dir, "BBL", "2.5.4", "367bec5992beb1f5c1b663c5743a7ec0ff5b7ef4e1822c595097d4f17fd66a13", "OrcaSlicer v2.5.4 74449c731fb5ebcbb13dd950aa2016feef83a76c")
 	if err != nil {
@@ -38,12 +56,84 @@ func TestOrca254RealProfileGraph(t *testing.T) {
 	}
 }
 
-func TestOrca254RealProfileTransformation(t *testing.T) {
-	dir := os.Getenv("ORCA254_PROFILE_DIR")
-	ownershipPath := os.Getenv("ORCA254_OWNERSHIP")
-	if dir == "" || ownershipPath == "" {
-		t.Skip("set ORCA254_PROFILE_DIR and ORCA254_OWNERSHIP to the pinned bundle and schema")
+func TestOrca254ProfileInventory(t *testing.T) {
+	dir, _ := requireOrcaFixture(t, false)
+	ctx := context.Background()
+	provider, err := LoadLocalProfileBundle(ctx, dir, "BBL", "2.5.4", "367bec5992beb1f5c1b663c5743a7ec0ff5b7ef4e1822c595097d4f17fd66a13", "pinned upstream archive")
+	if err != nil {
+		t.Fatal(err)
 	}
+	options, err := verifiedOrcaOptions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range []struct{ category, source, target string }{
+		{"machine", "Bambu Lab A1 mini 0.4 nozzle", "Bambu Lab A1 0.4 nozzle"},
+		{"filament", "Bambu PETG HF @BBL A1M", "SUNLU PETG @BBL A1"},
+	} {
+		source, err := ResolveProvidedProfile(ctx, provider, pair.category, pair.source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target, err := ResolveProvidedProfile(ctx, provider, pair.category, pair.target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, conversion := range append(append([]ProfileLegacyConversion(nil), source.LegacyConversions...), target.LegacyConversions...) {
+			data, err := json.Marshal(conversion)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("legacy conversion: %s", data)
+		}
+		keys := map[string]bool{}
+		for key := range source.Values {
+			keys[key] = true
+		}
+		for key := range target.Values {
+			keys[key] = true
+		}
+		ordered := make([]string, 0, len(keys))
+		for key := range keys {
+			ordered = append(ordered, key)
+		}
+		sort.Strings(ordered)
+		for _, key := range ordered {
+			option, known := options[key]
+			_, sourcePresent := source.Values[key]
+			_, targetPresent := target.Values[key]
+			if known && len(option.Owners) == 1 && sourcePresent && targetPresent && !retargetMetadataKey(key) {
+				continue
+			}
+			action := "unresolved: reject a target change"
+			if retargetMetadataKey(key) {
+				action = "profile metadata: do not copy as configuration"
+			} else if !targetPresent {
+				action = "resolve target default or reject if present in project"
+			} else if known && len(option.Owners) > 1 {
+				action = "shared: preserve or reject a change"
+			}
+			entry := struct {
+				Category, Key, Status, Action string
+				Source, Target                json.RawMessage
+				SourceChain, TargetChain      []string
+				Ownership                     ownershipOption
+				References                    []string
+			}{pair.category, key, "requires review", action, source.Values[key], target.Values[key], source.Chain, target.Chain, option, []string{
+				"src/libslic3r/Config.cpp:600-613",
+				"src/libslic3r/PrintConfig.cpp:9769-10062",
+			}}
+			data, err := json.Marshal(entry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Log(string(data))
+		}
+	}
+}
+
+func TestOrca254RealProfileTransformation(t *testing.T) {
+	dir, ownershipPath := requireOrcaFixture(t, true)
 	ctx := context.Background()
 	provider, err := LoadLocalProfileBundle(ctx, dir, "BBL", "2.5.4", "367bec5992beb1f5c1b663c5743a7ec0ff5b7ef4e1822c595097d4f17fd66a13", "OrcaSlicer v2.5.4 74449c731fb5ebcbb13dd950aa2016feef83a76c")
 	if err != nil {

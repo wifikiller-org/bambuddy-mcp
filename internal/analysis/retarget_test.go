@@ -16,7 +16,7 @@ func retargetFixture(t *testing.T) ([]byte, RetargetRequest) {
 	settings := map[string]string{
 		"printer_settings_id": `"Bambu Lab A1 mini 0.4 nozzle"`,
 		"printer_model":       `"Bambu Lab A1 mini"`, "printable_area": `["0x0","180x0","180x180","0x180"]`,
-		"printable_height": `"180"`, "print_settings_id": `"0.20mm Standard @BBL A1M"`,
+		"printable_height": `"180"`, "nozzle_diameter": `["0.4"]`, "print_settings_id": `"0.20mm Standard @BBL A1M"`,
 		"filament_settings_id": `["Bambu PETG HF @BBL A1M"]`, "filament_ids": `["source-id"]`,
 		"filament_type": `["PETG"]`, "filament_vendor": `["Bambu Lab"]`, "filament_flow_ratio": `["0.98"]`,
 		"curr_bed_type": `"Supertack Plate"`, "layer_height": `"0.20"`, "wall_loops": `"2"`,
@@ -220,5 +220,113 @@ func TestRetargetProjectRejectsUnsafeInput(t *testing.T) {
 	_, request := retargetFixture(t)
 	if _, _, err := RetargetProject(context.Background(), []byte("not a ZIP"), request); err == nil {
 		t.Fatal("malformed archive accepted")
+	}
+}
+
+func TestRetargetSourceSafety(t *testing.T) {
+	for _, tc := range []struct {
+		name, key, value, want string
+	}{
+		{"missing nozzle", "nozzle_diameter", "", "source nozzle"},
+		{"dual nozzle", "nozzle_diameter", `["0.4","0.4"]`, "source nozzle"},
+		{"null nozzle", "nozzle_diameter", `[null]`, "source nozzle"},
+		{"malformed nozzle", "nozzle_diameter", `["invalid"]`, "source nozzle"},
+		{"physical assignment", "physical_extruder_map", `["0","1"]`, "physical_extruder_map"},
+		{"multicolor", "filament_multi_colour", `["#00FF00;#0000FF"]`, "filament_multi_colour"},
+		{"color type", "filament_colour_type", `["1"]`, "filament_colour_type"},
+		{"null process group", "different_settings_to_system", `[null,"",""]`, "null group"},
+		{"null filament group", "different_settings_to_system", `["",null,""]`, "null group"},
+		{"null machine group", "different_settings_to_system", `["","",null]`, "null group"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source, req := retargetFixture(t)
+			archive, err := OpenProjectArchive(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings, err := ReadProjectConfig(archive)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.value == "" {
+				delete(settings, tc.key)
+			} else {
+				settings[tc.key] = json.RawMessage(tc.value)
+			}
+			raw, err := json.Marshal(settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			source, err = archive.ReplaceSettings(map[string][]byte{ProjectSettingsMember: raw})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := RetargetProject(context.Background(), source, req); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %s", err, tc.want)
+			}
+		})
+	}
+	for _, tc := range []struct{ kind, key string }{{"machine", "machine_start_gcode"}, {"filament", "filament_flow_ratio"}} {
+		t.Run("missing "+tc.kind+" target", func(t *testing.T) {
+			source, req := retargetFixture(t)
+			if tc.kind == "machine" {
+				archive, err := OpenProjectArchive(source)
+				if err != nil {
+					t.Fatal(err)
+				}
+				settings, err := ReadProjectConfig(archive)
+				if err != nil {
+					t.Fatal(err)
+				}
+				settings[tc.key] = json.RawMessage(`"old start"`)
+				raw, err := json.Marshal(settings)
+				if err != nil {
+					t.Fatal(err)
+				}
+				source, err = archive.ReplaceSettings(map[string][]byte{ProjectSettingsMember: raw})
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				delete(req.Filaments[0].Values, tc.key)
+			}
+			if _, _, err := RetargetProject(context.Background(), source, req); err == nil || !strings.Contains(err.Error(), tc.key) {
+				t.Fatalf("missing target setting accepted or wrong error: %v", err)
+			}
+		})
+	}
+}
+
+func TestRetargetPlateBedOverride(t *testing.T) {
+	for _, tc := range []struct {
+		name, bed string
+		ok        bool
+	}{
+		{"matching", "Textured PEI Plate", true},
+		{"inherited", "Default Plate", true},
+		{"conflicting", "Supertack Plate", false},
+		{"malformed", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source, req := retargetFixture(t)
+			archive, err := OpenProjectArchive(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			model, err := archive.Read(ModelSettingsMember)
+			if err != nil {
+				t.Fatal(err)
+			}
+			edited := strings.Replace(string(model), `<metadata key="locked" value="false"/>`, `<metadata key="locked" value="false"/><metadata key="bed_type" value="`+tc.bed+`"/>`, 1)
+			source, err = archive.ReplaceSettings(map[string][]byte{ModelSettingsMember: []byte(edited)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = RetargetProject(context.Background(), source, req)
+			if (err == nil) != tc.ok {
+				t.Fatalf("unexpected result: %v", err)
+			}
+		})
 	}
 }

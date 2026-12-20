@@ -52,15 +52,23 @@ type RetargetResult struct {
 	Provenance        ProfileBundleIdentity     `json:"profile_provenance"`
 	Ownership         RetargetOwnership         `json:"ownership"`
 	LegacyConversions []ProfileLegacyConversion `json:"legacy_conversions,omitempty"`
+	IgnoredTargetKeys []RetargetIgnoredKey      `json:"ignored_target_keys,omitempty"`
 	Validation        string                    `json:"validation"`
 	Warnings          []string                  `json:"warnings"`
+}
+
+type RetargetIgnoredKey struct {
+	Key    string          `json:"key"`
+	Source string          `json:"source"`
+	Reason string          `json:"reason"`
+	Value  json.RawMessage `json:"target_value"`
 }
 
 var retargetColor = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 
 func retargetMetadataKey(key string) bool {
 	switch key {
-	case "name", "type", "inherits", "from", "instantiation", "version", "setting_id", "filament_id", "description", "compatible_printers", "compatible_printers_condition", "include":
+	case "name", "type", "inherits", "from", "instantiation", "version", "setting_id", "filament_id", "description", "compatible_printers", "compatible_printers_condition", "include", "printer_settings_id", "filament_settings_id":
 		return true
 	}
 	return false
@@ -177,6 +185,33 @@ func RetargetProject(ctx context.Context, source []byte, req RetargetRequest) (*
 	if err != nil {
 		return fail("source settings: %v", err)
 	}
+	var sourceNozzle []string
+	if json.Unmarshal(original["nozzle_diameter"], &sourceNozzle) != nil || len(sourceNozzle) != 1 || sourceNozzle[0] == "" {
+		return fail("source nozzle_diameter must contain exactly one valid nozzle")
+	}
+	if n, ok := configFloat(original, "nozzle_diameter", 0); !ok || n <= 0 || n > 2 {
+		return fail("invalid source nozzle diameter")
+	}
+	for _, key := range []string{"printer_extruder_id", "print_extruder_id", "physical_extruder_map", "filament_map", "filament_map_mode", "filament_volume_map", "filament_nozzle_map", "master_extruder_id", "printer_extruder_variant", "print_extruder_variant", "filament_extruder_variant"} {
+		if _, present := original[key]; present {
+			return fail("source %s requires unsupported extruder assignment validation", key)
+		}
+	}
+	for _, key := range []string{"filament_multi_colour", "filament_colour_type", "filament_is_mixed", "filament_mixed_components", "filament_mixed_sublayer_ratios", "filament_mixed_gradient", "filament_mixed_gradient_range", "filament_mixed_gradient_curve", "filament_mixed_gradient_per_part"} {
+		if _, present := original[key]; present {
+			return fail("source %s requires unsupported multicolor metadata conversion", key)
+		}
+	}
+	for _, plate := range before.Model.Plates {
+		if bed, present := plate.Settings["bed_type"]; present && bed != "Default Plate" && bed != req.BedType {
+			return fail("plate bed_type %q conflicts with requested build plate %q", bed, req.BedType)
+		}
+		for _, key := range []string{"filament_maps", "filament_map_mode", "filament_volume_maps", "limit_filament_maps"} {
+			if _, present := plate.Settings[key]; present {
+				return fail("plate %s requires unsupported extruder assignment validation", key)
+			}
+		}
+	}
 	if stringValue(original, "print_settings_id") != req.SourceProcess.Name {
 		return fail("source process profile identity does not match the project")
 	}
@@ -202,11 +237,16 @@ func RetargetProject(ctx context.Context, source []byte, req RetargetRequest) (*
 		}
 	}
 	if rawGroups, present := original["different_settings_to_system"]; present {
-		var groups []string
+		var groups []*string
 		if json.Unmarshal(rawGroups, &groups) != nil || len(groups) != len(oldFilaments)+2 {
 			return fail("different_settings_to_system groups are ambiguous")
 		}
-		overrides, err := ProcessOverrideKeys(groups[0])
+		for _, group := range groups {
+			if group == nil {
+				return fail("different_settings_to_system contains a null group")
+			}
+		}
+		overrides, err := ProcessOverrideKeys(*groups[0])
 		if err != nil {
 			return fail("process override metadata: %v", err)
 		}
@@ -214,9 +254,30 @@ func RetargetProject(ctx context.Context, source []byte, req RetargetRequest) (*
 			protected[key] = true
 		}
 		for _, group := range groups[1:] {
-			keys, err := ProcessOverrideKeys(group)
+			keys, err := ProcessOverrideKeys(*group)
 			if err != nil || len(keys) != 0 {
 				return fail("machine or filament override metadata cannot be safely retargeted")
+			}
+			for key := range original {
+				option, known := authority[key]
+				if !known || len(option.Owners) != 1 {
+					continue
+				}
+				switch option.Owners[0] {
+				case "machine":
+					if _, present := req.Machine.Values[key]; !present && key != "printer_settings_id" {
+						return fail("target machine profile omits source setting %q; target default is not verified", key)
+					}
+				case "filament":
+					if key == "filament_settings_id" {
+						continue
+					}
+					for i, profile := range req.Filaments {
+						if _, present := profile.Values[key]; !present {
+							return fail("target filament profile %d omits source setting %q; target default is not verified", i+1, key)
+						}
+					}
+				}
 			}
 		}
 	}
@@ -225,6 +286,7 @@ func RetargetProject(ctx context.Context, source []byte, req RetargetRequest) (*
 		target[key] = append(json.RawMessage(nil), value...)
 	}
 	changes := map[string]RetargetChange{}
+	var ignored []RetargetIgnoredKey
 	set := func(key string, value json.RawMessage, owner, classification, reason string) error {
 		if retargetEqual(original[key], value) {
 			return nil
@@ -260,6 +322,12 @@ func RetargetProject(ctx context.Context, source []byte, req RetargetRequest) (*
 			continue
 		}
 		value := req.Machine.Values[key]
+		if (key == "extruder_height_gap" || key == "print_in_clockwise") && req.Provenance.BundleDigest == "367bec5992beb1f5c1b663c5743a7ec0ff5b7ef4e1822c595097d4f17fd66a13" {
+			ignored = append(ignored, RetargetIgnoredKey{Key: key, Value: value,
+				Source: "OrcaSlicer@74449c731fb5ebcbb13dd950aa2016feef83a76c:src/libslic3r/PrintConfig.cpp:10058-10062",
+				Reason: "unregistered profile option cleared by legacy loading; an existing project key is preserved"})
+			continue
+		}
 		if err := set(key, value, "machine", "requested_machine_change", "resolved target machine profile"); err != nil {
 			return fail("%v", err)
 		}
@@ -421,7 +489,8 @@ func RetargetProject(ctx context.Context, source []byte, req RetargetRequest) (*
 	}
 	result := &RetargetResult{SourceSHA256: retargetSHA(source), OutputSHA256: retargetSHA(edited), Diff: diff, Geometry: geometry,
 		Provenance: req.Provenance, Ownership: req.Ownership, Validation: "archive_and_bounding_boxes_checked_slicer_not_run",
-		Warnings: []string{"ownership and profile provenance are caller supplied", "slicer compatibility, toolpaths, supports, brim and collision clearance are not verified"}}
+		IgnoredTargetKeys: ignored,
+		Warnings:          []string{"ownership and profile provenance are caller supplied", "slicer compatibility, toolpaths, supports, brim and collision clearance are not verified"}}
 	result.LegacyConversions = append(result.LegacyConversions, req.Machine.LegacyConversions...)
 	for _, profile := range req.Filaments {
 		result.LegacyConversions = append(result.LegacyConversions, profile.LegacyConversions...)
