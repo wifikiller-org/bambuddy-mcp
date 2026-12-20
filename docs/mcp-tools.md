@@ -715,9 +715,10 @@ adds `sliced_objects`, `gcode_config` (per plate) and `additional_evidence`.
 ## Unreleased slicing preservation guard
 
 `slice_model`'s `preserve_process_settings: true` requests full process
-preservation while changing presets. It currently fails before any upstream
-request: neither native mode has been verified to preserve all global, plate,
-object and modifier settings while changing printer, bed and filament. It
-does not produce a preflight diff or a slice. Omitting it retains existing
-behavior; preset mode must not be interpreted as full process preservation.
+preservation while changing presets. Without a configured profile bundle it
+fails before upstream access. With a bundle it resolves supported standard
+machine and filament references, optionally resolves spools, and reads the
+source for a **partial**, blocked preflight. It does not produce a complete
+configuration diff or submit a slice. Omitting it retains existing behavior;
+preset mode must not be interpreted as full process preservation.
 See the [BamBuddy 1.4.0 investigation](upstream-api.md#preserving-process-settings-while-retargeting-bambuddy-140).

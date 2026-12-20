@@ -63,23 +63,21 @@ Additional profile sources were investigated:
   authenticated export of the exact running bundle or prove scoped settings
   preservation.
 
-`internal/analysis` includes an isolated profile-bundle inheritance primitive
-that rejects missing parents, cycles, category/version mismatches and ambiguous
-companion values while retaining unknown keys. It accepts a supplied snapshot;
-its version is a provider claim, not proof of the running sidecar's identity.
-It does not load vendor manifests or resolve vendor/library scope, establish
-compatibility, transform a project, or enable preservation slicing. Reproduce
-the missing-parent and other checks with
-`go test ./internal/analysis -run TestResolveProfileBundle -count=1`.
+An optional local provider indexes a supplied bundle's vendor manifest,
+flat vendor profiles, filament library and companion templates. It resolves
+scoped inheritance and rejects missing parents, cycles, category/version
+mismatches and ambiguous companion values while retaining unknown keys.
+Its digest checks local contents against an administrator-configured value;
+the version and running-sidecar identity remain administrator assertions.
+It does not establish compatibility, transform a project or enable
+preservation slicing. Run its tests with
+`go test ./internal/analysis -run 'Test(LocalProfileProvider|ResolveProfileBundle)' -count=1`.
 
-The smallest useful additional integration is an authenticated BamBuddy API
-that identifies the running slicer and installed profile bundle by immutable
-version and digest, and exports the exact profile graph, scope and companion
-data under the existing API key. A separately configured immutable bundle
-could also work if its identity is independently verified against the
-running sidecar. Either approach still needs authoritative configuration
-ownership, temporary-project construction and end-to-end verification;
-profile export alone is not sufficient.
+An authenticated native bundle-identity/export API could independently
+establish which bundle a running sidecar uses, but is not required for the
+administrator-attested local-bundle approach. Both approaches still need
+authoritative configuration ownership, temporary-project construction and
+end-to-end verification; profile export alone is not sufficient.
 
 Still required before supporting this workflow: a complete preflight diff,
 verified per-scope effective settings and geometry, a way to rule out

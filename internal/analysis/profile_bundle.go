@@ -91,6 +91,12 @@ func ResolveProfileBundle(bundle ProfileBundle, expectedVersion, name string) (R
 			if err != nil {
 				return nil, fmt.Errorf("profile %q companion: %w", current, err)
 			}
+			if declared, ok := template["type"]; ok {
+				var profileType string
+				if json.Unmarshal(declared, &profileType) != nil || profileType != bundle.Category {
+					return nil, fmt.Errorf("profile %q companion has incompatible category", current)
+				}
+			}
 			for key, value := range template {
 				if slices.Contains([]string{"name", "inherits", "instantiation", "type", "from"}, key) {
 					continue
@@ -107,7 +113,7 @@ func ResolveProfileBundle(bundle ProfileBundle, expectedVersion, name string) (R
 			}
 		}
 		for key, value := range values {
-			if key != "inherits" {
+			if key != "inherits" && (key != "name" || current == name) {
 				merged[key] = value
 			}
 		}

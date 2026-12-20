@@ -41,7 +41,7 @@ type Slice struct {
 	Filaments               []Preset         `json:"filaments,omitempty"`
 	Resolution              *SpoolResolution `json:"resolution,omitempty"`
 	BedType                 string           `json:"bed_type,omitempty" jsonschema:"Explicit desired BamBuddy build-plate type; never infers the physically installed plate"`
-	PreserveProcessSettings bool             `json:"preserve_process_settings,omitempty" jsonschema:"Require full embedded process preservation when changing presets. Currently unsupported and rejected before submission."`
+	PreserveProcessSettings bool             `json:"preserve_process_settings,omitempty" jsonschema:"Request full embedded process preservation when changing presets. Currently performs only a partial read-only preflight and rejects before submission."`
 	ProcessOverrides        map[string]any   `json:"process_overrides,omitempty" jsonschema:"Typed allowlisted process settings over selected presets in spool-resolution mode. print_sequence: by layer or by object; timelapse_type: 0 (instant) or 1 (smooth); wall_generator: classic or arachne. Use get_process_profile for definitions and ranges. Sequential collision safety is not verified by configuration readback. Object overrides are preserved and reported if shadowing. tree_support_wall_count=-1 is auto; support_filament/support_interface_filament=0 is automatic, positive integers are one-based project positions, never AMS IDs."`
 }
 type Compare struct {
@@ -74,6 +74,16 @@ func structuredToolResult(result *mcp.CallToolResult, value any) (*mcp.CallToolR
 
 func validPreset(p Preset) bool { return (p.Source == "standard" || p.Source == "local") && p.ID != "" }
 func main() {
+	if len(os.Args) == 6 && os.Args[1] == "--profile-bundle-digest" {
+		provider, err := analysis.LoadLocalProfileBundle(context.Background(), os.Args[2], os.Args[3], os.Args[4], "", os.Args[5])
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(provider.Identity()); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "--geometry-worker" {
 		if err := runGeometryWorker(os.Args[2]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -101,7 +111,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	s := newMCPServerWithCameras(c, gate, cameras)
+	profiles, err := configuredProfileProvider(context.Background())
+	if err != nil {
+		log.Fatal(err)
+	}
+	s := newMCPServerWithProfileProvider(c, gate, cameras, profiles)
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", cameraResponseContext(handler))
@@ -130,6 +144,10 @@ func newMCPServerWithGate(c *bambuddy.Client, gate *sliceGate) *mcp.Server {
 }
 
 func newMCPServerWithCameras(c *bambuddy.Client, gate *sliceGate, cameras []camera.Config) *mcp.Server {
+	return newMCPServerWithProfileProvider(c, gate, cameras, nil)
+}
+
+func newMCPServerWithProfileProvider(c *bambuddy.Client, gate *sliceGate, cameras []camera.Config, profiles analysis.ProfileProvider) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "bambuddy-mcp", Version: serverVersion()}, nil)
 	registerCameras(s, newCameraService(c, cameras))
 	registerLibrary(s, c)
@@ -140,9 +158,9 @@ func newMCPServerWithCameras(c *bambuddy.Client, gate *sliceGate, cameras []came
 		}
 		return nil, Output{v}, e
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "slice_model", Description: "Slice a library 3MF. Supply explicit references (filaments, no resolution) for embedded-settings mode, which slices with the project's own process and per-position filament values and verifies them against the G-code config block afterwards; or resolution with ordered spool IDs and optional explicit per-spool references to apply the selected machine, process and resolved filament presets. In preset mode, process_overrides supplies explicit allowlisted values and available spool colors retain their position. Returns a job ID. Optional folder_id selects the exact destination; get_slice_status verifies or places the result. Inspect the completed output with validate_slice_filament_profiles. Slicing only."}, func(ctx context.Context, _ *mcp.CallToolRequest, in Slice) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "slice_model", Description: "Slice a library 3MF. Supply explicit references (filaments, no resolution) for embedded-settings mode, which slices with the project's own process and per-position filament values and verifies them against the G-code config block afterwards; or resolution with ordered spool IDs and optional explicit per-spool references to apply the selected machine, process and resolved filament presets. In preset mode, process_overrides supplies explicit allowlisted values and available spool colors retain their position. preserve_process_settings currently provides only a partial read-only preflight and always blocks submission. Returns a job ID for supported modes. Optional folder_id selects the exact destination; get_slice_status verifies or places the result. Inspect the completed output with validate_slice_filament_profiles. Slicing only."}, func(ctx context.Context, _ *mcp.CallToolRequest, in Slice) (*mcp.CallToolResult, Output, error) {
 		if in.PreserveProcessSettings {
-			return nil, Output{}, fmt.Errorf("full process preservation while changing presets is unsupported: upstream may discard overrides or fall back to embedded settings; no slice was submitted")
+			return preservationPreflight(ctx, c, profiles, in)
 		}
 		if in.ID < 1 || in.Plate < 0 || !validPreset(in.Printer) || !validPreset(in.Process) || len(in.Filaments) > 32 || (in.Resolution == nil && len(in.Filaments) == 0) || (in.Resolution != nil && len(in.Filaments) != 0) {
 			return nil, Output{}, fmt.Errorf("invalid slice parameters")
