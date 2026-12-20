@@ -215,15 +215,59 @@ func TestInspectWithholdsVolumeForMixedShellOrientation(t *testing.T) {
 	}
 }
 
-func TestInspectAllowMixedRejectsDisjointShellEvenWhenEnabled(t *testing.T) {
-	mesh := mustMesh(t, func() (Mesh, error) { return Box(Vec3{X: 2, Y: 2, Z: 2}, Vec3{}) })
-	reversed := mustMesh(t, func() (Mesh, error) { return Box(Vec3{X: 1, Y: 1, Z: 1}, Vec3{X: 4}) })
+func TestCavityCrossings(t *testing.T) {
+	box := mustMesh(t, func() (Mesh, error) { return Box(Vec3{10, 10, 10}, Vec3{}) })
+	for _, origin := range []Vec3{{4, 4, 4.00054}, {4, 4, 4}} {
+		cavity := mustMesh(t, func() (Mesh, error) { return Box(Vec3{1, 1, 1}, origin) })
+		report, err := inspect(context.Background(), withCavity(box, cavity), true)
+		if err != nil || report.VolumeMM3 == nil || math.Abs(*report.VolumeMM3-999) > 1e-9 {
+			t.Fatalf("cavity at %v: %+v, %v", origin, report, err)
+		}
+	}
+	// Four triangles share the exit vertex on the +X face.
+	box.Vertices = append(box.Vertices, Vec3{10, 5, 5})
+	box.Faces = append(box.Faces[:6:6], box.Faces[8:]...)
+	box.Faces = append(box.Faces, Face{1, 2, 8}, Face{2, 6, 8}, Face{6, 5, 8}, Face{5, 1, 8})
+	index, err := buildShellIndex(context.Background(), box.Vertices, box.Faces)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []float64{-1, 4} {
+		inside, err := index.contains(context.Background(), box.Vertices, Vec3{x, 5, 5})
+		if err != nil || inside != (x == 4) {
+			t.Fatalf("x=%g: inside=%v, err=%v", x, inside, err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := index.contains(ctx, box.Vertices, Vec3{4, 5, 5}); err != context.Canceled {
+		t.Fatalf("canceled containment: %v", err)
+	}
+}
+
+func TestInspectLargeCavity(t *testing.T) {
+	outer := mustMesh(t, func() (Mesh, error) { return Sphere(10, 250, 101, Vec3{}) })
+	inner := mustMesh(t, func() (Mesh, error) { return Sphere(5, 250, 101, Vec3{}) })
+	report, err := inspect(context.Background(), withCavity(outer, inner), true)
+	want := 4 * math.Pi * (1000 - 125) / 3
+	if err != nil || report.VolumeMM3 == nil || math.Abs(*report.VolumeMM3-want) > 0.001*want {
+		t.Fatalf("100,000-face cavity: %+v, %v", report, err)
+	}
+}
+
+func withCavity(mesh, reversed Mesh) Mesh {
 	offset := uint32(len(mesh.Vertices))
 	mesh.Vertices = append(mesh.Vertices, reversed.Vertices...)
 	for _, face := range reversed.Faces {
 		mesh.Faces = append(mesh.Faces, Face{face[0] + offset, face[2] + offset, face[1] + offset})
 	}
-	inspection, err := inspect(context.Background(), mesh, true)
+	return mesh
+}
+
+func TestInspectAllowMixedRejectsDisjointShellEvenWhenEnabled(t *testing.T) {
+	mesh := mustMesh(t, func() (Mesh, error) { return Box(Vec3{X: 2, Y: 2, Z: 2}, Vec3{}) })
+	reversed := mustMesh(t, func() (Mesh, error) { return Box(Vec3{X: 1, Y: 1, Z: 1}, Vec3{X: 4}) })
+	inspection, err := inspect(context.Background(), withCavity(mesh, reversed), true)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -326,34 +326,9 @@ func inspect(ctx context.Context, m Mesh, allowMixedShellOrientation bool) (Insp
 		case positive && negative && !allowMixedShellOrientation:
 			out.VolumeStatus = "unknown_mixed_component_orientation"
 		case positive && negative:
-			positiveRoots := make([]uint32, 0, len(parent))
-			for i := range parent {
-				if find(parent, uint32(i)) == uint32(i) && componentVolume[i] > zeroVolumeMM3 {
-					positiveRoots = append(positiveRoots, uint32(i))
-				}
-			}
-			mixedShellsNested := true
-			for i := range parent {
-				if find(parent, uint32(i)) != uint32(i) {
-					continue
-				}
-				if componentVolume[i] < -zeroVolumeMM3 {
-					nested := false
-					for _, j := range positiveRoots {
-						if componentBoundsMin[i].X >= componentBoundsMin[j].X &&
-							componentBoundsMin[i].Y >= componentBoundsMin[j].Y &&
-							componentBoundsMin[i].Z >= componentBoundsMin[j].Z &&
-							componentBoundsMax[i].X <= componentBoundsMax[j].X &&
-							componentBoundsMax[i].Y <= componentBoundsMax[j].Y &&
-							componentBoundsMax[i].Z <= componentBoundsMax[j].Z {
-							nested = negativeShellContainedInPositive(m, parent, uint32(i), j)
-							if nested {
-								break
-							}
-						}
-					}
-					mixedShellsNested = mixedShellsNested && nested
-				}
+			mixedShellsNested, err := shellsNested(ctx, m, parent, componentVolume, componentBoundsMin, componentBoundsMax)
+			if err != nil {
+				return Inspection{}, err
 			}
 			if !mixedShellsNested {
 				out.VolumeStatus = "unknown_mixed_component_orientation"
@@ -413,54 +388,6 @@ func find(parent []uint32, x uint32) uint32 {
 		x = next
 	}
 	return root
-}
-
-func negativeShellContainedInPositive(m Mesh, parent []uint32, negativeRoot, positiveRoot uint32) bool {
-	for faceIndex, face := range m.Faces {
-		if find(parent, uint32(faceIndex)) != negativeRoot {
-			continue
-		}
-		for _, vertexIndex := range face {
-			point := m.Vertices[vertexIndex]
-			if !pointInsideComponent(m, parent, positiveRoot, point) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-func pointInsideComponent(m Mesh, parent []uint32, componentRoot uint32, point Vec3) bool {
-	ray := Vec3{X: 1, Y: 0.0001, Z: 0.00001}
-	intersections := 0
-	for faceIndex, face := range m.Faces {
-		if find(parent, uint32(faceIndex)) != componentRoot {
-			continue
-		}
-		a, b, c := m.Vertices[face[0]], m.Vertices[face[1]], m.Vertices[face[2]]
-		e1, e2 := subtract(b, a), subtract(c, a)
-		p := crossProduct(ray, e2)
-		determinant := dot(e1, p)
-		if math.Abs(determinant) <= 1e-12 {
-			continue
-		}
-		inverse := 1 / determinant
-		t := subtract(point, a)
-		u := dot(t, p) * inverse
-		if u < -1e-10 || u > 1+1e-10 {
-			continue
-		}
-		q := crossProduct(t, e1)
-		v := dot(ray, q) * inverse
-		if v < -1e-10 || u+v > 1+1e-10 {
-			continue
-		}
-		distance := dot(e2, q) * inverse
-		if distance > 1e-10 {
-			intersections++
-		}
-	}
-	return intersections%2 == 1
 }
 
 func union(parent []uint32, rank []uint8, a, b uint32) {
