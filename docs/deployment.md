@@ -50,14 +50,19 @@ An administrator can inspect the sidecar's image ID and immutable image digest,
 confirm the installed slicer version and provenance from that image's release
 or build records, and export the **resolved** profile directory containing
 `BBL.json`, `BBL/` and, when present, `OrcaFilamentLibrary.json` and
-`OrcaFilamentLibrary/`. For example, on the host running Podman:
+`OrcaFilamentLibrary/`. First identify the container configured as the active
+slicer in BamBuddy, not merely a container that happens to be running. For
+example, on the host running Podman:
 
 ```sh
-podman inspect --format '{{.Image}} {{.ImageName}}' orca-slicer-api
-podman exec orca-slicer-api readlink -f /app/bundled-profiles
-# Set PROFILE_PATH to the exact absolute path returned above.
+SLICER_CONTAINER='<active BamBuddy slicer container>'
+podman inspect --format '{{.Image}} {{.ImageName}}' "$SLICER_CONTAINER"
+PROFILE_DIR="$(podman exec "$SLICER_CONTAINER" printenv BUNDLED_PROFILES_PATH)"
+# Verify PROFILE_DIR is the active vendor directory, then resolve its parent.
+PROFILE_PATH="$(podman exec "$SLICER_CONTAINER" readlink -f "$PROFILE_DIR/..")"
+printf 'Resolved profile root: %s\n' "$PROFILE_PATH"
 mkdir -p "$EXPORT_DIR"
-podman cp --archive=false "orca-slicer-api:$PROFILE_PATH/." "$EXPORT_DIR/"
+podman cp --archive=false "$SLICER_CONTAINER:$PROFILE_PATH/." "$EXPORT_DIR/"
 ```
 
 Inspect the export for completeness and symlinks; the provider rejects

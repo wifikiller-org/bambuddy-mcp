@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"sort"
 	"strings"
 )
 
@@ -28,9 +29,10 @@ type localProfileKey struct {
 // LocalBundleProvider is an immutable in-memory snapshot of a read-only
 // export. It never uses the digest as evidence about a running sidecar.
 type LocalBundleProvider struct {
-	identity  ProfileBundleIdentity
-	profiles  map[localProfileKey]json.RawMessage
-	templates map[localProfileKey][]json.RawMessage
+	identity       ProfileBundleIdentity
+	profiles       map[localProfileKey]json.RawMessage
+	templates      map[localProfileKey][]json.RawMessage
+	namedTemplates map[localProfileKey]json.RawMessage
 }
 
 func (p *LocalBundleProvider) Identity() ProfileBundleIdentity { return p.identity }
@@ -52,7 +54,28 @@ func (p *LocalBundleProvider) Lookup(ctx context.Context, category, scope, name 
 		return ProfileRecord{}, fmt.Errorf("missing %s %s profile %q", scope, category, name)
 	}
 	result := ProfileRecord{Scope: key.scope, Name: name, Data: append(json.RawMessage(nil), data...)}
-	for _, template := range p.templates[key] {
+	values, err := decodeProfileObject(data)
+	if err != nil {
+		return ProfileRecord{}, fmt.Errorf("profile %q: %w", name, err)
+	}
+	templates := p.templates[key]
+	if raw, declared := values["include"]; declared {
+		var includes []string
+		if err := json.Unmarshal(raw, &includes); err != nil || includes == nil {
+			return ProfileRecord{}, fmt.Errorf("profile %q has invalid include list", name)
+		}
+		templates = nil
+		seen := map[string]bool{}
+		for _, include := range includes {
+			template, ok := p.namedTemplates[localProfileKey{key.scope, category, include}]
+			if include == "" || seen[include] || !ok {
+				return ProfileRecord{}, fmt.Errorf("profile %q has missing or duplicate companion %q", name, include)
+			}
+			seen[include] = true
+			templates = append(templates, template)
+		}
+	}
+	for _, template := range templates {
 		result.Companions = append(result.Companions, append(json.RawMessage(nil), template...))
 	}
 	return result, nil
@@ -79,19 +102,50 @@ func LoadLocalProfileBundle(ctx context.Context, directory, vendor, version, exp
 	files := map[string][]byte{}
 	hash := sha256.New()
 	var total int64
-	entriesVisited := 0
-	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
+	entriesVisited := 1
+	var visit func(string, fs.DirEntry) error
+	visit = func(name string, entry fs.DirEntry) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		entriesVisited++
-		if entriesVisited > profileBundleMaxFiles*2 || strings.Count(name, "/") > 64 {
+		if strings.Count(name, "/") > 64 {
 			return fmt.Errorf("profile bundle directory limit exceeded")
 		}
 		if entry.IsDir() {
+			dir, err := root.Open(name)
+			if err != nil {
+				return err
+			}
+			var entries []fs.DirEntry
+			for {
+				batch, readErr := dir.ReadDir(128)
+				entriesVisited += len(batch)
+				if entriesVisited > profileBundleMaxFiles*2 {
+					dir.Close()
+					return fmt.Errorf("profile bundle directory limit exceeded")
+				}
+				entries = append(entries, batch...)
+				if readErr == io.EOF {
+					break
+				}
+				if readErr != nil {
+					dir.Close()
+					return readErr
+				}
+				if err := ctx.Err(); err != nil {
+					dir.Close()
+					return err
+				}
+			}
+			if err := dir.Close(); err != nil {
+				return err
+			}
+			sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+			for _, child := range entries {
+				if err := visit(path.Join(name, child.Name()), child); err != nil {
+					return err
+				}
+			}
 			return nil
 		}
 		if entry.Type()&fs.ModeSymlink != 0 || !entry.Type().IsRegular() {
@@ -130,7 +184,12 @@ func LoadLocalProfileBundle(ctx context.Context, directory, vendor, version, exp
 		hash.Write(data)
 		files[name] = data
 		return nil
-	})
+	}
+	rootInfo, err := fs.Stat(root.FS(), ".")
+	if err != nil {
+		return nil, fmt.Errorf("read profile bundle: %w", err)
+	}
+	err = visit(".", fs.FileInfoToDirEntry(rootInfo))
 	if err != nil {
 		return nil, fmt.Errorf("read profile bundle: %w", err)
 	}
@@ -144,7 +203,7 @@ func LoadLocalProfileBundle(ctx context.Context, directory, vendor, version, exp
 	}
 	p := &LocalBundleProvider{
 		identity: ProfileBundleIdentity{SlicerVersion: version, BundleDigest: digest, Provenance: provenance, Integrity: integrity, RunningSlicerIdentity: "administrator_attested_not_independently_verified"},
-		profiles: map[localProfileKey]json.RawMessage{}, templates: map[localProfileKey][]json.RawMessage{},
+		profiles: map[localProfileKey]json.RawMessage{}, templates: map[localProfileKey][]json.RawMessage{}, namedTemplates: map[localProfileKey]json.RawMessage{},
 	}
 	for _, spec := range []struct{ folder, scope string }{{vendor, "vendor"}, {filamentLibrary, "library"}} {
 		manifest, exists := files[spec.folder+".json"]
@@ -215,13 +274,21 @@ func (p *LocalBundleProvider) indexProfileTree(files map[string][]byte, folder, 
 				continue
 			}
 			base := strings.TrimPrefix(filename, prefix)
-			if strings.Contains(base, "/") || !strings.HasSuffix(base, ".json") {
+			if !strings.HasSuffix(base, ".json") {
 				continue
 			}
-			name := strings.TrimSuffix(base, ".json")
+			name := strings.TrimSuffix(path.Base(base), ".json")
 			if marker := strings.LastIndex(name, " template "); marker > 0 {
 				key := localProfileKey{scope, category, name[:marker]}
+				namedKey := localProfileKey{scope, category, name}
+				if _, exists := p.namedTemplates[namedKey]; exists {
+					return fmt.Errorf("ambiguous %s companion %q", scope, name)
+				}
 				p.templates[key] = append(p.templates[key], raw)
+				p.namedTemplates[namedKey] = raw
+				continue
+			}
+			if strings.Contains(base, "/") {
 				continue
 			}
 			if err := add(category, name, filename); err != nil {

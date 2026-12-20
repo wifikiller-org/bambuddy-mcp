@@ -2,11 +2,25 @@ package analysis
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestLocalProfileProviderRejectsExcessDirectoryEntries(t *testing.T) {
+	root := t.TempDir()
+	for i := 0; i < profileBundleMaxFiles*2; i++ {
+		if err := os.Mkdir(filepath.Join(root, fmt.Sprintf("%05d", i)), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := LoadLocalProfileBundle(context.Background(), root, "BBL", "v1", "", "fixture")
+	if err == nil || !strings.Contains(err.Error(), "directory limit") {
+		t.Fatalf("expected directory limit error, got %v", err)
+	}
+}
 
 func writeProfileFixture(t *testing.T, root, name, content string) {
 	t.Helper()
@@ -74,6 +88,39 @@ func TestLocalProfileProviderResolvesScopedProfiles(t *testing.T) {
 	writeProfileFixture(t, root, "BBL/filament/same.json", `{"name":"same","value":"modified"}`)
 	if _, err := LoadLocalProfileBundle(ctx, root, "BBL", "2.5.3", identity.BundleDigest, "operator export"); err == nil || !strings.Contains(err.Error(), "digest mismatch") {
 		t.Fatalf("expected digest mismatch: %v", err)
+	}
+}
+
+func TestLocalProfileProviderDeclaredCompanions(t *testing.T) {
+	root := profileFixture(t)
+	profile := "BBL/machine/Bambu Lab A1 0.4 nozzle.json"
+	writeProfileFixture(t, root, profile, `{"name":"Bambu Lab A1 0.4 nozzle","type":"machine","inherits":"machine_base","instantiation":"true","include":["Bambu Lab A1 0.4 nozzle template layer_change_gcode"]}`)
+	writeProfileFixture(t, root, "BBL/machine/nested/Bambu Lab A1 0.4 nozzle template layer_change_gcode.json", `{"type":"machine","layer_change_gcode":"included"}`)
+	writeProfileFixture(t, root, "BBL/machine/Bambu Lab A1 0.4 nozzle template unused.json", `{"type":"machine","unused":"not included"}`)
+	writeProfileFixture(t, root, "BBL/machine/machine_base.json", `{"name":"machine_base","type":"machine","instantiation":"false","printable_height":"256"}`)
+	provider, err := LoadLocalProfileBundle(context.Background(), root, "BBL", "v1", "", "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := ResolveProvidedProfile(context.Background(), provider, "machine", "Bambu Lab A1 0.4 nozzle")
+	if err != nil || string(resolved.Values["layer_change_gcode"]) != `"included"` || resolved.Values["unused"] != nil {
+		t.Fatalf("declared includes: %+v, %v", resolved, err)
+	}
+	writeProfileFixture(t, root, profile, `{"name":"Bambu Lab A1 0.4 nozzle","type":"machine","include":["missing template"]}`)
+	provider, err = LoadLocalProfileBundle(context.Background(), root, "BBL", "v1", "", "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveProvidedProfile(context.Background(), provider, "machine", "Bambu Lab A1 0.4 nozzle"); err == nil || !strings.Contains(err.Error(), "missing template") {
+		t.Fatalf("missing declared companion accepted: %v", err)
+	}
+	writeProfileFixture(t, root, profile, `{"name":"Bambu Lab A1 0.4 nozzle","instantiation":"false"}`)
+	provider, err = LoadLocalProfileBundle(context.Background(), root, "BBL", "v1", "", "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveProvidedProfile(context.Background(), provider, "machine", "Bambu Lab A1 0.4 nozzle"); err == nil || !strings.Contains(err.Error(), "not an instantiable target") {
+		t.Fatalf("abstract target accepted: %v", err)
 	}
 }
 

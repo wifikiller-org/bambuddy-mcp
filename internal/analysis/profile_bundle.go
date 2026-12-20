@@ -68,6 +68,12 @@ func ResolveProfileBundle(bundle ProfileBundle, expectedVersion, name string) (R
 				return nil, fmt.Errorf("profile %q has incompatible category", current)
 			}
 		}
+		if declared, ok := values["instantiation"]; ok && current == name {
+			var concrete string
+			if json.Unmarshal(declared, &concrete) != nil || concrete != "true" {
+				return nil, fmt.Errorf("profile %q is not an instantiable target", current)
+			}
+		}
 		visiting[current] = true
 		defer delete(visiting, current)
 		var parent string
@@ -113,7 +119,7 @@ func ResolveProfileBundle(bundle ProfileBundle, expectedVersion, name string) (R
 			}
 		}
 		for key, value := range values {
-			if key != "inherits" && (key != "name" || current == name) {
+			if key != "inherits" && (key != "name" && key != "instantiation" || current == name) {
 				merged[key] = value
 			}
 		}
