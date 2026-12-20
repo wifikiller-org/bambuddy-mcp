@@ -2,6 +2,7 @@ package geometry
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -91,6 +92,15 @@ func TestExecutePlanReturnsStructuredReferenceAndLimitBlockers(t *testing.T) {
 			}, Result: "box"},
 			maxGeometry: 1 << 20,
 			code:        "duplicate_or_invalid_output",
+		},
+		{
+			name: "duplicate Boolean input",
+			plan: EditPlan{Operations: []EditOperation{
+				{Op: "create_box", Output: "box", SizeMM: &size, CenterMM: &center},
+				{Op: "boolean_union", Output: "joined", Inputs: []string{"box", "box"}},
+			}, Result: "joined"},
+			maxGeometry: 1 << 20,
+			code:        "duplicate_boolean_input",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -188,5 +198,42 @@ func TestLocalRotationAndGlobalTranslationComposeDeterministically(t *testing.T)
 		math.Abs(result.Bounds.Min.X+0.5) > 1e-9 || math.Abs(result.Bounds.Max.X-0.5) > 1e-9 ||
 		math.Abs(result.Bounds.Min.Y-9) > 1e-9 || math.Abs(result.Bounds.Max.Y-11) > 1e-9 {
 		t.Fatalf("local/global transformations were not composed: %+v", result)
+	}
+}
+
+func TestRotationNormalizesVeryLargeFiniteAxis(t *testing.T) {
+	size, center := Vec3{X: 1, Y: 1, Z: 1}, Vec3{}
+	axis, pivot := Vec3{X: 1e200, Y: 2e200, Z: 3e200}, Vec3{}
+	angle := 37.0
+	plan := EditPlan{
+		Operations: []EditOperation{
+			{Op: "create_box", Output: "box", SizeMM: &size, CenterMM: &center},
+			{Op: "rotate", Input: "box", Output: "rotated", Axis: &axis, AngleDegrees: &angle, PivotMM: &pivot},
+		},
+		Result: "rotated",
+	}
+	result, err := ExecutePlan(context.Background(), plan, nil, 32, 200_000, 300_000, 64<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "completed" || result.VolumeMM3 == nil || math.Abs(*result.VolumeMM3-1) > 1e-9 {
+		t.Fatalf("large finite rotation axis was not normalized correctly: %+v", result)
+	}
+}
+
+func TestExecutePlanAllowsConfiguredMaximumOperationCount(t *testing.T) {
+	size := Vec3{X: 1, Y: 1, Z: 1}
+	operations := make([]EditOperation, MaxPlanOperations)
+	for i := range operations {
+		center := Vec3{X: float64(i * 2)}
+		operations[i] = EditOperation{Op: "create_box", Output: fmt.Sprintf("box-%d", i), SizeMM: &size, CenterMM: &center}
+	}
+	plan := EditPlan{Operations: operations, Result: operations[len(operations)-1].Output}
+	result, err := ExecutePlan(context.Background(), plan, nil, len(operations), 200_000, 300_000, 64<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "completed" || len(result.Operations) != len(operations) {
+		t.Fatalf("plan with %d operations was not accepted: %+v", len(operations), result)
 	}
 }

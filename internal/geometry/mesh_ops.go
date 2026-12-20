@@ -12,7 +12,7 @@ import (
 )
 
 func ConeFrustum(bottomRadius, topRadius, height float64, segments int, origin Vec3) (Mesh, error) {
-	if !positiveFinite(bottomRadius) || !finite(topRadius) || topRadius < 0 ||
+	if !finite(bottomRadius) || bottomRadius < 0 || !finite(topRadius) || topRadius < 0 ||
 		(bottomRadius <= 0 && topRadius <= 0) || !positiveFinite(height) ||
 		segments < 3 || segments > MaxPrimitiveSegments ||
 		!finite(origin.X) || !finite(origin.Y) || !finite(origin.Z) {

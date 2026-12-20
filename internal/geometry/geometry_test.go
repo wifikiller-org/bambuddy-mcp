@@ -29,6 +29,11 @@ func TestPrimitiveMeshesAreClosedAndHaveExpectedMeasures(t *testing.T) {
 			wantVolume: (64 * 2 * math.Sin(2*math.Pi/64) * 5) / 3,
 		},
 		{
+			name:       "cone with zero bottom radius",
+			mesh:       mustMesh(t, func() (Mesh, error) { return ConeFrustum(0, 2, 5, 64, Vec3{}) }),
+			wantVolume: (64 * 2 * math.Sin(2*math.Pi/64) * 5) / 3,
+		},
+		{
 			name:       "frustum with apex",
 			mesh:       mustMesh(t, func() (Mesh, error) { return ConeFrustum(2, 0, 5, 64, Vec3{}) }),
 			wantVolume: (64 * 2 * math.Sin(2*math.Pi/64) * 5) / 3,
@@ -82,6 +87,16 @@ func TestPrimitiveMeshesAreClosedAndHaveExpectedMeasures(t *testing.T) {
 				t.Fatalf("box centroid is incorrect: %+v", inspection.CentroidMM)
 			}
 		})
+	}
+}
+
+func TestOnSegmentRequiresCollinearity(t *testing.T) {
+	a, b := Vec2{X: 0, Y: 0}, Vec2{X: 10, Y: 10}
+	if onSegment(a, b, Vec2{X: 1, Y: 2}) {
+		t.Fatal("point inside the segment bounds but off its line was accepted")
+	}
+	if !onSegment(a, b, Vec2{X: 5, Y: 5}) {
+		t.Fatal("collinear point on the segment was rejected")
 	}
 }
 

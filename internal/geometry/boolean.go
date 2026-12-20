@@ -11,8 +11,16 @@ import (
 )
 
 const (
-	defaultBooleanInputFaces  = 100_000
-	defaultBooleanOutputFaces = 200_000
+	// MaxBooleanInputFaces bounds conversion work for a single Boolean input.
+	MaxBooleanInputFaces = 100_000
+	// MaxBooleanTotalInputFaces bounds conversion work across all Boolean inputs.
+	MaxBooleanTotalInputFaces = 100_000
+	// MaxBooleanTotalInputVertices bounds vertex conversion work across all inputs.
+	MaxBooleanTotalInputVertices = 1_000_000
+	// MaxBooleanInputBodies bounds allocations and bookkeeping for Boolean inputs.
+	MaxBooleanInputBodies = 128
+	// MaxBooleanOutputFaces bounds the resulting Boolean mesh.
+	MaxBooleanOutputFaces = 200_000
 )
 
 type BooleanOperation string
@@ -58,23 +66,37 @@ func Boolean(ctx context.Context, operation BooleanOperation, inputs []Mesh, req
 	if len(inputs) < minimumInputs {
 		return Mesh{}, BooleanReport{}, &OperationError{Code: "invalid_input_count", Message: "Boolean operation requires at least two input bodies"}
 	}
+	if len(inputs) > MaxBooleanInputBodies {
+		return Mesh{}, BooleanReport{}, &OperationError{Code: "boolean_input_count_limit", Message: fmt.Sprintf("Boolean operation has %d input bodies; limit is %d", len(inputs), MaxBooleanInputBodies)}
+	}
+	var totalInputFaces, totalInputVertices int64
+	for i, input := range inputs {
+		faces, vertices := int64(len(input.Faces)), int64(len(input.Vertices))
+		if faces > MaxBooleanInputFaces {
+			return Mesh{}, BooleanReport{}, &OperationError{Code: "input_face_limit", Message: fmt.Sprintf("input %d has %d faces; per-input limit is %d", i, faces, MaxBooleanInputFaces)}
+		}
+		if totalInputFaces > MaxBooleanTotalInputFaces-faces ||
+			totalInputVertices > MaxBooleanTotalInputVertices-vertices {
+			return Mesh{}, BooleanReport{}, &OperationError{Code: "boolean_input_budget_exceeded", Message: "Boolean inputs exceed the cumulative face or vertex conversion budget"}
+		}
+		totalInputFaces += faces
+		totalInputVertices += vertices
+	}
 	options := meshbool.DefaultOptions3D()
-	options.MaxInputTriangles = defaultBooleanInputFaces
-	options.MaxOutputTriangles = defaultBooleanOutputFaces
-	options.MaxTotalFragments = defaultBooleanOutputFaces
+	options.MaxInputTriangles = MaxBooleanInputFaces
+	options.MaxOutputTriangles = MaxBooleanOutputFaces
+	options.MaxTotalFragments = MaxBooleanOutputFaces
 
 	converted := make([]*model3d.Mesh, len(inputs))
 	for i, input := range inputs {
 		if err := ctx.Err(); err != nil {
 			return Mesh{}, BooleanReport{}, err
 		}
-		if len(input.Faces) > defaultBooleanInputFaces {
-			return Mesh{}, BooleanReport{}, &OperationError{Code: "input_face_limit", Message: fmt.Sprintf("input %d has %d faces; limit is %d", i, len(input.Faces), defaultBooleanInputFaces)}
-		}
-		if err := validateBooleanInput(ctx, input); err != nil {
+		backendMesh, err := validateBooleanInput(ctx, input)
+		if err != nil {
 			return Mesh{}, BooleanReport{}, &OperationError{Code: "invalid_input_mesh", Message: fmt.Sprintf("input %d: %v", i, err)}
 		}
-		converted[i] = toModel3D(input)
+		converted[i] = backendMesh
 	}
 
 	var result *model3d.Mesh
@@ -113,7 +135,7 @@ func Boolean(ctx context.Context, operation BooleanOperation, inputs []Mesh, req
 	if err != nil {
 		return Mesh{}, BooleanReport{}, &OperationError{Code: "result_validation_failed", Message: err.Error()}
 	}
-	if len(mesh.Faces) > defaultBooleanOutputFaces {
+	if len(mesh.Faces) > MaxBooleanOutputFaces {
 		return Mesh{}, BooleanReport{}, &OperationError{Code: "output_face_limit", Message: "Boolean result exceeds the output face limit"}
 	}
 	if inspection.DegenerateFaceCount != 0 || !inspection.EdgeManifold || !inspection.ConsistentlyOriented {
@@ -136,24 +158,24 @@ func Boolean(ctx context.Context, operation BooleanOperation, inputs []Mesh, req
 	}, nil
 }
 
-func validateBooleanInput(ctx context.Context, mesh Mesh) error {
+func validateBooleanInput(ctx context.Context, mesh Mesh) (*model3d.Mesh, error) {
 	if err := mesh.Validate(); err != nil {
-		return err
+		return nil, err
 	}
 	inspection, err := inspect(ctx, mesh, true)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !inspection.Closed || !inspection.EdgeManifold || !inspection.ConsistentlyOriented ||
 		inspection.DegenerateFaceCount != 0 || inspection.VolumeMM3 == nil ||
 		*inspection.VolumeMM3 <= zeroVolumeMM3 || inspection.SignedVolumeMM3 <= zeroVolumeMM3 {
-		return errors.New("input must be closed, edge-manifold, consistently oriented, non-degenerate and have positive volume")
+		return nil, errors.New("input must be closed, edge-manifold, consistently oriented, non-degenerate and have positive volume")
 	}
 	backendMesh := toModel3D(mesh)
 	if backendMesh.NeedsRepair() || backendMesh.SelfIntersections() != 0 {
-		return errors.New("input requires repair or contains self-intersections")
+		return nil, errors.New("input requires repair or contains self-intersections")
 	}
-	return nil
+	return backendMesh, nil
 }
 
 func checkRequirements(inspection Inspection, requirements BooleanRequirements) error {

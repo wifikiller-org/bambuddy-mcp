@@ -291,7 +291,8 @@ func segmentsIntersect(a, b, c, d Vec2) bool {
 }
 
 func onSegment(a, b, point Vec2) bool {
-	return point.X >= math.Min(a.X, b.X)-polygonTolerance &&
+	return nearZero(cross2(a, b, point)) &&
+		point.X >= math.Min(a.X, b.X)-polygonTolerance &&
 		point.X <= math.Max(a.X, b.X)+polygonTolerance &&
 		point.Y >= math.Min(a.Y, b.Y)-polygonTolerance &&
 		point.Y <= math.Max(a.Y, b.Y)+polygonTolerance

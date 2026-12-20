@@ -2,6 +2,7 @@ package geometry
 
 import (
 	"context"
+	"errors"
 	"math"
 	"testing"
 )
@@ -125,6 +126,28 @@ func TestBooleanRejectsOpenMesh(t *testing.T) {
 	}
 }
 
+func TestBooleanPreflightsInputCountAndCumulativeFaceBudget(t *testing.T) {
+	if _, _, err := Boolean(
+		context.Background(),
+		BooleanUnion,
+		make([]Mesh, MaxBooleanInputBodies+1),
+		BooleanRequirements{},
+	); err == nil {
+		t.Fatal("Boolean input-count limit was not enforced before mesh validation")
+	}
+
+	faces := make([]Face, MaxBooleanTotalInputFaces/2+1)
+	inputs := []Mesh{
+		{Faces: faces},
+		{Faces: faces},
+	}
+	_, _, err := Boolean(context.Background(), BooleanUnion, inputs, BooleanRequirements{})
+	var operationError *OperationError
+	if !errors.As(err, &operationError) || operationError.Code != "boolean_input_budget_exceeded" {
+		t.Fatalf("cumulative face budget error = %v, want boolean_input_budget_exceeded", err)
+	}
+}
+
 func TestExtrusionWithHoleHasExpectedVolume(t *testing.T) {
 	mesh, err := ExtrudePolygonWithHoles(
 		[]Vec2{{0, 0}, {10, 0}, {10, 10}, {0, 10}},
@@ -142,6 +165,25 @@ func TestExtrusionWithHoleHasExpectedVolume(t *testing.T) {
 	if inspection.VolumeMM3 == nil || math.Abs(*inspection.VolumeMM3-168) > 1e-8 ||
 		!inspection.Closed || !inspection.EdgeManifold || inspection.SurfaceComponents != 1 {
 		t.Fatalf("unexpected extrusion-with-hole result: %+v", inspection)
+	}
+}
+
+func TestExtrusionWithSquareHoleInsideDiamond(t *testing.T) {
+	mesh, err := ExtrudePolygonWithHoles(
+		[]Vec2{{X: -10}, {Y: -10}, {X: 10}, {Y: 10}},
+		[][]Vec2{{{X: -1, Y: -1}, {X: 1, Y: -1}, {X: 1, Y: 1}, {X: -1, Y: 1}}},
+		1,
+		Vec3{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspection, err := Inspect(context.Background(), mesh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspection.VolumeMM3 == nil || math.Abs(*inspection.VolumeMM3-196) > 1e-8 {
+		t.Fatalf("diamond extrusion with square hole volume = %v, want 196", inspection.VolumeMM3)
 	}
 }
 

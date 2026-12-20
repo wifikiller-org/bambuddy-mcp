@@ -12,7 +12,11 @@ import (
 	"time"
 )
 
-const EngineVersion = "0.32.0"
+const (
+	EngineVersion = "0.32.0"
+	// MaxPlanOperations is the hard ceiling shared by direct plan execution and configured requests.
+	MaxPlanOperations = 64
+)
 
 type PlanSource struct {
 	Ref       string `json:"ref" jsonschema:"Unique plan-local reference used by import_body"`
@@ -131,8 +135,8 @@ func ExecutePlan(ctx context.Context, plan EditPlan, sources map[string]SourceBo
 	if len(plan.Sources) > 8 {
 		return PreviewResult{}, &OperationError{Code: "source_count_limit", Message: "plan exceeds the eight-source hard limit"}
 	}
-	if len(plan.Operations) == 0 || len(plan.Operations) > 32 {
-		return PreviewResult{}, &OperationError{Code: "operation_count_limit", Message: "plan must contain between one and 32 operations"}
+	if len(plan.Operations) == 0 || len(plan.Operations) > MaxPlanOperations {
+		return PreviewResult{}, &OperationError{Code: "operation_count_limit", Message: fmt.Sprintf("plan must contain between one and %d operations", MaxPlanOperations)}
 	}
 	if maxBodies < 1 || maxVertices < 1 || maxFaces < 1 || maxGeometryBytes < 1 {
 		return PreviewResult{}, errors.New("geometry resource limits must be positive")
@@ -449,6 +453,16 @@ func executeOperation(ctx context.Context, operation EditOperation, sources map[
 		if len(operation.Inputs) < 2 {
 			return Mesh{}, nil, &OperationError{Code: "invalid_input_count", Message: "Boolean operation requires at least two input references"}
 		}
+		if len(operation.Inputs) > MaxBooleanInputBodies {
+			return Mesh{}, nil, &OperationError{Code: "boolean_input_count_limit", Message: fmt.Sprintf("Boolean operation has %d input references; limit is %d", len(operation.Inputs), MaxBooleanInputBodies)}
+		}
+		seenInputs := make(map[string]bool, len(operation.Inputs))
+		for _, ref := range operation.Inputs {
+			if seenInputs[ref] {
+				return Mesh{}, nil, &OperationError{Code: "duplicate_boolean_input", Message: fmt.Sprintf("Boolean input reference %q appears more than once", ref)}
+			}
+			seenInputs[ref] = true
+		}
 		inputs := make([]Mesh, len(operation.Inputs))
 		for i, ref := range operation.Inputs {
 			mesh, ok := bodies[ref]
@@ -567,11 +581,14 @@ func transformMatrix(operation EditOperation) ([12]float64, error) {
 			!finiteVec3(*operation.Axis) || !finiteVec3(*operation.PivotMM) || !finite(*operation.AngleDegrees) {
 			return matrix, &OperationError{Code: "invalid_transform", Message: "rotate requires a finite axis, angle_degrees and pivot_mm"}
 		}
-		axisLength := math.Sqrt(operation.Axis.X*operation.Axis.X + operation.Axis.Y*operation.Axis.Y + operation.Axis.Z*operation.Axis.Z)
-		if axisLength <= 1e-12 {
-			return matrix, &OperationError{Code: "invalid_transform", Message: "rotation axis must be non-zero"}
+		axisLength := math.Hypot(math.Hypot(operation.Axis.X, operation.Axis.Y), operation.Axis.Z)
+		if !finite(axisLength) || axisLength <= 1e-12 {
+			return matrix, &OperationError{Code: "invalid_transform", Message: "rotation axis must have a finite non-zero length"}
 		}
 		x, y, z := operation.Axis.X/axisLength, operation.Axis.Y/axisLength, operation.Axis.Z/axisLength
+		if !finite(x) || !finite(y) || !finite(z) {
+			return matrix, &OperationError{Code: "invalid_transform", Message: "rotation axis normalization produced non-finite values"}
+		}
 		angle := *operation.AngleDegrees * math.Pi / 180
 		c, s, t := math.Cos(angle), math.Sin(angle), 1-math.Cos(angle)
 		matrix = [12]float64{
@@ -661,7 +678,7 @@ func EngineConfigHash(maxBodies, maxVertices, maxFaces, maxGeometryBytes int, ad
 	for i, value := range values {
 		configuration[i] = fmt.Sprint(value)
 	}
-	config := fmt.Sprintf("engine=%s;boolean=meshbool-v0.1.14;limits=%s;boolean_input_faces=%d;boolean_output_faces=%d",
-		EngineVersion, strings.Join(configuration, ","), defaultBooleanInputFaces, defaultBooleanOutputFaces)
+	config := fmt.Sprintf("engine=%s;boolean=meshbool-v0.1.14;limits=%s;boolean_input_bodies=%d;boolean_input_faces=%d;boolean_total_input_faces=%d;boolean_total_input_vertices=%d;boolean_output_faces=%d",
+		EngineVersion, strings.Join(configuration, ","), MaxBooleanInputBodies, MaxBooleanInputFaces, MaxBooleanTotalInputFaces, MaxBooleanTotalInputVertices, MaxBooleanOutputFaces)
 	return sha256Hex([]byte(config))
 }
