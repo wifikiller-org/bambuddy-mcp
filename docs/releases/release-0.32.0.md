@@ -109,7 +109,7 @@ or hard-code them. Example shape:
 }
 ```
 
-## Known limitations and PR #74 recommendations
+## Known limitations and follow-up recommendations
 
 - Boolean stability is bounded by the pinned mesh backend and configured face
   limits; coplanar or unsupported topology failures are returned as blockers.
