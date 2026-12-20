@@ -39,7 +39,7 @@ var (
 	GeometrySources        = Limit{"MCP_GEOMETRY_MAX_SOURCES", 4, 8}
 	GeometryBytes          = Limit{"MCP_GEOMETRY_MAX_BYTES", 64 << 20, 512 << 20}
 	GeometryTempBytes      = Limit{"MCP_GEOMETRY_MAX_TEMP_BYTES", 128 << 20, 512 << 20}
-	GeometryRuntimeSeconds = Limit{"MCP_GEOMETRY_MAX_RUNTIME_SECONDS", 60, 115}
+	GeometryRuntimeSeconds = Limit{"MCP_GEOMETRY_MAX_RUNTIME_SECONDS", 60, 100}
 	GeometryParallelism    = Limit{"MCP_GEOMETRY_MAX_PARALLELISM", 1, 4}
 	GeometryWorkerMemoryMB = Limit{"MCP_GEOMETRY_WORKER_MEMORY_MB", 512, 2048}
 )

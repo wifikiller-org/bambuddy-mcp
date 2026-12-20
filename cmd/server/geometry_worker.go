@@ -112,7 +112,14 @@ func previewGeometryEditWithExecutable(ctx context.Context, client *bambuddy.Cli
 	if len(input) > geometryWorkerRequestLimit {
 		return geometry.PreviewResult{}, fmt.Errorf("geometry worker request exceeds %d bytes", geometryWorkerRequestLimit)
 	}
-	timeoutCtx, cancel := context.WithTimeout(ctx, time.Duration(limits.GeometryRuntimeSeconds.Value())*time.Second)
+	workerDuration := time.Duration(limits.GeometryRuntimeSeconds.Value()) * time.Second
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining := time.Until(deadline)
+		if remaining < workerDuration {
+			workerDuration = remaining
+		}
+	}
+	timeoutCtx, cancel := context.WithTimeout(ctx, workerDuration)
 	defer cancel()
 	if executable == "" {
 		executable, err = os.Executable()

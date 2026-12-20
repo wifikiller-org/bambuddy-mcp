@@ -232,6 +232,34 @@ func TestInspectAllowMixedRejectsDisjointShellEvenWhenEnabled(t *testing.T) {
 	}
 }
 
+func TestInspectAllowMixedRejectsDisjointCubeInsideLPrismBounds(t *testing.T) {
+	outer := mustMesh(t, func() (Mesh, error) {
+		return ExtrudePolygon(
+			[]Vec2{{0, 0}, {4, 0}, {4, 1}, {1, 1}, {1, 4}, {0, 4}},
+			4,
+			Vec3{},
+		)
+	})
+	reversed := mustMesh(t, func() (Mesh, error) {
+		return Box(Vec3{X: 1, Y: 1, Z: 1}, Vec3{X: 2, Y: 2, Z: 1})
+	})
+	for i := range reversed.Faces {
+		reversed.Faces[i][1], reversed.Faces[i][2] = reversed.Faces[i][2], reversed.Faces[i][1]
+	}
+	offset := uint32(len(outer.Vertices))
+	outer.Vertices = append(outer.Vertices, reversed.Vertices...)
+	for _, face := range reversed.Faces {
+		outer.Faces = append(outer.Faces, Face{face[0] + offset, face[1] + offset, face[2] + offset})
+	}
+	inspection, err := inspect(context.Background(), outer, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspection.VolumeMM3 != nil || inspection.VolumeStatus != "unknown_mixed_component_orientation" {
+		t.Fatalf("disjoint reversed shell inside L-prism bounds was accepted: %+v", inspection)
+	}
+}
+
 func TestTransformReflectionPreservesOutwardWinding(t *testing.T) {
 	mesh := mustMesh(t, func() (Mesh, error) { return Box(Vec3{X: 2, Y: 3, Z: 4}, Vec3{}) })
 	reflected, err := Transform(mesh, [12]float64{-1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 0, 0})
