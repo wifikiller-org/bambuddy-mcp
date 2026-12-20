@@ -230,6 +230,66 @@ func TestMCPInstanceDuplication(t *testing.T) {
 	}
 }
 
+func TestMCPGroupDuplicationReadbackAndStaleHashes(t *testing.T) {
+	objects := []testfixtures.ArrangeObject{
+		{Name: "mirrored", Paint: true, Parts: []testfixtures.Prism{testfixtures.Box(-8, -8, 8, 8, 10)}},
+		{Name: "other", Extruder: 2, Parts: []testfixtures.Prism{testfixtures.Box(-8, -8, 8, 8, 10)}},
+	}
+	source := testfixtures.Zip(testfixtures.ArrangeProject(objects, []testfixtures.ArrangeInstance{
+		{Object: 0, X: 60, Y: 60, Plate: 1, MirrorY: true}, {Object: 1, X: 85, Y: 60, Plate: 1},
+	}, 1, nil))
+	mock := &arrangeMock{source: source}
+	server := mock.serve(t)
+	defer server.Close()
+	client := reviewMCPSession(t, newMCPServer(bambuddy.New(server.URL, "test")))
+	args := map[string]any{
+		"id": 73, "object_id": 2, "instance_id": 0, "copies": 3,
+		"group": []any{map[string]any{"object_id": 4, "instance_id": 0}},
+		"group_positions": []any{
+			map[string]any{"x_mm": 75, "y_mm": 88}, map[string]any{"x_mm": 156, "y_mm": 88},
+			map[string]any{"x_mm": 75, "y_mm": 168}, map[string]any{"x_mm": 156, "y_mm": 168},
+		},
+		"edge_margin_mm": 20, "min_spacing_mm": 3, "resolution_mm": 0.5,
+	}
+	preview, failed := callData(t, client, "preview_instance_duplication", args)
+	if preview == nil || preview["writable"] != true {
+		t.Fatalf("group preview: %v %s", preview, errorText(failed))
+	}
+	args["expected_source_sha256"], args["expected_plan_sha256"] = preview["source_sha256"], preview["plan_sha256"]
+	args["filename"], args["folder_id"] = "group.3mf", 30
+	for _, field := range []string{"expected_source_sha256", "expected_plan_sha256"} {
+		bad := maps.Clone(args)
+		bad[field] = strings.Repeat("0", 64)
+		result, failed := callData(t, client, "patch_instance_duplication", bad)
+		if result != nil || !strings.Contains(errorText(failed), "hash") && !strings.Contains(errorText(failed), "plan differs") || mock.posts.Load() != 0 {
+			t.Fatalf("stale %s accepted: %v %s", field, result, errorText(failed))
+		}
+	}
+	result, failed := callData(t, client, "patch_instance_duplication", args)
+	if result == nil || mock.posts.Load() != 1 {
+		t.Fatalf("group patch: %v %s", result, errorText(failed))
+	}
+	readback := result["readback"].(map[string]any)
+	if readback["source_sha256_unchanged"] != true || readback["planned_instances_verified"] != json.Number("8") || readback["instances"] != json.Number("8") {
+		t.Fatalf("group readback: %v", readback)
+	}
+	stored := mock.stored.Load().([]byte)
+	p, err := analysis.OpenProjectArchive(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout, err := analysis.InspectProjectInstances(stored, p)
+	if err != nil || len(layout.Instances) != 8 {
+		t.Fatalf("stored group: %+v %v", layout, err)
+	}
+	for _, in := range layout.Instances {
+		_, mirrored, shear, err := in.LinearProperties()
+		if err != nil || shear || mirrored != (in.ObjectID == 2) || in.PlateID == nil || *in.PlateID != 1 {
+			t.Fatalf("stored group instance: %+v %v", in, err)
+		}
+	}
+}
+
 func TestMCPAutoArrange(t *testing.T) {
 	mock := &arrangeMock{source: arrangeSource()}
 	server := mock.serve(t)

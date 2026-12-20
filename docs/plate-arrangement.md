@@ -10,7 +10,7 @@ plate using their real XY contours:
 
 | Tool | Kind | Purpose |
 | --- | --- | --- |
-| `preview_instance_duplication` | read-only | Plan additional copies of one exact instance |
+| `preview_instance_duplication` | read-only | Plan additional copies of one instance or an explicitly positioned group |
 | `patch_instance_duplication` | write | Save a previewed duplication as a new unsliced 3MF |
 | `preview_auto_arrange` | read-only | Arrange existing instances, maximize copies or place a fixed count |
 | `patch_auto_arrange` | write | Save a previewed arrangement as a new unsliced 3MF |
@@ -136,11 +136,22 @@ evidence. The validator does not change the arrangement write guard.
 | `copies` | Additional copies, 1–200 |
 | `plate_id` | Destination plate; defaults to the template's plate |
 | `positions` | Optional list, one entry per copy: `{x_mm, y_mm, rotation_z_degrees}`. Coordinates are the plate-local position of the copy's origin; rotation is counter-clockwise relative to the template, ±360°. |
+| `group` | Additional `{object_id, instance_id}` members; each must be unique, printable and on the anchor's plate. |
+| `group_positions` | For a group, required instead of `positions`: exactly `copies + 1` anchor positions, the first for the original group and the rest for new sets. Each rotation applies to the whole group about the anchor. |
 
 Without `positions`, copies keep the template rotation. They take the
 lowest-then-leftmost contour-free positions on the destination plate. Every
 printable instance already on that plate, including the template, is a
 fixed obstacle. This proposal is deterministic and not time-limited.
+
+For group duplication, positions are explicit: select centered coordinates
+using the inspected geometry and preview's bounding-box and collision checks.
+Members keep their relative offsets, Z positions, handedness and settings.
+Mirrored nonsingular, unsheared transforms are supported for duplication and
+Z rotation; sheared or singular templates are refused. The preview validates
+all members, their allowances and other plate objects, not just the anchor.
+The group counts in `duplication` describe selected members, not every
+instance of each object. At most 512 placements are supported per plan.
 
 The result reports `source_sha256` and `plan_sha256`, the full `plan`, and
 `duplication.existing_instances`, `new_instances`, `total_instances`,
@@ -150,6 +161,9 @@ footprint areas in `instances`. Further fields are `collisions`,
 `print_area_violations`, `min_spacing_lower_bound_mm`,
 `geometry_validation`, the existing bounding-box `bounding_box_check`,
 `warnings` and `writable`.
+The validation's absolute `rotation_z_degrees` is null when the transform
+has no unambiguous Euler rotation, including mirrored instances; the plan
+still reports each applied `rotation_z_delta_degrees` and full transform.
 
 ```json
 {"id": 140, "object_id": 2, "instance_id": 0, "copies": 3}
@@ -161,6 +175,21 @@ footprint areas in `instances`. Further fields are `collisions`,
                {"x_mm": 190, "y_mm": 190}],
  "min_spacing_mm": 4}
 ```
+
+For example, if the second part is 25 mm to the right of the anchor and
+both are 16 mm square, four centered sets on a 256 mm bed can be previewed
+with:
+
+```json
+{"id": 140, "object_id": 2, "instance_id": 0, "copies": 3,
+ "group": [{"object_id": 4, "instance_id": 0}],
+ "group_positions": [{"x_mm": 75, "y_mm": 88}, {"x_mm": 156, "y_mm": 88},
+                     {"x_mm": 75, "y_mm": 168}, {"x_mm": 156, "y_mm": 168}],
+ "edge_margin_mm": 20, "min_spacing_mm": 3}
+```
+
+Coordinates must be chosen for the actual model; this example does not
+establish that another model fits.
 
 ## `patch_instance_duplication`
 
@@ -214,9 +243,9 @@ stays fixed. Other printable instances of the same object that stay fixed are
 counted as `retained_instances` and included in `count`, `max_count` and
 `instance_count`. A total that does not exceed them is refused. In
 `arrange_existing`, every printable instance on the plate is planned; some
-may be left in place. Non-printable instances stay fixed. Mirrored and
-sheared instances are listed in `search.translation_only_instances` and
-require 0 among the allowed rotations.
+may be left in place. Non-printable instances stay fixed. Mirrored instances
+support Z rotations; sheared instances are listed in
+`search.translation_only_instances` and require 0 among the allowed rotations.
 
 The result reports:
 

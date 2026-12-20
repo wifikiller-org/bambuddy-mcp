@@ -113,7 +113,8 @@ func zOnlyChange(src, m matrix) bool {
 		_, _, _, err := (ProjectInstance{Transform: src}).LinearProperties()
 		return err == nil
 	}
-	if rotationXYZ(m) == nil {
+	_, _, shear, err := (ProjectInstance{Transform: src}).LinearProperties()
+	if err != nil || shear {
 		return false
 	}
 	for i := 0; i < 9; i += 3 {
@@ -207,7 +208,8 @@ func validatePlanIdentities(layout InstanceLayout, placements []PlannedInstance)
 		if src.PlateID == nil || src.PlatePosition == nil {
 			return nil, fmt.Errorf("instance %d/%d needs an unambiguous plate assignment", src.ObjectID, src.InstanceID)
 		}
-		if (src.Rotation == nil && (p.CopyOf != nil || p.RotationZ != 0 || !linearEqual(src.Transform, p.Transform))) || !zOnlyChange(src.Transform, p.Transform) {
+		_, _, shear, err := src.LinearProperties()
+		if err != nil || (shear && (p.CopyOf != nil || p.RotationZ != 0 || !linearEqual(src.Transform, p.Transform))) || !zOnlyChange(src.Transform, p.Transform) {
 			return nil, fmt.Errorf("planned transform for %d/%d is not a Z rotation and XY move of its source", p.ObjectID, p.InstanceID)
 		}
 	}

@@ -329,6 +329,170 @@ func TestDuplicationReportsCollisionsSpacingAndArea(t *testing.T) {
 	}
 }
 
+func TestMirroredDuplicationAndFixedCount(t *testing.T) {
+	data, p := arrangeFixture(t, []testfixtures.ArrangeObject{{Name: "asymmetric", Parts: []testfixtures.Prism{testfixtures.Box(0, 0, 30, 18, 10)}}},
+		[]testfixtures.ArrangeInstance{{X: 60, Y: 60, Plate: 1, MirrorY: true}}, 1, nil)
+	ctx := context.Background()
+	layout, err := InspectProjectInstances(data, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := layout.Instances[0]
+	plan, _, err := PlanDuplication(ctx, data, p, DuplicationRequest{Target: src.InstanceIdentity, Copies: 2,
+		Positions: []DuplicatePosition{{X: 120, Y: 60}, {X: 180, Y: 60, RotationZ: 90}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !linearEqual(src.Transform, plan.Placements[0].Transform) ||
+		plan.Placements[1].Transform != placedTransform(src, XYZ{}, 180, 60, 90) {
+		t.Fatalf("incorrect transforms: %+v", plan.Placements)
+	}
+	ev, err := EvaluatePlan(ctx, data, p, plan)
+	if err != nil || !ev.Validation.Valid {
+		t.Fatalf("duplication: %v %+v", err, ev)
+	}
+	for _, in := range ev.After.Instances {
+		_, mirrored, shear, err := in.LinearProperties()
+		if err != nil || !mirrored || shear {
+			t.Fatalf("reflection lost: %+v %v", in, err)
+		}
+	}
+	if got := ev.After.Instances[2].PlateBounds; got.Min.X != 180 || got.Max.X != 198 || got.Min.Y != 60 || got.Max.Y != 90 {
+		t.Fatalf("rotated mirrored geometry: %+v", got)
+	}
+	out, ev := runArrange(t, data, p, AutoArrangeRequest{Mode: ModeFixedCount, PlateID: 1, Target: first, Count: 4,
+		Rotations: []float64{90}, Strategy: "grid", Options: ArrangeOptions{ResolutionMM: ptr(0.5)}})
+	if !out.Satisfied || len(ev.After.Instances) != 4 {
+		t.Fatalf("fixed count: %+v", out)
+	}
+	if err := VerifyArrangePlan(ctx, data, p, out.Plan); err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range ev.After.Instances {
+		_, mirrored, _, err := in.LinearProperties()
+		if err != nil || !mirrored {
+			t.Fatalf("fixed count reflection: %+v %v", in, err)
+		}
+	}
+}
+
+func TestGroupDuplicationCenteredAndValidated(t *testing.T) {
+	objects := []testfixtures.ArrangeObject{box("first", 16, 16), box("second", 16, 16)}
+	objects[0].Paint, objects[1].Extruder = true, 2
+	data, p := arrangeFixture(t, objects, []testfixtures.ArrangeInstance{
+		{Object: 0, X: 60, Y: 60, Plate: 1, MirrorY: true, Z: 2}, {Object: 1, X: 85, Y: 60, Plate: 1},
+	}, 1, nil)
+	req := DuplicationRequest{Target: InstanceIdentity{2, 0}, Group: []InstanceIdentity{{4, 0}}, Copies: 3,
+		GroupPositions: []DuplicatePosition{{X: 75, Y: 88}, {X: 156, Y: 88}, {X: 75, Y: 168}, {X: 156, Y: 168}},
+		Options:        ArrangeOptions{EdgeMarginMM: ptr(20), MinSpacingMM: ptr(3), Brim: "explicit", BrimMM: ptr(1), ResolutionMM: ptr(0.5)}}
+	ctx := context.Background()
+	plan, out, err := PlanDuplication(ctx, data, p, req)
+	if err != nil || out.NewInstances != 6 || len(plan.Placements) != 8 {
+		t.Fatalf("group plan: %+v %v", out, err)
+	}
+	ev, err := EvaluatePlan(ctx, data, p, plan)
+	if err != nil || !ev.Validation.Valid {
+		t.Fatalf("group evaluation: %v %+v", err, ev)
+	}
+	for _, in := range ev.After.Instances {
+		_, mirrored, _, err := in.LinearProperties()
+		wantZ := 0.0
+		if in.ObjectID == 2 {
+			wantZ = 2
+		}
+		if err != nil || mirrored != (in.ObjectID == 2) || in.PlateID == nil || *in.PlateID != 1 || in.Position.Z != wantZ {
+			t.Fatalf("group instance: %+v %v", in, err)
+		}
+	}
+	minX, maxX, minY, maxY := math.Inf(1), math.Inf(-1), math.Inf(1), math.Inf(-1)
+	for _, in := range ev.After.Instances {
+		minX, maxX = math.Min(minX, in.PlateBounds.Min.X), math.Max(maxX, in.PlateBounds.Max.X)
+		minY, maxY = math.Min(minY, in.PlateBounds.Min.Y), math.Max(maxY, in.PlateBounds.Max.Y)
+	}
+	if (minX+maxX)/2 != 128 || (minY+maxY)/2 != 128 {
+		t.Fatalf("not centered: %v %v %v %v", minX, maxX, minY, maxY)
+	}
+	for _, name := range []string{"3D/Objects/object_1.model", "3D/Objects/object_2.model", ProjectSettingsMember} {
+		a, _ := Member(data, name, 1<<20)
+		b, _ := Member(ev.Edited, name, 1<<20)
+		if !bytes.Equal(a, b) {
+			t.Fatalf("%s changed", name)
+		}
+	}
+	rotated := req
+	rotated.GroupPositions = append([]DuplicatePosition(nil), req.GroupPositions...)
+	rotated.GroupPositions[1].RotationZ = 90
+	plan, _, err = PlanDuplication(ctx, data, p, rotated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := plan.Placements[2], plan.Placements[3]
+	if math.Abs(b.PositionMM.X-a.PositionMM.X) > 1e-9 || math.Abs(b.PositionMM.Y-a.PositionMM.Y-25) > 1e-9 {
+		t.Fatalf("group rotation lost relative offsets: %+v %+v", a, b)
+	}
+	ev, err = EvaluatePlan(ctx, data, p, plan)
+	if err != nil || !ev.Validation.Valid {
+		t.Fatalf("rotated group: %v %+v", err, ev)
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*DuplicationRequest)
+		kind string
+	}{
+		{"collision", func(r *DuplicationRequest) { r.GroupPositions[1] = r.GroupPositions[0] }, "collision"},
+		{"outside", func(r *DuplicationRequest) { r.GroupPositions[1].X = 255 }, "outside_printable_area"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := req
+			bad.GroupPositions = append([]DuplicatePosition(nil), req.GroupPositions...)
+			tc.edit(&bad)
+			plan, _, err := PlanDuplication(ctx, data, p, bad)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ev, err := EvaluatePlan(ctx, data, p, plan)
+			if err != nil || ev.Validation.Valid {
+				t.Fatalf("invalid group accepted: %v %+v", err, ev)
+			}
+			found := false
+			for _, v := range ev.Validation.Violations {
+				found = found || v.Kind == tc.kind
+			}
+			if !found {
+				t.Fatalf("missing %s: %+v", tc.kind, ev.Validation.Violations)
+			}
+		})
+	}
+}
+
+func TestDuplicationRejectsInvalidLinearTransforms(t *testing.T) {
+	for _, tc := range []struct{ linear, want string }{
+		{"1 0.25 0 0 1 0 0 0 1", "sheared"},
+		{"1 0 0 0 0 0 0 0 1", "singular"},
+	} {
+		data, p := arrangeFixture(t, []testfixtures.ArrangeObject{box("part", 10, 10)},
+			[]testfixtures.ArrangeInstance{{X: 60, Y: 60, Plate: 1, Linear: tc.linear}}, 1, nil)
+		_, _, err := PlanDuplication(context.Background(), data, p, DuplicationRequest{Target: InstanceIdentity{2, 0}, Copies: 1})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s: %v", tc.linear, err)
+		}
+	}
+}
+
+func TestGroupDuplicationRejectsInvalidMembers(t *testing.T) {
+	data, p := arrangeFixture(t, []testfixtures.ArrangeObject{box("part", 10, 10)},
+		[]testfixtures.ArrangeInstance{{X: 40, Y: 40, Plate: 1}, {X: 70, Y: 70, Plate: 2}}, 2, nil)
+	base := DuplicationRequest{Target: InstanceIdentity{2, 0}, Copies: 1,
+		GroupPositions: []DuplicatePosition{{X: 40, Y: 40}, {X: 100, Y: 100}}}
+	for _, id := range []InstanceIdentity{{2, 0}, {2, 1}, {2, 9}} {
+		req := base
+		req.Group = []InstanceIdentity{id}
+		if _, _, err := PlanDuplication(context.Background(), data, p, req); err == nil {
+			t.Fatalf("invalid group member accepted: %+v", id)
+		}
+	}
+}
+
 func TestPlanHashDetectsManipulation(t *testing.T) {
 	data, p := arrangeFixture(t, []testfixtures.ArrangeObject{box("rect", 40, 30)}, []testfixtures.ArrangeInstance{{X: 60, Y: 60, Plate: 1}}, 1, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

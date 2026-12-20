@@ -18,12 +18,14 @@ type ArrangeShared struct {
 }
 
 type DuplicationInput struct {
-	ID         int                          `json:"id" jsonschema:"Unsliced library 3MF file ID"`
-	ObjectID   int                          `json:"object_id" jsonschema:"Bambu object ID from inspect_project_instances"`
-	InstanceID int                          `json:"instance_id" jsonschema:"Zero-based instance index of the template"`
-	Copies     int                          `json:"copies" jsonschema:"Number of additional copies, 1–200"`
-	PlateID    int                          `json:"plate_id,omitempty" jsonschema:"Destination plate ID; default the template's plate"`
-	Positions  []analysis.DuplicatePosition `json:"positions,omitempty" jsonschema:"Optional plate-local origin position and rotation per copy. Without positions, copies keep the template rotation and are fitted lowest-then-leftmost by contour."`
+	ID             int                          `json:"id" jsonschema:"Unsliced library 3MF file ID"`
+	ObjectID       int                          `json:"object_id" jsonschema:"Bambu object ID from inspect_project_instances"`
+	InstanceID     int                          `json:"instance_id" jsonschema:"Zero-based instance index of the template"`
+	Copies         int                          `json:"copies" jsonschema:"Number of additional copies, 1–200"`
+	PlateID        int                          `json:"plate_id,omitempty" jsonschema:"Destination plate ID; default the template's plate"`
+	Positions      []analysis.DuplicatePosition `json:"positions,omitempty" jsonschema:"Optional plate-local origin position and rotation per copy. Without positions, copies keep the template rotation and are fitted lowest-then-leftmost by contour."`
+	Group          []analysis.InstanceIdentity  `json:"group,omitempty" jsonschema:"Additional unique printable instances on the same plate to duplicate together with the anchor"`
+	GroupPositions []analysis.DuplicatePosition `json:"group_positions,omitempty" jsonschema:"Explicit anchor positions for the original group followed by each additional set; exactly copies+1 entries. Rotations apply to the entire group and preserve relative offsets."`
 	ArrangeShared
 }
 
@@ -66,7 +68,7 @@ const duplicationTimeout = 60 * time.Second
 
 func duplicationRequest(in DuplicationInput, sha string) analysis.DuplicationRequest {
 	return analysis.DuplicationRequest{SourceID: in.ID, SourceSHA: sha, Target: analysis.InstanceIdentity{ObjectID: in.ObjectID, InstanceID: in.InstanceID},
-		Copies: in.Copies, PlateID: in.PlateID, Positions: in.Positions, Options: in.ArrangeOptions, PrinterProfile: in.PrinterProfile}
+		Copies: in.Copies, PlateID: in.PlateID, Positions: in.Positions, Group: in.Group, GroupPositions: in.GroupPositions, Options: in.ArrangeOptions, PrinterProfile: in.PrinterProfile}
 }
 
 func planDuplication(ctx context.Context, data []byte, p *analysis.ProjectArchive, in DuplicationInput) (analysis.ArrangePlan, analysis.DuplicationOutcome, error) {
@@ -211,7 +213,7 @@ func writeVerifiedPlan(ctx context.Context, c *bambuddy.Client, plan analysis.Ar
 	}
 	plateTotal := 0
 	for _, in := range layout.Instances {
-		if in.Printable && in.PlateID != nil && *in.PlateID == plan.PlateID && (plan.Template == nil || in.ObjectID == plan.Template.ObjectID) {
+		if in.Printable && in.PlateID != nil && *in.PlateID == plan.PlateID && (plan.Template == nil || plan.Mode == analysis.ModeDuplicate && plan.RequestedCount != plan.NewCopies() || in.ObjectID == plan.Template.ObjectID) {
 			plateTotal++
 		}
 	}
@@ -253,7 +255,7 @@ func filamentEstimate(ctx context.Context, c *bambuddy.Client, id, count int) ma
 }
 
 func registerArrange(s *mcp.Server, c *bambuddy.Client) {
-	mcp.AddTool(s, &mcp.Tool{Name: "preview_instance_duplication", Description: "Preview additional copies of one exact 3MF instance on an unsliced project: proposed instance IDs, transforms, plate-local bounds, plate assignment, contour collisions, print-area violations and geometry validation. Copies share the mesh, paint, parts, modifiers and object settings. Read-only.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in DuplicationInput) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "preview_instance_duplication", Description: "Preview additional copies of one exact 3MF instance, or an explicitly positioned group, on an unsliced project. Supports unsheared mirrored instances and Z rotations. Reports instance IDs, transforms, plate-local bounds, contour collisions and print-area violations. Copies share mesh, paint, parts, modifiers and object settings. Read-only.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in DuplicationInput) (*mcp.CallToolResult, Output, error) {
 		data, p, err := readEditableLayout(ctx, c, in.ID)
 		if err != nil {
 			return nil, Output{}, err
