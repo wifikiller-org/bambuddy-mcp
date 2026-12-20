@@ -2,12 +2,13 @@ package geometry
 
 import (
 	"context"
+	"math"
 	"sort"
 )
 
 func shellsNested(ctx context.Context, m Mesh, parent []uint32, volume []float64, lo, hi []Vec3) (bool, error) {
-	outer := make(map[uint32][]Face)
-	inner := make(map[uint32]map[uint32]struct{})
+	shells := make(map[uint32][]Face)
+	var roots []uint32
 	for i, face := range m.Faces {
 		if i&4095 == 0 {
 			if err := ctx.Err(); err != nil {
@@ -15,21 +16,21 @@ func shellsNested(ctx context.Context, m Mesh, parent []uint32, volume []float64
 			}
 		}
 		root := find(parent, uint32(i))
-		if volume[root] > 0 {
-			outer[root] = append(outer[root], face)
-			continue
+		if len(shells[root]) == 0 {
+			roots = append(roots, root)
 		}
-		if inner[root] == nil {
-			inner[root] = make(map[uint32]struct{})
-		}
-		for _, v := range face {
-			inner[root][v] = struct{}{}
-		}
+		shells[root] = append(shells[root], face)
 	}
+	// For non-intersecting closed shells, the smallest enclosing volume
+	// is the immediate parent. Every top-level shell must face outward.
+	sort.Slice(roots, func(i, j int) bool {
+		return math.Abs(volume[roots[i]]) < math.Abs(volume[roots[j]])
+	})
 	indexes := make(map[uint32]*shellIndex)
-	for i, vertices := range inner {
-		nested := false
-		for j, faces := range outer {
+	for k, i := range roots {
+		wantPositive := true
+		var vertices map[uint32]struct{}
+		for _, j := range roots[k+1:] {
 			if err := ctx.Err(); err != nil {
 				return false, err
 			}
@@ -37,13 +38,22 @@ func shellsNested(ctx context.Context, m Mesh, parent []uint32, volume []float64
 				hi[i].X > hi[j].X || hi[i].Y > hi[j].Y || hi[i].Z > hi[j].Z {
 				continue
 			}
+			if vertices == nil {
+				vertices = make(map[uint32]struct{})
+				for _, face := range shells[i] {
+					for _, v := range face {
+						vertices[v] = struct{}{}
+					}
+				}
+			}
 			if indexes[j] == nil {
-				index, err := buildShellIndex(ctx, m.Vertices, faces)
+				index, err := buildShellIndex(ctx, m.Vertices, shells[j])
 				if err != nil {
 					return false, err
 				}
 				indexes[j] = index
 			}
+			nested := false
 			for v := range vertices {
 				var err error
 				nested, err = indexes[j].contains(ctx, m.Vertices, m.Vertices[v])
@@ -55,10 +65,11 @@ func shellsNested(ctx context.Context, m Mesh, parent []uint32, volume []float64
 				}
 			}
 			if nested {
+				wantPositive = volume[j] < 0
 				break
 			}
 		}
-		if !nested {
+		if (volume[i] > 0) != wantPositive {
 			return false, nil
 		}
 	}

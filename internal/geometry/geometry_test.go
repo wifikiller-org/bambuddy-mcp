@@ -245,6 +245,30 @@ func TestCavityCrossings(t *testing.T) {
 	}
 }
 
+func TestCavityOrientationFollowsImmediateParent(t *testing.T) {
+	ctx := context.Background()
+	cube := func(size float64) Mesh {
+		d := (10 - size) / 2
+		return mustMesh(t, func() (Mesh, error) {
+			return Box(Vec3{size, size, size}, Vec3{d, d, d})
+		})
+	}
+	invalid := withCavity(withCavity(cube(10), cube(4)), cube(2))
+	report, err := inspect(ctx, invalid, true)
+	if err != nil || report.VolumeMM3 != nil || report.VolumeStatus != "unknown_mixed_component_orientation" {
+		t.Fatalf("nested inward shells: %+v, %v", report, err)
+	}
+	if _, err := validateBooleanInput(ctx, invalid); err == nil {
+		t.Fatal("accepted nested inward shells as Boolean input")
+	}
+
+	island := withCavity(cube(10), withCavity(cube(4), cube(2)))
+	report, err = inspect(ctx, island, true)
+	if err != nil || report.VolumeMM3 == nil || math.Abs(*report.VolumeMM3-944) > 1e-9 {
+		t.Fatalf("solid island inside cavity: %+v, %v", report, err)
+	}
+}
+
 func TestInspectLargeCavity(t *testing.T) {
 	outer := mustMesh(t, func() (Mesh, error) { return Sphere(10, 250, 101, Vec3{}) })
 	inner := mustMesh(t, func() (Mesh, error) { return Sphere(5, 250, 101, Vec3{}) })
