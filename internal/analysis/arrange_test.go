@@ -286,8 +286,8 @@ func TestMagicGiftBoxArrangement(t *testing.T) {
 					t.Fatalf("overlapping starting position retained")
 				}
 			}
-			if plate == 3 && (len(out.TranslationOnly) != 1 || out.TranslationOnly[0].ObjectID != 12) {
-				t.Fatalf("missing mirror metadata: %+v", out.TranslationOnly)
+			if plate == 3 && len(out.TranslationOnly) != 0 {
+				t.Fatalf("mirrored instances should support Z rotation: %+v", out.TranslationOnly)
 			}
 		})
 	}

@@ -634,8 +634,15 @@ func prepareArrange(ctx context.Context, data []byte, archive *ProjectArchive, p
 		if src == nil {
 			return nil, nil, fmt.Errorf("unknown object %d instance %d", template.ObjectID, template.InstanceID)
 		}
-		if src.PlateID == nil || src.Rotation == nil {
-			return nil, nil, fmt.Errorf("the template needs a plate assignment and an unmirrored, unsheared transform")
+		if src.PlateID == nil || src.PlatePosition == nil {
+			return nil, nil, fmt.Errorf("the template needs an unambiguous plate assignment")
+		}
+		_, _, shear, err := src.LinearProperties()
+		if err != nil {
+			return nil, nil, fmt.Errorf("template transform: %w", err)
+		}
+		if shear {
+			return nil, nil, fmt.Errorf("the template has an unsupported sheared transform")
 		}
 	}
 	origin, ok := plateOriginOf(layout, plateID)
@@ -877,10 +884,11 @@ func PlanAutoArrange(parent context.Context, data []byte, archive *ProjectArchiv
 	for _, in := range setup.onPlate {
 		isTemplate := src != nil && in.InstanceIdentity == src.InstanceIdentity
 		if req.Mode == ModeArrangeExisting && in.Printable {
-			if _, _, _, err := in.LinearProperties(); err != nil {
+			_, _, shear, err := in.LinearProperties()
+			if err != nil {
 				return out, fmt.Errorf("instance %d/%d: %w", in.ObjectID, in.InstanceID, err)
 			}
-			if in.Rotation == nil {
+			if shear {
 				if !slices.Contains(rotations, 0) {
 					return out, fmt.Errorf("instance %d/%d supports only translation; include rotation 0", in.ObjectID, in.InstanceID)
 				}
@@ -968,7 +976,8 @@ func PlanAutoArrange(parent context.Context, data []byte, archive *ProjectArchiv
 	} else if req.Mode == ModeArrangeExisting {
 		for _, in := range arranged {
 			rots := rotations
-			if in.Rotation == nil {
+			_, _, shear, _ := in.LinearProperties()
+			if shear {
 				rots = []float64{0}
 			}
 			item, err := setup.item(ctx, a, in, rots)

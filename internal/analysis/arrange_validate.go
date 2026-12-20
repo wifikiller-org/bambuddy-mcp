@@ -21,7 +21,7 @@ type ValidatedInstance struct {
 	InstanceIdentity
 	New              bool     `json:"new"`
 	PlatePosition    XYZ      `json:"plate_position_mm"`
-	RotationZ        float64  `json:"rotation_z_degrees"`
+	RotationZ        *float64 `json:"rotation_z_degrees"`
 	PlateBounds      Bounds3D `json:"plate_bounds_mm"`
 	FootprintAreaMM2 float64  `json:"footprint_area_mm2"`
 }
@@ -148,9 +148,9 @@ func (ev *PlanEvaluation) validate(ctx context.Context, plan ArrangePlan) error 
 		if !isChecked {
 			continue
 		}
-		rot := 0.0
+		var rot *float64
 		if in.Rotation != nil {
-			rot = in.Rotation.Z
+			rot = &in.Rotation.Z
 		}
 		v.Checked = append(v.Checked, ValidatedInstance{InstanceIdentity: in.InstanceIdentity, New: p.CopyOf != nil,
 			PlatePosition: *in.PlatePosition, RotationZ: rot, PlateBounds: *in.PlateBounds, FootprintAreaMM2: round3(raw.area())})

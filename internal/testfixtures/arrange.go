@@ -78,9 +78,11 @@ type ArrangeObject struct {
 }
 
 type ArrangeInstance struct {
-	Object     int
-	X, Y, RotZ float64
-	Plate      int
+	Object        int
+	X, Y, Z, RotZ float64
+	Plate         int
+	MirrorY       bool
+	Linear        string
 }
 
 // PlateOrigin follows the Bambu Studio plate grid for a 256 mm bed.
@@ -114,7 +116,13 @@ func ArrangeProject(objects []ArrangeObject, instances []ArrangeInstance, plates
 		if math.Mod(in.RotZ, 90) == 0 {
 			s, c = math.Round(s), math.Round(c)
 		}
-		tr := fmt.Sprintf("%s %s 0 %s %s 0 0 0 1 %s %s 0", f(c), f(s), f(-s), f(c), f(ox+in.X), f(oy+in.Y))
+		if in.MirrorY {
+			in.Linear = fmt.Sprintf("%s %s 0 %s %s 0 0 0 1", f(c), f(s), f(s), f(-c))
+		}
+		if in.Linear == "" {
+			in.Linear = fmt.Sprintf("%s %s 0 %s %s 0 0 0 1", f(c), f(s), f(-s), f(c))
+		}
+		tr := fmt.Sprintf("%s %s %s %s", in.Linear, f(ox+in.X), f(oy+in.Y), f(in.Z))
 		id := 2 * (in.Object + 1)
 		fmt.Fprintf(&build, `<item objectid="%d" p:UUID="%08d-b1ec-4553-aec9-835e5b724bb4" transform="%s" printable="1"/>`, id, i+1, tr)
 		byPlate[in.Plate] = append(byPlate[in.Plate], entry{id, ordinals[id], 101 + i, tr})
