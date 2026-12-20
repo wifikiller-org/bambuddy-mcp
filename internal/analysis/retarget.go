@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 )
 
 // RetargetOwnership carries pinned preset membership and caller assertions.
@@ -79,7 +80,14 @@ func retargetEqual(a, b json.RawMessage) bool {
 		return a == nil && b == nil
 	}
 	var x, y any
-	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
+	da, db := json.NewDecoder(bytes.NewReader(a)), json.NewDecoder(bytes.NewReader(b))
+	da.UseNumber()
+	db.UseNumber()
+	return da.Decode(&x) == nil && db.Decode(&y) == nil && reflect.DeepEqual(x, y)
+}
+
+func retargetHostKey(key string) bool {
+	return key == "print_host" || key == "print_host_webui" || strings.HasPrefix(key, "printhost_")
 }
 
 func retargetSHA(data []byte) string {
@@ -185,6 +193,15 @@ func RetargetProject(ctx context.Context, source []byte, req RetargetRequest) (*
 	if err != nil {
 		return fail("source settings: %v", err)
 	}
+	for key, raw := range original {
+		if !retargetHostKey(key) {
+			continue
+		}
+		var value *string
+		if json.Unmarshal(raw, &value) != nil || value == nil || *value != "" {
+			return fail("source contains nonempty or malformed print-host setting %q", key)
+		}
+	}
 	var sourceNozzle []string
 	if json.Unmarshal(original["nozzle_diameter"], &sourceNozzle) != nil || len(sourceNozzle) != 1 || sourceNozzle[0] == "" {
 		return fail("source nozzle_diameter must contain exactly one valid nozzle")
@@ -218,6 +235,17 @@ func RetargetProject(ctx context.Context, source []byte, req RetargetRequest) (*
 	oldFilaments, ok := stringArray(original, "filament_settings_id")
 	if !ok || len(oldFilaments) != len(req.Filaments) {
 		return fail("source filament positions do not match requested assignments")
+	}
+	if rawGroups, present := original["inherits_group"]; present {
+		var groups []*string
+		if json.Unmarshal(rawGroups, &groups) != nil || len(groups) != len(oldFilaments)+2 {
+			return fail("inherits_group is ambiguous")
+		}
+		for i, group := range groups {
+			if group == nil || (i > 0 && *group != "") {
+				return fail("inherits_group contains invalid or unsupported machine/filament inheritance")
+			}
+		}
 	}
 	if indices, present := original["filament_self_index"]; present {
 		var values []string
@@ -258,25 +286,25 @@ func RetargetProject(ctx context.Context, source []byte, req RetargetRequest) (*
 			if err != nil || len(keys) != 0 {
 				return fail("machine or filament override metadata cannot be safely retargeted")
 			}
-			for key := range original {
-				option, known := authority[key]
-				if !known || len(option.Owners) != 1 {
-					continue
-				}
-				switch option.Owners[0] {
-				case "machine":
-					if _, present := req.Machine.Values[key]; !present && key != "printer_settings_id" {
-						return fail("target machine profile omits source setting %q; target default is not verified", key)
-					}
-				case "filament":
-					if key == "filament_settings_id" {
-						continue
-					}
-					for i, profile := range req.Filaments {
-						if _, present := profile.Values[key]; !present {
-							return fail("target filament profile %d omits source setting %q; target default is not verified", i+1, key)
-						}
-					}
+		}
+	}
+	for key := range original {
+		option, known := authority[key]
+		if !known || len(option.Owners) != 1 || retargetHostKey(key) {
+			continue
+		}
+		switch option.Owners[0] {
+		case "machine":
+			if _, present := req.Machine.Values[key]; !present && key != "printer_settings_id" {
+				return fail("target machine profile omits source setting %q; target default is not verified", key)
+			}
+		case "filament":
+			if key == "filament_settings_id" {
+				continue
+			}
+			for i, profile := range req.Filaments {
+				if _, present := profile.Values[key]; !present {
+					return fail("target filament profile %d omits source setting %q; target default is not verified", i+1, key)
 				}
 			}
 		}
@@ -318,7 +346,7 @@ func RetargetProject(ctx context.Context, source []byte, req RetargetRequest) (*
 	}
 	sort.Strings(machineKeys)
 	for _, key := range machineKeys {
-		if retargetMetadataKey(key) {
+		if retargetMetadataKey(key) || retargetHostKey(key) {
 			continue
 		}
 		value := req.Machine.Values[key]
@@ -335,7 +363,7 @@ func RetargetProject(ctx context.Context, source []byte, req RetargetRequest) (*
 	filamentKeys := map[string]bool{}
 	for _, profile := range req.Filaments {
 		for key := range profile.Values {
-			if !retargetMetadataKey(key) {
+			if !retargetMetadataKey(key) && !retargetHostKey(key) {
 				filamentKeys[key] = true
 			}
 		}
@@ -421,6 +449,17 @@ func RetargetProject(ctx context.Context, source []byte, req RetargetRequest) (*
 		value, _ := json.Marshal(metadata.value)
 		if err := set(metadata.key, value, "", metadata.classification, metadata.reason); err != nil {
 			return fail("%v", err)
+		}
+	}
+	if raw, present := target["belt_printer"]; present {
+		var value string
+		if (json.Unmarshal(raw, &value) != nil || (value != "0" && value != "false")) && string(raw) != "false" {
+			return fail("enabled or invalid belt_printer is unsupported")
+		}
+	}
+	if raw, present := target["bed_exclude_area"]; present {
+		if _, ok := bedExclusions(raw); !ok {
+			return fail("unsupported bed_exclude_area representation")
 		}
 	}
 	if _, exists := original["filament_ids"]; exists {

@@ -126,6 +126,12 @@ creates the destination exclusively and verifies the output digest by
 readback. If writing or readback fails, inspect the destination before any
 retry. It does not upload, slice or control a printer.
 
+The transformation rejects unsupported mixed-filament and inheritance
+metadata, nonempty or malformed source print-host fields, belt printers and
+unrecognized bed-exclusion geometry. Print-host values from target profiles
+are not imported. Missing machine or filament target settings are rejected
+even when the source has no override-group metadata.
+
 To reproduce the current complete-profile blocker against the extracted
 upstream profile graph, run:
 
