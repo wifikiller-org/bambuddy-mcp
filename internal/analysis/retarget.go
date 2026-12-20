@@ -462,6 +462,13 @@ func RetargetProject(ctx context.Context, source []byte, req RetargetRequest) (*
 			return fail("unsupported bed_exclude_area representation")
 		}
 	}
+	for _, alias := range orca254LegacyAliases {
+		if _, legacy := target[alias.from]; legacy {
+			if _, canonical := target[alias.to]; canonical {
+				return fail("assembled settings contain both legacy %q and %q", alias.from, alias.to)
+			}
+		}
+	}
 	if _, exists := original["filament_ids"]; exists {
 		value, _ := json.Marshal(ids)
 		if err := set("filament_ids", value, "", "required_dependent_metadata_change", "target filament IDs"); err != nil {

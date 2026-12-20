@@ -120,7 +120,29 @@ func TestRetargetEqualDoesNotRoundJSONNumbers(t *testing.T) {
 	if retargetEqual(json.RawMessage(`9007199254740992`), json.RawMessage(`9007199254740993`)) {
 		t.Fatal("distinct large numbers compared equal")
 	}
+
 	if !retargetEqual(json.RawMessage(`{"value":[1,"x"]}`), json.RawMessage(`{ "value": [1, "x"] }`)) {
 		t.Fatal("equivalent JSON compared unequal")
+	}
+}
+
+func TestRetargetRejectsLegacyAliasPairs(t *testing.T) {
+	for _, alias := range orca254LegacyAliases {
+		t.Run(alias.from, func(t *testing.T) {
+			source, req := retargetFixture(t)
+			value := json.RawMessage(`"1"`)
+			if alias.category == "filament" {
+				value = json.RawMessage(`["1"]`)
+				req.Filaments[0].Values[alias.to] = value
+			} else {
+				req.Machine.Values[alias.to] = value
+			}
+			source = retargetEditedSettings(t, source, func(settings map[string]json.RawMessage) {
+				settings[alias.from] = value
+			})
+			if _, _, err := RetargetProject(context.Background(), source, req); err == nil || !strings.Contains(err.Error(), "assembled settings contain both legacy") {
+				t.Fatalf("legacy alias conflict accepted: %v", err)
+			}
+		})
 	}
 }

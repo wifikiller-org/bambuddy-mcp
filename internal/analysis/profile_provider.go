@@ -22,6 +22,14 @@ type ProfileRecord struct {
 	Companions []json.RawMessage
 }
 
+var orca254LegacyAliases = []struct {
+	category, from, to string
+}{
+	{"machine", "extruder_clearance_max_radius", "extruder_clearance_radius"},
+	{"machine", "machine_switch_extruder_time", "machine_tool_change_time"},
+	{"filament", "chamber_temperatures", "chamber_temperature"},
+}
+
 // ProfileProvider supplies immutable profile records, not evidence that the
 // running sidecar uses them. Scope is "vendor" or "library".
 type ProfileProvider interface {
@@ -60,21 +68,17 @@ func ResolveProvidedProfile(ctx context.Context, provider ProfileProvider, categ
 			return ResolvedProfileBundle{}, fmt.Errorf("profile %q: %w", alias, err)
 		}
 		if identity.SlicerVersion == "2.5.4" && identity.BundleDigest == "367bec5992beb1f5c1b663c5743a7ec0ff5b7ef4e1822c595097d4f17fd66a13" {
-			var rules [][2]string
-			switch category {
-			case "machine":
-				rules = [][2]string{{"extruder_clearance_max_radius", "extruder_clearance_radius"}, {"machine_switch_extruder_time", "machine_tool_change_time"}}
-			case "filament":
-				rules = [][2]string{{"chamber_temperatures", "chamber_temperature"}}
-			}
-			for _, rule := range rules {
-				if value, present := values[rule[0]]; present {
-					if _, conflict := values[rule[1]]; conflict {
-						return ResolvedProfileBundle{}, fmt.Errorf("profile %q contains both legacy %q and %q", alias, rule[0], rule[1])
+			for _, rule := range orca254LegacyAliases {
+				if rule.category != category {
+					continue
+				}
+				if value, present := values[rule.from]; present {
+					if _, conflict := values[rule.to]; conflict {
+						return ResolvedProfileBundle{}, fmt.Errorf("profile %q contains both legacy %q and %q", alias, rule.from, rule.to)
 					}
-					values[rule[1]] = value
-					delete(values, rule[0])
-					conversions = append(conversions, ProfileLegacyConversion{Profile: alias, From: rule[0], To: rule[1], Source: "OrcaSlicer@74449c731fb5ebcbb13dd950aa2016feef83a76c:src/libslic3r/PrintConfig.cpp:PrintConfigDef::handle_legacy"})
+					values[rule.to] = value
+					delete(values, rule.from)
+					conversions = append(conversions, ProfileLegacyConversion{Profile: alias, From: rule.from, To: rule.to, Source: "OrcaSlicer@74449c731fb5ebcbb13dd950aa2016feef83a76c:src/libslic3r/PrintConfig.cpp:PrintConfigDef::handle_legacy"})
 				}
 			}
 		}
