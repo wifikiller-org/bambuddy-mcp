@@ -290,10 +290,16 @@ func cross2(a, b, c Vec2) float64 {
 }
 
 func signedPolygonArea(polygon []Vec2) float64 {
+	if len(polygon) == 0 {
+		return 0
+	}
+	origin := polygon[0]
 	var twiceArea float64
 	for i, point := range polygon {
 		next := polygon[(i+1)%len(polygon)]
-		twiceArea += point.X*next.Y - next.X*point.Y
+		x1, y1 := point.X-origin.X, point.Y-origin.Y
+		x2, y2 := next.X-origin.X, next.Y-origin.Y
+		twiceArea += x1*y2 - x2*y1
 	}
 	return twiceArea / 2
 }

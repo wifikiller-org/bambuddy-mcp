@@ -103,6 +103,19 @@ func transform(s string) (matrix, error) {
 	}
 	return m, nil
 }
+
+func completeTransformReflected(chain []matrix) bool {
+	reflected := false
+	for _, m := range chain {
+		determinant := m[0]*(m[4]*m[8]-m[5]*m[7]) -
+			m[1]*(m[3]*m[8]-m[5]*m[6]) +
+			m[2]*(m[3]*m[7]-m[4]*m[6])
+		if determinant < 0 {
+			reflected = !reflected
+		}
+	}
+	return reflected
+}
 func (m matrix) apply(v vertex) vertex {
 	return vertex{v.X*m[0] + v.Y*m[3] + v.Z*m[6] + m[9], v.X*m[1] + v.Y*m[4] + v.Z*m[7] + m[10], v.X*m[2] + v.Y*m[5] + v.Z*m[8] + m[11]}
 }
@@ -376,6 +389,11 @@ func walkGeometryParts(ctx context.Context, data []byte, collectParts bool, visi
 			}
 			v := append([]vertex(nil), obj.Vertices...)
 			t := append([]triangle(nil), obj.Triangles...)
+			if completeTransformReflected(chain) {
+				for i := range t {
+					t[i].B, t[i].C = t[i].C, t[i].B
+				}
+			}
 			for i, p := range v {
 				if i%8192 == 0 {
 					if err := ctx.Err(); err != nil {

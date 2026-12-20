@@ -181,10 +181,23 @@ func Inspect(ctx context.Context, m Mesh) (Inspection, error) {
 		}
 		return edges[i].b < edges[j].b
 	})
+	if err := ctx.Err(); err != nil {
+		return Inspection{}, err
+	}
 	for start := 0; start < len(edges); {
+		if start&4095 == 0 {
+			if err := ctx.Err(); err != nil {
+				return Inspection{}, err
+			}
+		}
 		end := start + 1
 		directionBalance := int(edges[start].direction)
 		for end < len(edges) && edges[end].a == edges[start].a && edges[end].b == edges[start].b {
+			if end&4095 == 0 {
+				if err := ctx.Err(); err != nil {
+					return Inspection{}, err
+				}
+			}
 			directionBalance += int(edges[end].direction)
 			union(parent, rank, edges[start].face, edges[end].face)
 			end++
@@ -206,6 +219,11 @@ func Inspect(ctx context.Context, m Mesh) (Inspection, error) {
 
 	componentCount := 0
 	for i := range parent {
+		if i&4095 == 0 {
+			if err := ctx.Err(); err != nil {
+				return Inspection{}, err
+			}
+		}
 		root := find(parent, uint32(i))
 		if root == uint32(i) {
 			componentCount++
@@ -219,7 +237,12 @@ func Inspect(ctx context.Context, m Mesh) (Inspection, error) {
 		}
 	}
 	out.SurfaceComponents = componentCount
-	for _, used := range usedVertices {
+	for i, used := range usedVertices {
+		if i&4095 == 0 {
+			if err := ctx.Err(); err != nil {
+				return Inspection{}, err
+			}
+		}
 		if used {
 			out.EulerCharacteristic++
 		}

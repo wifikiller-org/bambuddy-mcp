@@ -164,6 +164,25 @@ func TestPolygonExtrusionRejectsSelfIntersection(t *testing.T) {
 	}
 }
 
+func TestPolygonExtrusionAtLargeTranslation(t *testing.T) {
+	mesh, err := ExtrudePolygon([]Vec2{
+		{X: 1e9, Y: 1e9},
+		{X: 1e9 + 2, Y: 1e9},
+		{X: 1e9 + 2, Y: 1e9 + 2},
+		{X: 1e9, Y: 1e9 + 2},
+	}, 2, Vec3{})
+	if err != nil {
+		t.Fatalf("translated 2x2 polygon was rejected: %v", err)
+	}
+	inspection, err := Inspect(context.Background(), mesh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspection.VolumeMM3 == nil || math.Abs(*inspection.VolumeMM3-8) > 1e-9 {
+		t.Fatalf("translated polygon extrusion volume = %+v, want 8", inspection.VolumeMM3)
+	}
+}
+
 func TestInspectReportsNonManifoldEdgesAndInvalidMesh(t *testing.T) {
 	mesh := Mesh{
 		Vertices: []Vec3{{}, {X: 1}, {Y: 1}, {Z: 1}, {X: 1, Z: 1}},

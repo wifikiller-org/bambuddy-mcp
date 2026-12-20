@@ -3,8 +3,10 @@ package analysis
 import (
 	"context"
 	"math"
+	"strings"
 	"testing"
 
+	"github.com/wifikiller-org/bambuddy-mcp/internal/geometry"
 	"github.com/wifikiller-org/bambuddy-mcp/internal/testfixtures"
 )
 
@@ -75,4 +77,33 @@ func TestGeometryReportsTopologyLimitWithoutDroppingExistingMeasurements(t *test
 	if mesh["status"] != "not_computed_resource_limit" {
 		t.Fatalf("unexpected topology limit result: %#v", mesh)
 	}
+}
+
+func TestGeometryCorrectsReflectedInstanceFaceWinding(t *testing.T) {
+	members := testfixtures.Unsliced()
+	members["3D/3dmodel.model"] = strings.Replace(
+		members["3D/3dmodel.model"],
+		`transform="0 1 0 -1 0 0 0 0 1 150 100 0"`,
+		`transform="-1 0 0 0 1 0 0 0 1 150 100 0"`,
+		1,
+	)
+	result, err := GeometryContext(context.Background(), testfixtures.Zip(members))
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects := result.(map[string]any)["objects"].([]any)
+	for _, raw := range objects {
+		object := raw.(map[string]any)
+		if object["object_id"] != 4 || object["instance_id"] != 0 {
+			continue
+		}
+		mesh := object["mesh_inspection"].(map[string]any)
+		metrics := mesh["metrics"].(geometry.Inspection)
+		if mesh["status"] != "computed" || metrics.VolumeStatus != "computed_from_closed_oriented_mesh" ||
+			metrics.VolumeMM3 == nil {
+			t.Fatalf("reflected instance winding was not corrected: %#v", mesh)
+		}
+		return
+	}
+	t.Fatal("reflected object instance was not found")
 }
