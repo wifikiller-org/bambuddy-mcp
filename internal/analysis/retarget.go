@@ -90,6 +90,33 @@ func retargetHostKey(key string) bool {
 	return key == "print_host" || key == "print_host_webui" || strings.HasPrefix(key, "printhost_")
 }
 
+var retargetExtruderKeys = []string{
+	"printer_extruder_id", "print_extruder_id", "physical_extruder_map", "filament_map",
+	"filament_map_mode", "filament_volume_map", "filament_nozzle_map", "master_extruder_id",
+	"printer_extruder_variant", "print_extruder_variant", "filament_extruder_variant",
+}
+
+func validateRetargetGeometryOptions(cfg map[string]json.RawMessage) error {
+	if raw, present := cfg["bed_exclude_volumes"]; present {
+		var value *string
+		if json.Unmarshal(raw, &value) != nil || value == nil || *value != "" {
+			return fmt.Errorf("unsupported or malformed bed_exclude_volumes")
+		}
+	}
+	if raw, present := cfg["extruder_bed_exclude_volumes"]; present {
+		var values []*string
+		if json.Unmarshal(raw, &values) != nil || values == nil {
+			return fmt.Errorf("unsupported or malformed extruder_bed_exclude_volumes")
+		}
+		for _, value := range values {
+			if value == nil || *value != "" {
+				return fmt.Errorf("unsupported or malformed extruder_bed_exclude_volumes")
+			}
+		}
+	}
+	return nil
+}
+
 func retargetSHA(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
@@ -151,6 +178,16 @@ func RetargetProject(ctx context.Context, source []byte, req RetargetRequest) (*
 			return fail("filament position %d has no unambiguous material type", i+1)
 		}
 	}
+	for _, profile := range append([]ResolvedProfileBundle{req.Machine}, req.Filaments...) {
+		for _, key := range retargetExtruderKeys {
+			if _, present := profile.Values[key]; present {
+				return fail("target %s profile %q contains unsupported extruder assignment %q", profile.Category, profile.Name, key)
+			}
+		}
+		if err := validateRetargetGeometryOptions(profile.Values); err != nil {
+			return fail("target %s profile %q: %v", profile.Category, profile.Name, err)
+		}
+	}
 	if _, ok := rectangularBed(req.Machine.Values["printable_area"]); !ok {
 		return fail("target machine has no supported rectangular printable_area")
 	}
@@ -209,9 +246,12 @@ func RetargetProject(ctx context.Context, source []byte, req RetargetRequest) (*
 	if n, ok := configFloat(original, "nozzle_diameter", 0); !ok || n <= 0 || n > 2 {
 		return fail("invalid source nozzle diameter")
 	}
-	for _, key := range []string{"printer_extruder_id", "print_extruder_id", "physical_extruder_map", "filament_map", "filament_map_mode", "filament_volume_map", "filament_nozzle_map", "master_extruder_id", "printer_extruder_variant", "print_extruder_variant", "filament_extruder_variant"} {
+	for _, key := range retargetExtruderKeys {
 		if _, present := original[key]; present {
 			return fail("source %s requires unsupported extruder assignment validation", key)
+		}
+		if err := validateRetargetGeometryOptions(original); err != nil {
+			return fail("source: %v", err)
 		}
 	}
 	for _, key := range []string{"filament_multi_colour", "filament_colour_type", "filament_is_mixed", "filament_mixed_components", "filament_mixed_sublayer_ratios", "filament_mixed_gradient", "filament_mixed_gradient_range", "filament_mixed_gradient_curve", "filament_mixed_gradient_per_part"} {
@@ -317,6 +357,12 @@ func RetargetProject(ctx context.Context, source []byte, req RetargetRequest) (*
 	var ignored []RetargetIgnoredKey
 	set := func(key string, value json.RawMessage, owner, classification, reason string) error {
 		if retargetEqual(original[key], value) {
+			if owner != "" {
+				option, verified := authority[key]
+				if !verified || len(option.Owners) != 1 || option.Owners[0] != owner || IsProcessSetting(key) || protected[key] || req.Ownership.Keys[key] != owner {
+					return fmt.Errorf("effective equivalence of unchanged setting %q cannot be established as %s", key, owner)
+				}
+			}
 			return nil
 		}
 		if owner != "" {
@@ -460,6 +506,18 @@ func RetargetProject(ctx context.Context, source []byte, req RetargetRequest) (*
 	if raw, present := target["bed_exclude_area"]; present {
 		if _, ok := bedExclusions(raw); !ok {
 			return fail("unsupported bed_exclude_area representation")
+		}
+	}
+	if err := validateRetargetGeometryOptions(target); err != nil {
+		return fail("merged settings: %v", err)
+	}
+	wrappingEnabled, wrappingKnown := wrappingDetection(target)
+	if !wrappingKnown {
+		return fail("wrapping detection flag is unreadable")
+	}
+	if wrappingEnabled {
+		if _, ok := bedExclusions(target["wrapping_exclude_area"]); !ok {
+			return fail("wrapping detection is enabled but wrapping_exclude_area is unreadable")
 		}
 	}
 	for _, alias := range orca254LegacyAliases {

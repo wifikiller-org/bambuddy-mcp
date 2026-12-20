@@ -83,6 +83,35 @@ The remaining unclassified filament keys are:
 only in the source profile; `impact_strength_z` differs. Exact values and
 additional shared and metadata keys are emitted by the inventory test.
 
+The inventory uses the representative synthetic project, not file ID 354.
+All 36 listed fields are absent from that project's embedded settings and
+from its scoped overrides. Of these, 34 have equal source and target profile
+values; `impact_strength_z` is `["10.6"]` versus `["10"]`, and
+`pre_start_fan_time` is `["2"]` versus absent. The report now includes the
+embedded value, source and target chains, process preset value, scoped
+overrides and relevant composition references for each entry.
+
+The pinned `PresetBundle.cpp:396-414` applies defaults, printer, process,
+project and then filament settings in `construct_full_config`;
+`full_fff_config` applies the edited filament configuration after its initial
+configuration at `PresetBundle.cpp:5744-5753,5832-5840`. Those paths differ
+in their earlier ordering, and loading embedded project settings into presets
+also matters (`PresetBundle.cpp:6386` onward). In this fixture
+`circle_compensation_speed` is absent from the embedded project and both
+filament profiles contain `["200"]`. No exact configuration-key occurrence
+was found under pinned `src`; runtime registration and effective loading are
+not established. Equal profile values alone therefore do not establish an
+effective no-op, and unclassified or protected values cannot be accepted
+solely because their serialized values happen to compare equal.
+
+The full target machine profile contains `physical_extruder_map=["0"]`,
+`printer_extruder_id=["1"]` and
+`printer_extruder_variant=["Direct Drive Standard"]`. Target extruder
+assignments are currently rejected rather than assuming these mappings are
+interchangeable with a missing source assignment. The real-profile test now
+fails first on this target mapping; source-backed single-nozzle mapping and
+effective-configuration modeling are still required before acceptance.
+
 To reproduce the pinned schema, obtain the source archive and verify its
 SHA-256 before extracting:
 

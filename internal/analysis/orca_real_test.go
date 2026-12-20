@@ -67,6 +67,41 @@ func TestOrca254ProfileInventory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	project, req := retargetFixture(t)
+	archive, err := OpenProjectArchive(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	embedded, err := ReadProjectConfig(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := PrepareSlice(project, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	process, err := ResolveProvidedProfile(ctx, provider, "process", req.SourceProcess.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scoped := map[string][]string{}
+	collect := func(scope string, settings map[string]string) {
+		for key, value := range settings {
+			scoped[key] = append(scoped[key], scope+"="+value)
+		}
+	}
+	for _, object := range prepared.Model.Objects {
+		collect("object "+object.ID, object.Settings)
+		for _, part := range object.Parts {
+			collect("object "+object.ID+" part "+part.ID, part.Settings)
+		}
+	}
+	for _, plate := range prepared.Model.Plates {
+		collect("plate", plate.Settings)
+		for _, instance := range plate.Instances {
+			collect("plate instance", instance.Settings)
+		}
+	}
 	for _, pair := range []struct{ category, source, target string }{
 		{"machine", "Bambu Lab A1 mini 0.4 nozzle", "Bambu Lab A1 0.4 nozzle"},
 		{"filament", "Bambu PETG HF @BBL A1M", "SUNLU PETG @BBL A1"},
@@ -113,16 +148,35 @@ func TestOrca254ProfileInventory(t *testing.T) {
 			} else if known && len(option.Owners) > 1 {
 				action = "shared: preserve or reject a change"
 			}
+			status := "requires effective configuration evidence"
+			if sourcePresent && targetPresent && retargetEqual(source.Values[key], target.Values[key]) {
+				status = "potential no-op; equal profile values alone do not prove effective equivalence"
+			}
 			entry := struct {
-				Category, Key, Status, Action string
-				Source, Target                json.RawMessage
-				SourceChain, TargetChain      []string
-				Ownership                     ownershipOption
-				References                    []string
-			}{pair.category, key, "requires review", action, source.Values[key], target.Values[key], source.Chain, target.Chain, option, []string{
-				"src/libslic3r/Config.cpp:600-613",
-				"src/libslic3r/PrintConfig.cpp:9769-10062",
-			}}
+				Category, Key, Status, Action                                 string
+				Embedded, Source, Target                                      json.RawMessage
+				Process                                                       json.RawMessage
+				EmbeddedPresent, SourcePresent, TargetPresent, ProcessPresent bool
+				SourceChain, TargetChain                                      []string
+				ScopedOverrides                                               []string
+				Ownership                                                     ownershipOption
+				References                                                    []string
+			}{
+				Category: pair.category, Key: key, Status: status, Action: action,
+				Embedded: embedded[key], Source: source.Values[key], Target: target.Values[key],
+				Process: process.Values[key], SourceChain: source.Chain, TargetChain: target.Chain,
+				ScopedOverrides: scoped[key], Ownership: option,
+				References: []string{
+					"src/libslic3r/PresetBundle.cpp:396-414",
+					"src/libslic3r/PresetBundle.cpp:5744-5753",
+					"src/libslic3r/Config.cpp:600-613",
+					"src/libslic3r/PrintConfig.cpp:9769-10062",
+				},
+			}
+			_, entry.EmbeddedPresent = embedded[key]
+			entry.SourcePresent = sourcePresent
+			entry.TargetPresent = targetPresent
+			_, entry.ProcessPresent = process.Values[key]
 			data, err := json.Marshal(entry)
 			if err != nil {
 				t.Fatal(err)
