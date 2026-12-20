@@ -10,7 +10,9 @@ accepts printer, process and ordered filament presets, `bed_type`, `plate`,
 `design_overrides`, `process_overrides` and `use_embedded_settings`.
 The [implementation](https://github.com/maziggy/bambuddy/blob/a3b38bce639bc0033e1ba58c105809531428d97c/backend/app/api/routes/library.py#L4673-L4898)
 applies the bed to the resolved process profile and selected design overrides
-only where the source identifies them as changed.
+only where the source identifies them as changed. `process_overrides` are
+applied last and can supersede the requested `bed_type` through
+`curr_bed_type`.
 
 Embedded mode passes the model without the selected profiles to the slicer;
 it does not retarget the printer, filament or bed. Preset mode passes the
@@ -28,8 +30,17 @@ the A1 mini preset, 0.2 mm layers, two walls, 25% grid, auto brim (5 mm,
 0.1 mm gap), tree support and Supertack plate. This is source metadata,
 not evidence of a successful retargeted slice. No live slice or project write
 was performed. Native retargeting with complete process preservation remains
-unverified. `preserve_process_settings: true` therefore fails closed; it does
-not silently substitute the preset path.
+unverified. This MCP server's `slice_model` with
+`preserve_process_settings: true` therefore fails closed; it does not silently
+substitute the preset path. The native `slice_library_file` has no such guard.
+
+The [preset-values endpoint](https://github.com/maziggy/bambuddy/blob/a3b38bce639bc0033e1ba58c105809531428d97c/backend/app/api/routes/slicer_presets.py#L669-L700)
+only resolves the process slot; printer and filament slots return HTTP 400.
+The preset catalog identifies profiles but does not supply their flattened
+effective values. The source project's embedded printable area describes the
+source printer, not necessarily the requested target. Consequently, these
+APIs cannot establish a complete target printer and filament configuration
+or target-bed compatibility for a transformed embedded project.
 
 Still required before supporting this workflow: a complete preflight diff,
 verified per-scope effective settings and geometry, a way to rule out
