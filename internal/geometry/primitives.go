@@ -1,15 +1,24 @@
 package geometry
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
 )
 
 const (
-	maxPrimitiveSegments = 2048
-	maxPolygonVertices   = 2048
-	polygonTolerance     = 1e-12
+	// MaxPrimitiveSegments bounds the tessellation of cylinders, cones and frustums.
+	MaxPrimitiveSegments = 2048
+	// MaxPolygonVertices bounds all rings in one polygonal extrusion.
+	MaxPolygonVertices = 2048
+	// MaxPolygonHoles bounds the number of inner contours per extrusion.
+	MaxPolygonHoles = 128
+	// MaxSphereSlices bounds the longitude tessellation of spheres.
+	MaxSphereSlices = 512
+	// MaxSphereStacks bounds the latitude tessellation of spheres.
+	MaxSphereStacks  = 256
+	polygonTolerance = 1e-12
 )
 
 func Box(size, origin Vec3) (Mesh, error) {
@@ -40,7 +49,7 @@ func Box(size, origin Vec3) (Mesh, error) {
 
 func Cylinder(radius, height float64, segments int, origin Vec3) (Mesh, error) {
 	if !positiveFinite(radius) || !positiveFinite(height) ||
-		segments < 3 || segments > maxPrimitiveSegments || !finite(origin.X) || !finite(origin.Y) || !finite(origin.Z) {
+		segments < 3 || segments > MaxPrimitiveSegments || !finite(origin.X) || !finite(origin.Y) || !finite(origin.Z) {
 		return Mesh{}, errors.New("cylinder requires positive finite dimensions, 3–2048 segments and a finite origin")
 	}
 	vertices := make([]Vec3, 0, 2*segments+2)
@@ -69,7 +78,7 @@ func Cylinder(radius, height float64, segments int, origin Vec3) (Mesh, error) {
 
 func Cone(radius, height float64, segments int, origin Vec3) (Mesh, error) {
 	if !positiveFinite(radius) || !positiveFinite(height) ||
-		segments < 3 || segments > maxPrimitiveSegments || !finite(origin.X) || !finite(origin.Y) || !finite(origin.Z) {
+		segments < 3 || segments > MaxPrimitiveSegments || !finite(origin.X) || !finite(origin.Y) || !finite(origin.Z) {
 		return Mesh{}, errors.New("cone requires positive finite dimensions, 3–2048 segments and a finite origin")
 	}
 	vertices := make([]Vec3, 0, segments+2)
@@ -94,7 +103,7 @@ func Cone(radius, height float64, segments int, origin Vec3) (Mesh, error) {
 }
 
 func Sphere(radius float64, slices, stacks int, origin Vec3) (Mesh, error) {
-	if !positiveFinite(radius) || slices < 3 || slices > 512 || stacks < 2 || stacks > 256 ||
+	if !positiveFinite(radius) || slices < 3 || slices > MaxSphereSlices || stacks < 2 || stacks > MaxSphereStacks ||
 		!finite(origin.X) || !finite(origin.Y) || !finite(origin.Z) {
 		return Mesh{}, errors.New("sphere requires a positive finite radius, 3–512 slices, 2–256 stacks and a finite origin")
 	}
@@ -138,7 +147,7 @@ func Sphere(radius float64, slices, stacks int, origin Vec3) (Mesh, error) {
 }
 
 func ExtrudePolygon(points []Vec2, height float64, origin Vec3) (Mesh, error) {
-	if len(points) < 3 || len(points) > maxPolygonVertices {
+	if len(points) < 3 || len(points) > MaxPolygonVertices {
 		return Mesh{}, errors.New("polygon extrusion requires 3–2048 vertices")
 	}
 	if !positiveFinite(height) || !finite(origin.X) || !finite(origin.Y) || !finite(origin.Z) {
@@ -199,6 +208,15 @@ func validatePrimitive(vertices []Vec3, faces []Face) (Mesh, error) {
 	mesh := Mesh{Vertices: vertices, Faces: faces}
 	if err := mesh.Validate(); err != nil {
 		return Mesh{}, fmt.Errorf("invalid primitive mesh: %w", err)
+	}
+	inspection, err := Inspect(context.Background(), mesh)
+	if err != nil {
+		return Mesh{}, fmt.Errorf("inspect primitive mesh: %w", err)
+	}
+	if inspection.DegenerateFaceCount != 0 || !inspection.Closed ||
+		!inspection.EdgeManifold || !inspection.ConsistentlyOriented ||
+		inspection.VolumeMM3 == nil || *inspection.VolumeMM3 <= zeroVolumeMM3 {
+		return Mesh{}, errors.New("primitive is degenerate or does not form a closed, positively oriented solid")
 	}
 	return mesh, nil
 }

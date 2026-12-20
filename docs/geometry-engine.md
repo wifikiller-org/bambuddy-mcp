@@ -2,9 +2,10 @@
 
 ## Repository inventory
 
-The server is Go-only (`go 1.27.5`), with no geometry dependency. The
-production Docker build compiles a static binary with `CGO_ENABLED=0`; runtime
-is a non-root Debian image with FFmpeg for the separate camera feature.
+The server is Go-only (`go 1.27.5`); geometry uses pinned pure-Go mesh
+dependencies and no native CAD runtime. The production Docker build compiles
+a static binary with `CGO_ENABLED=0`; runtime is a non-root Debian image with
+FFmpeg for the separate camera feature.
 
 Existing capabilities that the engine builds on:
 
@@ -27,9 +28,9 @@ Existing capabilities that the engine builds on:
 - Archive, ZIP-entry, expanded-byte, model-XML, vertex and triangle limits are
   configurable. HTTP requests have bounded transfer sizes, a bounded global
   concurrency gate and 120-second HTTP timeouts. Slice jobs alone have
-  optional persistent state; geometry currently has no durable job manager or
-  isolated worker process. Mesh topology inspection is serialized to one
-  in-process slot.
+  optional persistent state; geometry previews use an ephemeral isolated
+  worker and no durable job manager. Mesh topology inspection is serialized
+  to one in-process slot.
 
 The current native BamBuddy tool catalog includes geometry inspection,
 instance inspection, bounding-box/plate validation, 3MF import/export,
@@ -46,18 +47,21 @@ implement.
 | --- | --- | --- |
 | [NumPy](https://numpy.org/doc/stable/) | Python numerical arrays; not a direct dependency for this Go server. | Do not add. |
 | [Trimesh](https://trimesh.org/) | Python triangle-mesh analysis/import; its minimal install requires NumPy and optional features add dependencies. | Useful reference, but not a direct Go dependency. |
-| [Manifold3D](https://github.com/elalish/manifold) | Strong candidate for robust mesh Booleans; its project offers C++, Python, JS/WASM and Rust ecosystem bindings. | Preferred Boolean backend to evaluate after a pinned, reproducible Linux build and worker boundary are proven. Current CGO-disabled Alpine build makes a native binding a deployment change, not a lightweight module import. |
+| [Manifold3D](https://github.com/elalish/manifold) | Strong candidate for robust mesh Booleans; its project offers C++, Python, JS/WASM and Rust ecosystem bindings. | Not selected: native packaging conflicts with the existing CGO-disabled static build. |
+| [meshbool](https://github.com/unixpickle/meshbool) / [model3d](https://github.com/unixpickle/model3d) | Pure-Go triangle-mesh Boolean backend and topology utilities, pinned in `go.mod`. | Selected at `meshbool v0.1.14` / `model3d v0.4.20` to retain headless, CGO-free Docker deployment. Boolean limits cap each input at 100,000 faces and output at 200,000 faces/fragments. |
 | [Shapely](https://shapely.readthedocs.io/en/stable/) | GEOS-backed 2D computational geometry, useful for planar profiles/sections, not a 3D mesh Boolean kernel. | Defer until a concrete planar operation needs it. |
 | [SciPy](https://docs.scipy.org/doc/scipy/) | Python scientific algorithms; unnecessary for the current deterministic triangle metrics. | Do not add now. |
 | [CadQuery / OpenCASCADE](https://cadquery.readthedocs.io/en/latest/) | Parametric boundary-representation CAD and export; native kernel and packaging increase image/build complexity. | Future option for true CAD fillets, chamfers and analytic surfaces, not required for mesh-core work. |
 | [PyVista / VTK](https://docs.pyvista.org/) | Python visualization/mesh-analysis layer over VTK. | Defer until rendering is implemented and its image/runtime cost is measured. |
 
-No Python, CGO, CAD kernel or visualization runtime is added in this increment.
-The existing headless Go image remains unchanged.
+No NumPy, Trimesh, Shapely, Python, CGO, CAD kernel or visualization runtime
+is added. Polygon validation and triangulation are implemented in Go. The
+existing headless Docker build remains CGO-disabled; the worker is the same
+binary in a private temporary directory.
 
 ## Implemented increment
 
-`internal/geometry` is a dependency-free mesh core:
+`internal/geometry` is a Go mesh core with pinned Boolean dependencies:
 
 - Validated finite vertices and indexed triangular faces.
 - Bounds, triangle surface area, signed tetrahedral volume and centroid.
@@ -67,12 +71,28 @@ The existing headless Go image remains unchanged.
   consistent winding, non-degenerate triangles and consistent disconnected
   component signs support it. Otherwise `volume_mm3` is `null` and
   `volume_status` identifies why it is unknown.
-- Box, cylinder, cone, UV-sphere and simple polygon extrusion constructors.
-  Polygon extrusion supports simple concave profiles without holes; it rejects
-  self-intersections and failed triangulations.
+- Box, cylinder, cone/frustum, UV-sphere, wedge and polygon extrusion
+  constructors. Extrusions support simple concave outer profiles and optional
+  non-touching inner profiles. Invalid, degenerate, self-intersecting or
+  overlapping rings are rejected. Winding is normalized during triangulation.
 - 3MF-style affine transforms, including reflection. Reflection reverses face
   winding to preserve outward orientation.
-- Context cancellation while traversing faces.
+- Boolean union, difference and intersection using `meshbool`; Boolean inputs
+  must be closed, edge-manifold, consistently oriented, non-degenerate and
+  positive-volume, and are checked for self-intersections using `model3d`.
+  Results are independently inspected and rejected for invalid topology,
+  empty output or resource-limit violations. No silent repair occurs.
+- Exact expanded object/instance extraction from bounded Library 3MF archives,
+  reusing nested-component and build-instance transform logic.
+- A declarative preview plan with intermediate references, multiple sources,
+  local/global affine transformations, source/plan/engine-configuration hashes,
+  validation reports and structured blockers.
+- An ephemeral child-process worker for mesh work. Parent cancellation and
+  timeout terminate the child; source staging is private and temporary. The
+  worker uses `GOMEMLIMIT` as a **soft** Go heap target, not a hard RSS cap.
+  Backend face caps and configurable mesh/source limits are additional bounds.
+- Context cancellation while parsing or traversing faces; native Boolean
+  work is bounded externally by terminating the worker process.
 - One in-process topology-inspection slot bounds concurrent edge-workspace
   allocations independently of the configurable HTTP request concurrency.
 
@@ -90,48 +110,116 @@ an unbounded topology allocation.
 ## Measurement limits and unsupported operations
 
 All reported values are derived from triangulated meshes, not analytic CAD
-surfaces. The JSON reports area tolerance `1e-12 mm²` and volume tolerance
-`1e-12 mm³`. The topology pass uses existing shared vertex indices; it does not
-weld coincident vertices. `edge_manifold` is not a proof of vertex
-manifoldness, and self-intersection is not checked. Surface components are
-connected through shared edges. A mixed signed orientation across disconnected
-shells makes the total solid volume unknown; cavity-shell nesting is not
-inferred. Local-coordinate measurements, planar-surface classification,
-sections in arbitrary planes, symmetry, wall thickness and mechanical
-strength are not yet implemented.
+surfaces. Area and volume zero tolerances are `1e-12 mm²` and `1e-12 mm³`;
+polygon area tolerance is `1e-12 mm²`. Circular surfaces are inscribed
+polygons: for radius `r` and `n` segments, maximum radial deviation is
+`r * (1 - cos(pi/n))`; sphere UV tessellation is controlled by its slices and
+stacks and likewise approximates a sphere. These settings are explicit in the
+plan. The geometry hash is SHA-256 over sorted canonical vertex coordinates
+and oriented, cyclically normalized triangles. It is stable for equivalent
+index/face-order representations under this engine's float representation,
+but is not promised across engine versions, platforms, or different
+triangulations.
 
-The primitive constructors are engine APIs only: this increment does not
-export newly constructed meshes to 3MF. Mesh Booleans, mesh repair,
-simplification, offsets, fillets and chamfers are unsupported. No approximate
-substitute is silently used. There is no render output, transaction preview,
-apply operation, durable geometry job or worker isolation yet. Existing
-settings/layout edits are not a substitute for topology-changing geometry
-edits.
+The checker distinguishes **computed** metrics (bounds, area, volume where
+supported, centroid, surface components), **checked** predicates (finite
+coordinates, face indices, degeneracy, closure, edge-manifoldness and winding;
+plus `model3d` self-intersection/topology checks on Boolean inputs/outputs),
+**approximated** curved surfaces (tessellated cylinders, cones and spheres),
+**unsupported** proofs (complete vertex-manifoldness, self-intersections for
+ordinary non-Boolean bodies, fit, printability and mechanical strength), and
+**unknown** results (for example volume when shell evidence is ambiguous).
+A successful Boolean is not a mechanical, fit or safety certificate.
 
-## Implementation plan
+General inspection withholds volume for open, non-manifold, inconsistently
+oriented, degenerate or ambiguously nested shells. Boolean-validated results
+may contain oppositely oriented cavity shells; signed shell volumes are
+combined, and preview `components` reports positive-volume solid shells while
+`topology.surface_components` reports edge-connected surfaces. These counts
+are intentionally distinct. Topology uses shared vertex indices; it does not
+weld coincident vertices or prove vertex manifoldness.
 
-1. **Phase 1 — geometry core:** expand the current mesh core with import
-   identity, topology, measurements, primitive coverage, validation, and
-   synthetic tests. This PR implements the bounded core/inspection increment
-   above. Next: broader primitive families, manifold backend qualification,
-   geometry-edit operations and explicit validation of Boolean output.
-2. **Phase 2 — transactional 3MF integration:** add a typed, bounded operation
-   plan; deterministic preview artifact/hash; source and engine-configuration
-   preconditions; collision-safe destination; unsliced 3MF export; metadata
-   invalidation; byte/readback verification; then add one public apply route.
-   Reuse existing `ProjectArchive`, folder, upload and readback helpers rather
-   than duplicating them.
-3. **Phase 3 — rendering:** headless views and sections generated from actual
-   mesh data, with image-size/resource limits and clear result provenance.
-4. **Phase 4 — mechanical interfaces:** extract and preserve original mating
-   geometry, calculate clearance/interference and assembly paths, then build
-   bridges/ribs from exact references.
-5. **Phase 5 — analytical estimates:** explicitly assumed load/moment and
-   section calculations. FEM, material strength claims and unsupported
-   operating conditions remain out of scope unless independently implemented
-   and validated.
+`preview_geometry_edit` and `get_geometry_capabilities` are read-only. The
+preview downloads Library sources with exact IDs, hashes their bytes, runs the
+actual mesh plan and returns geometry metrics without creating, changing or
+deleting Library files. It does not write an output 3MF. No `apply` tool,
+durable geometry job, render output, mesh repair, simplification, offsets,
+fillets or chamfers are included.
 
-For every phase, first use synthetic, license-safe fixtures. The Sunlu
-Wallholder acceptance scenario remains a later integration test: resolve live
-file/folder IDs at test time, keep originals unchanged, and do not write to the
-Library until a hash-bound preview and destination checks exist.
+## Plan operations
+
+The MCP input has `sources`, `operations` and a final `result` reference.
+Every operation has an `op` discriminator and a unique `output` reference;
+each operation validates its own required fields and rejects unknown
+operations or references. Transformations and Booleans refer only to outputs
+already computed in the plan.
+
+| `op` | Required fields / behavior |
+| --- | --- |
+| `import_body` | `source`, exact `object_id`, zero-based `instance_id`; optional edge-connected `component_index`. Imports the complete triangulated instance from a Library 3MF in global model mm. |
+| `create_box` | `size_mm`, `center_mm`. |
+| `create_cylinder` | `radius_mm`, `height_mm`, `segments` (3–2048); optional `origin_mm`. Axis is +Z. |
+| `create_cone` | `base_radius_mm`, `height_mm`, `segments` (3–2048); optional `top_radius_mm` (0 by default), `origin_mm`. Axis is +Z. |
+| `create_sphere` | `radius_mm`, `slices` (3–512), `stacks` (2–256), `center_mm`. |
+| `create_wedge` | `size_mm`, optional `origin_mm`; sloped surface rises along +X. |
+| `create_extrusion` | Closed `outer` contour, up to 128 optional `holes`, 2,048 total contour vertices, `height_mm`, optional `origin_mm`; extrudes along +Z. |
+| `translate` | `input`, `translation_mm`. |
+| `rotate` | `input`, `axis`, `angle_degrees`, `pivot_mm`. |
+| `scale` | `input`, `scale`, `pivot_mm`; non-zero factors only. |
+| `mirror` | `input`, `mirror_axis` (`x`, `y`, or `z`), `pivot_mm`; face winding is corrected. |
+| `transform` | `input`, 12-value 3MF-compatible affine `matrix`. Singular/non-finite matrices are rejected. |
+| `boolean_union` | At least two `inputs`; performs geometric union, not mesh concatenation. |
+| `boolean_difference` | First input is the base; remaining inputs are subtractors. |
+| `boolean_intersection` | At least two `inputs`. |
+
+Transform operations accept `coordinate_space: "global"` (default) or
+`"local"`. Operation order is the list order. Boolean requirements are
+available as `requirements`: `require_single_component`,
+`require_closed_mesh`, `require_positive_volume`, `minimum_volume_mm3`, and
+`maximum_volume_mm3`. Component requirements mean solid components, whereas
+the detailed topology report separately retains surface-shell counts.
+Unsatisfied requirements return a `blocked` preview with a structured error
+code and message.
+
+## Geometry preview limits
+
+The following variables are read at startup; invalid values fail startup.
+The cap shown is the maximum configurable value, not necessarily a recommended
+NAS setting.
+
+| Variable | Default | Maximum |
+| --- | ---: | ---: |
+| `MCP_GEOMETRY_MAX_SOURCES` | 4 | 8 |
+| `MCP_GEOMETRY_MAX_OPERATIONS` | 32 | 64 |
+| `MCP_GEOMETRY_MAX_BODIES` | 32 | 128 |
+| `MCP_GEOMETRY_MAX_VERTICES` | 200,000 | 1,000,000 |
+| `MCP_GEOMETRY_MAX_FACES` | 300,000 | 2,000,000 |
+| `MCP_GEOMETRY_MAX_BYTES` | 64 MiB | 512 MiB |
+| `MCP_GEOMETRY_MAX_TEMP_BYTES` | 128 MiB | 512 MiB |
+| `MCP_GEOMETRY_MAX_RUNTIME_SECONDS` | 60 | 300 |
+| `MCP_GEOMETRY_MAX_PARALLELISM` | 1 | 4 |
+| `MCP_GEOMETRY_WORKER_MEMORY_MB` | 512 MiB soft heap target | 2,048 MiB |
+
+The Boolean backend separately limits each input to 100,000 faces and results
+to 200,000 faces/fragments. Configured parallelism gates worker processes.
+The worker's Go memory target is soft: OS-level RSS is not capped. Source
+archives remain subject to existing ZIP, expanded-byte, XML, and transfer
+guards. Staged source files are private, hash-verified and removed after the
+request. Runtime applies to worker execution; source download/staging time is
+not included in reported `elapsed_ms`.
+
+## Future phases
+
+1. **Transactional 3MF integration:** preview-bound 3MF export, safe
+   metadata handling, destination collision checks and independent readback.
+   This is intentionally not part of this release.
+2. **Rendering:** headless views and sections generated from actual meshes.
+3. **Mechanical interfaces:** preserve exact mating geometry and implement
+   clearance/interference and assembly-path checks.
+4. **Analytical estimates:** explicitly assumed load/moment estimates.
+   FEM and material-strength claims remain separate work.
+
+Use synthetic fixtures first. The Sunlu Wallholder workflow remains a later
+live integration test: resolve IDs from the installation and actual mounting
+geometry at test time. Design weight, moment and printer-envelope goals do
+not prove strength, fit or printability.

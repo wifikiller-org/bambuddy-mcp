@@ -29,6 +29,16 @@ func TestPrimitiveMeshesAreClosedAndHaveExpectedMeasures(t *testing.T) {
 			wantVolume: (64 * 2 * math.Sin(2*math.Pi/64) * 5) / 3,
 		},
 		{
+			name:       "frustum with apex",
+			mesh:       mustMesh(t, func() (Mesh, error) { return ConeFrustum(2, 0, 5, 64, Vec3{}) }),
+			wantVolume: (64 * 2 * math.Sin(2*math.Pi/64) * 5) / 3,
+		},
+		{
+			name:       "wedge",
+			mesh:       mustMesh(t, func() (Mesh, error) { return Wedge(Vec3{X: 2, Y: 3, Z: 4}, Vec3{}) }),
+			wantVolume: 12,
+		},
+		{
 			name:              "sphere",
 			mesh:              mustMesh(t, func() (Mesh, error) { return Sphere(2, 64, 32, Vec3{}) }),
 			wantVolume:        4 * math.Pi * math.Pow(2, 3) / 3,
@@ -70,6 +80,45 @@ func TestPrimitiveMeshesAreClosedAndHaveExpectedMeasures(t *testing.T) {
 				math.Abs(inspection.CentroidMM.Y-1.5) > 1e-12 ||
 				math.Abs(inspection.CentroidMM.Z-2) > 1e-12) {
 				t.Fatalf("box centroid is incorrect: %+v", inspection.CentroidMM)
+			}
+		})
+	}
+}
+
+func TestPrimitiveConstructorsRejectInvalidDimensionsAndContours(t *testing.T) {
+	tests := []struct {
+		name string
+		make func() (Mesh, error)
+	}{
+		{name: "negative box dimension", make: func() (Mesh, error) { return Box(Vec3{X: -1, Y: 1, Z: 1}, Vec3{}) }},
+		{name: "non-finite cylinder radius", make: func() (Mesh, error) { return Cylinder(math.NaN(), 1, 16, Vec3{}) }},
+		{name: "negative cone height", make: func() (Mesh, error) { return Cone(1, -1, 16, Vec3{}) }},
+		{name: "under-tessellated sphere", make: func() (Mesh, error) { return Sphere(1, 2, 2, Vec3{}) }},
+		{name: "zero wedge width", make: func() (Mesh, error) { return Wedge(Vec3{Y: 1, Z: 1}, Vec3{}) }},
+		{name: "degenerate extrusion", make: func() (Mesh, error) {
+			return ExtrudePolygon([]Vec2{{0, 0}, {1, 0}, {1, 1}}, 0, Vec3{})
+		}},
+		{name: "outside extrusion hole", make: func() (Mesh, error) {
+			return ExtrudePolygonWithHoles(
+				[]Vec2{{0, 0}, {4, 0}, {4, 4}, {0, 4}},
+				[][]Vec2{{{5, 5}, {6, 5}, {6, 6}, {5, 6}}},
+				1,
+				Vec3{},
+			)
+		}},
+		{name: "excessive extrusion holes", make: func() (Mesh, error) {
+			holes := make([][]Vec2, MaxPolygonHoles+1)
+			for i := range holes {
+				x := float64(i * 2)
+				holes[i] = []Vec2{{x, 0}, {x + 1, 0}, {x, 1}}
+			}
+			return ExtrudePolygonWithHoles([]Vec2{{0, 0}, {4, 0}, {4, 4}, {0, 4}}, holes, 1, Vec3{})
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := test.make(); err == nil {
+				t.Fatal("invalid primitive parameters were accepted")
 			}
 		})
 	}

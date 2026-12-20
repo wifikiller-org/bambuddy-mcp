@@ -12,6 +12,15 @@ The MCP process reads these environment variables at startup. Invalid values sto
 | MCP_3MF_EXPANDED_VERTICES | 4,000,000 | 12,000,000 |
 | MCP_3MF_EXPANDED_TRIANGLES | 8,000,000 | 24,000,000 |
 | MCP_GEOMETRY_MAX_FACES | 300,000 | 2,000,000 |
+| MCP_GEOMETRY_MAX_SOURCES | 4 | 8 |
+| MCP_GEOMETRY_MAX_OPERATIONS | 32 | 64 |
+| MCP_GEOMETRY_MAX_BODIES | 32 | 128 |
+| MCP_GEOMETRY_MAX_VERTICES | 200,000 | 1,000,000 |
+| MCP_GEOMETRY_MAX_BYTES | 64 MiB | 512 MiB |
+| MCP_GEOMETRY_MAX_TEMP_BYTES | 128 MiB | 512 MiB |
+| MCP_GEOMETRY_MAX_RUNTIME_SECONDS | 60 | 300 |
+| MCP_GEOMETRY_MAX_PARALLELISM | 1 | 4 |
+| MCP_GEOMETRY_WORKER_MEMORY_MB | 512 MiB | 2,048 MiB |
 
 Use decimal byte values in the environment. The ZIP entry-count ceiling is 4,096. Metadata replacement remains limited to 8 MiB. Other transport-specific limits apply as described below. BamBuddy JSON responses use a separate 4 MiB limit. The preview response contains only the settings deltas, source identity and warnings. Full inspector output remains available through the existing tools.
 
@@ -21,6 +30,12 @@ established dimensions and section sampling remain available while topology
 and mass properties are explicitly skipped for that instance. Raising the
 limit increases transient memory use; it does not raise the independent
 expanded vertex/triangle or archive limits.
+
+The other `MCP_GEOMETRY_*` limits apply to `preview_geometry_edit`; see the
+[geometry engine reference](geometry-engine.md#geometry-preview-limits) for
+semantics, backend face caps and the soft worker heap target. Worker runtime
+does not include source download/staging. Geometry preview is read-only and
+does not create Library files.
 
 Compose/Portainer stack variables are not automatically container environment
 variables. Add `MCP_3MF_ENTRY_BYTES: ${MCP_3MF_ENTRY_BYTES:-134217728}` under

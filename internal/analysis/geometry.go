@@ -289,10 +289,14 @@ func walkGeometry(data []byte, visit func(expandedInstance) error) error {
 }
 
 func walkGeometryContext(ctx context.Context, data []byte, visit func(expandedInstance) error) error {
-	return walkGeometryParts(ctx, data, false, visit)
+	return walkGeometryWithLimits(ctx, data, false, limits.Vertices.Value(), limits.Triangles.Value(), visit)
 }
 
 func walkGeometryParts(ctx context.Context, data []byte, collectParts bool, visit func(expandedInstance) error) error {
+	return walkGeometryWithLimits(ctx, data, collectParts, limits.Vertices.Value(), limits.Triangles.Value(), visit)
+}
+
+func walkGeometryWithLimits(ctx context.Context, data []byte, collectParts bool, vertexLimit, triangleLimit int64, visit func(expandedInstance) error) error {
 	zr, e := readArchive(data)
 	if e != nil {
 		return e
@@ -380,12 +384,12 @@ func walkGeometryParts(ctx context.Context, data []byte, collectParts bool, visi
 				continue
 			}
 			expanded += len(obj.Vertices)
-			if int64(expanded) > limits.Vertices.Value() {
-				return nil, nil, limits.Vertices.Error(name+" expanded vertices", uint64(expanded))
+			if int64(expanded) > vertexLimit {
+				return nil, nil, fmt.Errorf("expanded vertices %d exceed geometry limit %d", expanded, vertexLimit)
 			}
 			triangles += len(obj.Triangles)
-			if int64(triangles) > limits.Triangles.Value() {
-				return nil, nil, limits.Triangles.Error(name+" expanded triangles", uint64(triangles))
+			if int64(triangles) > triangleLimit {
+				return nil, nil, fmt.Errorf("expanded triangles %d exceed geometry limit %d", triangles, triangleLimit)
 			}
 			v := append([]vertex(nil), obj.Vertices...)
 			t := append([]triangle(nil), obj.Triangles...)

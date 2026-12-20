@@ -1,6 +1,7 @@
 # MCP tools
 
-Version 0.31.0 retains the existing tool catalog. `get_server_info` reports
+Version 0.32.0 adds two read-only geometry tools without removing existing
+tools. `get_server_info` reports
 the exact runtime list and count, local-preset read evidence and configured
 write mode. It does not log in or attempt writes; write permissions remain
 `unverified`.
@@ -41,6 +42,8 @@ unchanged. See [camera client examples, evidence and limits](cameras.md#tools-an
 - `import_3mf`
 - `inspect_3mf`
 - `inspect_geometry`
+- `get_geometry_capabilities`
+- `preview_geometry_edit`
 - `inspect_model_settings`
 - `inspect_project_instances`
 - `list_ams_slots`
@@ -116,9 +119,83 @@ Example read-only request:
 {"id":123}
 ```
 
-See the [geometry engine roadmap](geometry-engine.md) for tolerances,
-unsupported operations, dependency evaluation and planned phases. Primitive
-constructors are not exposed as MCP tools and do not yet create a 3MF.
+## Geometry editing preview
+
+`get_geometry_capabilities` describes the implemented engine version,
+operations, primitive parameters, transform spaces, pinned library versions,
+Boolean backend, validation coverage, limits, hashes and the explicit
+`persistence_supported: false` boundary.
+
+`preview_geometry_edit` accepts:
+
+- `sources`: 1–4 exact `{ "ref": "...", "library_id": 123 }` Library files.
+- `operations`: 1–32 ordered operations, each with a unique `output` and an
+  `op` discriminator. Operations reference only earlier outputs.
+- `result`: the output reference whose metrics should be returned.
+
+Imports require exact positive `object_id` and zero-based `instance_id`;
+`component_index` optionally selects an edge-connected component of that
+instance. Imported geometry is the full triangulated mesh in
+`global_model_mm`; nested component transforms and mirrored instances are
+expanded by the existing 3MF importer. `create_box` uses `size_mm` and
+`center_mm`. `create_cylinder`, `create_cone`, `create_sphere`,
+`create_wedge` and `create_extrusion` parameters are documented in the
+[geometry engine reference](geometry-engine.md#plan-operations). Every
+generated or imported body can be transformed by `translate`, `rotate`,
+`scale`, `mirror` or a 12-value 3MF-compatible affine `transform`. Global
+transforms are the default; set `coordinate_space: "local"` to compose in the
+body's current frame.
+
+`boolean_union`, `boolean_difference` and `boolean_intersection` take at least
+two references under `inputs`. They calculate mesh Booleans rather than
+concatenating surfaces. Optional `requirements` can require one solid
+component, a closed mesh, positive volume, and minimum or maximum volume.
+Boolean input/self-intersection checks and backend output topology checks may
+reject an operation with structured blockers. Coplanar or otherwise
+unsupported cases fail explicitly; no mesh repair or bounding-box fallback is
+performed.
+
+Synthetic example: two overlapping 10 mm cubes should produce a 1,500 mm³
+union. This example does not call BamBuddy or mutate a Library file:
+
+```json
+{
+  "sources": [],
+  "operations": [
+    {"op":"create_box","output":"a","size_mm":{"x":10,"y":10,"z":10},"center_mm":{"x":0,"y":0,"z":0}},
+    {"op":"create_box","output":"b","size_mm":{"x":10,"y":10,"z":10},"center_mm":{"x":5,"y":0,"z":0}},
+    {"op":"boolean_union","output":"joined","inputs":["a","b"],"requirements":{"require_single_component":true,"require_closed_mesh":true,"require_positive_volume":true}}
+  ],
+  "result":"joined"
+}
+```
+
+An import example uses runtime IDs resolved from the user's installation; the
+values below are placeholders:
+
+```json
+{
+  "sources":[{"ref":"mount","library_id":123}],
+  "operations":[{"op":"import_body","source":"mount","object_id":2,"instance_id":0,"output":"original_body"}],
+  "result":"original_body"
+}
+```
+
+The result includes source SHA-256 values, canonical plan and engine-config
+hashes, per-operation statuses/validation, output geometry hash, dimensions,
+bounds, vertex/face counts, mesh-derived volume/area/centroid, components,
+topology, warnings and blockers. Hash reproducibility is limited to the
+documented engine representation; cross-version/platform stability is not
+claimed. Curved primitives are tessellated approximations. The geometry
+checker does not prove complete vertex-manifoldness, mechanical strength, fit
+or printability.
+
+Geometry preview is fully read-only to BamBuddy: it only downloads source
+files and stages them in a private temporary directory for an isolated worker.
+It never creates, changes or deletes Library files and returns no output mesh
+arrays or 3MF. Worker timeout/cancellation kills the child; the configured
+memory target is a soft Go heap target, not a hard OS RSS limit. See
+[geometry limits and implementation details](geometry-engine.md).
 
 See [managed library operations](library-folders.md#renames-and-cleanup)
 for tool arguments, dry-run examples, named output and capability states.

@@ -73,6 +73,13 @@ func structuredToolResult(result *mcp.CallToolResult, value any) (*mcp.CallToolR
 
 func validPreset(p Preset) bool { return (p.Source == "standard" || p.Source == "local") && p.ID != "" }
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "--geometry-worker" {
+		if err := runGeometryWorker(os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := limits.Validate(); err != nil {
 		log.Fatal(err)
 	}

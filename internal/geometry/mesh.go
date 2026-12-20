@@ -45,6 +45,8 @@ type Inspection struct {
 	NonManifoldEdgeCount      int      `json:"non_manifold_edge_count"`
 	DegenerateFaceCount       int      `json:"degenerate_face_count"`
 	SurfaceComponents         int      `json:"surface_components"`
+	PositiveVolumeShellCount  int      `json:"positive_volume_shell_count"`
+	NegativeVolumeShellCount  int      `json:"negative_volume_shell_count"`
 	Closed                    bool     `json:"closed"`
 	EdgeManifold              bool     `json:"edge_manifold"`
 	ConsistentlyOriented      bool     `json:"consistently_oriented"`
@@ -85,6 +87,10 @@ func (m Mesh) Validate() error {
 }
 
 func Inspect(ctx context.Context, m Mesh) (Inspection, error) {
+	return inspect(ctx, m, false)
+}
+
+func inspect(ctx context.Context, m Mesh, allowMixedShellOrientation bool) (Inspection, error) {
 	if err := m.Validate(); err != nil {
 		return Inspection{}, err
 	}
@@ -290,20 +296,25 @@ func Inspect(ctx context.Context, m Mesh) (Inspection, error) {
 			switch volume := componentVolume[i]; {
 			case volume > zeroVolumeMM3:
 				positive = true
+				out.PositiveVolumeShellCount++
 			case volume < -zeroVolumeMM3:
 				negative = true
+				out.NegativeVolumeShellCount++
 			default:
 				out.VolumeStatus = "unknown_zero_component_volume"
 			}
 		}
 		switch {
 		case out.VolumeStatus == "unknown_zero_component_volume":
-		case positive && negative:
+		case positive && negative && !allowMixedShellOrientation:
 			out.VolumeStatus = "unknown_mixed_component_orientation"
 		default:
 			volume := math.Abs(out.SignedVolumeMM3)
 			out.VolumeMM3 = &volume
 			out.VolumeStatus = "computed_from_closed_oriented_mesh"
+			if positive && negative {
+				out.VolumeStatus = "computed_from_boolean_backend_oriented_shells"
+			}
 			var centroidNumerator Vec3
 			for i := range parent {
 				if find(parent, uint32(i)) == uint32(i) {

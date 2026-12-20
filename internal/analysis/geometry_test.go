@@ -62,6 +62,39 @@ func TestGeometryReportsExactBuildInstanceAndMeshTopology(t *testing.T) {
 	}
 }
 
+func TestExtractGeometryInstancesPreservesExactIdentityWithinLimits(t *testing.T) {
+	data := testfixtures.Zip(testfixtures.Unsliced())
+	instances, err := ExtractGeometryInstances(context.Background(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(instances) != 4 {
+		t.Fatalf("got %d extracted instances, want 4", len(instances))
+	}
+	var objectFourInstances int
+	for _, instance := range instances {
+		if instance.CoordinateSystem != "global_model_mm" ||
+			len(instance.Mesh.Vertices) == 0 || len(instance.Mesh.Faces) == 0 {
+			t.Fatalf("unexpected extracted mesh identity or geometry: %+v", instance)
+		}
+		if instance.ObjectID == 4 {
+			objectFourInstances++
+		}
+	}
+	if objectFourInstances != 2 {
+		t.Fatalf("object 4 has %d instances, want 2", objectFourInstances)
+	}
+	if _, err := ExtractGeometryInstancesWithLimits(context.Background(), data, 2, 1000, 1000); err == nil {
+		t.Fatal("body limit was not enforced")
+	}
+	if _, err := ExtractGeometryInstancesWithLimits(context.Background(), data, 10, 1, 1000); err == nil {
+		t.Fatal("vertex limit was not enforced")
+	}
+	if _, err := ExtractGeometryInstancesWithResourceLimits(context.Background(), data, 10, 1000, 1000, 1); err == nil {
+		t.Fatal("cumulative geometry-byte limit was not enforced")
+	}
+}
+
 func TestGeometryReportsTopologyLimitWithoutDroppingExistingMeasurements(t *testing.T) {
 	t.Setenv("MCP_GEOMETRY_MAX_FACES", "1")
 	result, err := GeometryContext(context.Background(), testfixtures.Zip(testfixtures.Unsliced()))
