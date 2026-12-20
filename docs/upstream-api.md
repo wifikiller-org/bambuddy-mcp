@@ -33,11 +33,59 @@ effective per-object or per-plate slice behavior.
 To reproduce the candidate without touching production, an administrator can:
 
 1. Use an isolated BamBuddy and matching slicer/profile bundle with no printer
-   connection. Export file 354 through the authenticated transport, check the
-   hash above, and import a copy into an isolated test project/version folder.
-   Record its **new** file ID and folder ID and verify filename, size and hash.
-   Recreate/resolve the SUNLU spool and preset in that environment; IDs are
-   environment-specific. Confirm the A1 process preset in its catalog.
+   connection. Its `bambuddy-mcp` must be a separate instance with a persistent
+   slice journal. Confirm independently that it cannot write to the production
+   BamBuddy library: different URLs alone do not prove isolation. Under the
+   isolated managed test tree, create or reuse an exact-name project/version
+   folder and record its ID. Recreate/resolve the SUNLU spool and preset in
+   that environment; IDs are environment-specific. Confirm the A1 process
+   preset in its catalog.
+
+   From a host with authenticated access to both MCP servers, `curl`, `jq` and
+   `sha256sum`, set `SOURCE_MCP_URL` and `TEST_MCP_URL` to their base URLs
+   (without `/mcp` or a trailing slash), `SOURCE_MCP_TOKEN` and
+   `TEST_MCP_TOKEN` to their existing bearer tokens, and `TEST_FOLDER_ID` to
+   the verified isolated folder ID. Use trusted TLS or a trusted local network;
+   never place tokens in URLs or paste them into a shared transcript. Run:
+
+   ```bash
+   (
+     set -eu
+     umask 077
+     : "${SOURCE_MCP_URL:?}" "${TEST_MCP_URL:?}" "${SOURCE_MCP_TOKEN:?}" "${TEST_MCP_TOKEN:?}" "${TEST_FOLDER_ID:?}"
+     test "$SOURCE_MCP_URL" != "$TEST_MCP_URL" || { echo "Endpoints must differ" >&2; exit 1; }
+     case "$TEST_FOLDER_ID" in *[!0-9]*|0*|'') echo "Invalid test folder ID" >&2; exit 1;; esac
+     test "$TEST_FOLDER_ID" -gt 0
+     for token in "$SOURCE_MCP_TOKEN" "$TEST_MCP_TOKEN"; do
+       case "$token" in *'"'*|*\\*|*$'\n'*|*$'\r'*) echo "Unsupported token characters" >&2; exit 1;; esac
+     done
+     tmp="$(mktemp -d)"
+     trap 'rm -f "$tmp/source.conf" "$tmp/test.conf" "$tmp/source.3mf" "$tmp/readback.3mf" "$tmp/upload.json"; rmdir "$tmp"' EXIT
+     printf 'header = "Authorization: Bearer %s"\n' "$SOURCE_MCP_TOKEN" > "$tmp/source.conf"
+     printf 'header = "Authorization: Bearer %s"\n' "$TEST_MCP_TOKEN" > "$tmp/test.conf"
+     sha='c69d557bed425babbd8f829594878707817b046bad3c56efa8b6e1e82ab4a825'
+     curl -q --fail --silent --show-error --proto '=http,https' --config "$tmp/source.conf" --output "$tmp/source.3mf" "$SOURCE_MCP_URL/files/354"
+     test "$(wc -c < "$tmp/source.3mf" | tr -d ' ')" = 2045376
+     test "$(sha256sum "$tmp/source.3mf" | awk '{print $1}')" = "$sha"
+     curl -q --fail --silent --show-error --proto '=http,https' --config "$tmp/test.conf" \
+       --data-binary @"$tmp/source.3mf" --output "$tmp/upload.json" \
+       "$TEST_MCP_URL/files?name=Tent%20Stake.3mf&folder_id=$TEST_FOLDER_ID&expected_sha256=$sha"
+     id="$(jq -er --arg sha "$sha" --argjson folder "$TEST_FOLDER_ID" \
+       'select(.verified == true and .sha256 == $sha and .filename == "Tent Stake.3mf" and .folder_id == $folder) | .file_id | select(type == "number" and . > 0 and floor == .)' "$tmp/upload.json")"
+     curl -q --fail --silent --show-error --proto '=http,https' --config "$tmp/test.conf" --output "$tmp/readback.3mf" "$TEST_MCP_URL/files/$id"
+     test "$(sha256sum "$tmp/readback.3mf" | awk '{print $1}')" = "$sha"
+     printf 'Verified isolated source file ID: %s; folder ID: %s; SHA-256: %s\n' "$id" "$TEST_FOLDER_ID" "$sha"
+   )
+   ```
+
+   Both endpoints use their existing authentication and the server's existing
+   BamBuddy HTTP client. Upload preflights filename collisions and verifies
+   the persisted filename, folder and bytes; the command verifies readback
+   again. A successful command prints the isolated source ID, folder and hash;
+   no binary passes through the MCP conversation. If an upload or readback
+   fails, its outcome may be uncertain: inspect the isolated folder before
+   deciding what to do, and never automatically repeat it. Temporary files
+   are private and removed on exit.
 2. With the isolated server's existing MCP `slice_model`, submit the following
    **once** after replacing the three placeholders with verified isolated IDs.
    This is preset mode, not `preserve_process_settings`; it does not establish
@@ -66,20 +114,33 @@ To reproduce the candidate without touching production, an administrator can:
    }
    ```
 
-   The zeroes are placeholders, not production IDs. Configure the persistent
-   slice journal, check the isolated destination for collisions first, and
+   The zeroes are placeholders, not production IDs. Use the source and folder
+   IDs printed above and the isolated spool ID. Check the isolated destination
+   for collisions first, and
    poll the returned exact job until the output's ID, name and folder are
    verified. Never repeat an uncertain submission automatically.
-3. Use `compare_settings` and `compare_model_settings` on the isolated source
-   and result IDs, `validate_slice_filament_profiles` for the SUNLU preset and
-   nozzle, and `get_slice_report` for plate, duration and grams. Compare all
-   source process values, including defaults and scoped settings, not just
-   the four keys above; examine output G-code/config and scope evidence.
-   Distinguish machine/material changes, serialization and unknowns from
-   unexpected process changes. Reject incomplete evidence. If a concrete
-   mismatch occurs, investigate the smallest supported override and repeat only
-   as a separately authorized experiment. Never infer effective scoped settings
-   merely from unchanged XML.
+3. Retrieve the following read-only MCP results from the isolated server,
+   substituting the verified isolated IDs. Save the JSON responses as the
+   validation result to share with the investigator; do not include tokens.
+
+   | Tool | Arguments |
+   | --- | --- |
+   | `inspect_3mf` | `{"id": RESULT_ID}` |
+   | `validate_3mf` | `{"id": RESULT_ID}` |
+   | `export_3mf` | `{"id": RESULT_ID}` |
+   | `compare_settings` | `{"original": SOURCE_ID, "result": RESULT_ID}` |
+   | `compare_model_settings` | `{"original": SOURCE_ID, "result": RESULT_ID}` |
+   | `validate_slice_filament_profiles` | `{"id": RESULT_ID, "expected_names": ["SUNLU PETG @BBL A1"], "nozzle_diameter": "0.4"}` |
+   | `get_slice_report` | `{"id": RESULT_ID}` |
+
+   Also save the exact completed `get_slice_status` response with verified
+   placement. Compare all source process values, including defaults and scoped
+   settings, not just the four keys above; examine output G-code/config and
+   scope evidence. Distinguish machine/material changes, serialization and
+   unknowns from unexpected process changes. Reject incomplete evidence. If a
+   concrete mismatch occurs, investigate the smallest supported override and
+   repeat only as a separately authorized experiment. Never infer effective
+   scoped settings merely from unchanged XML.
 
 The current MCP accepts at most 64 allowlisted process overrides, while native
 BamBuddy can discard unsupported values; neither establishes complete

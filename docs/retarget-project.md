@@ -37,10 +37,10 @@ scoped options, project metadata and shared semantics need additional review.
 The schema does not authenticate a caller's profile values or prove that the
 profile bundle matches a running slicer. Its version check does not bind an
 arbitrary supplied bundle digest to this exact upstream revision.
-The complete real target profiles currently fail closed on the unclassified
-filament field `circle_compensation_speed`; further target fields are also
-unclassified. No real-profile transformation or slicer compatibility has been
-demonstrated.
+The complete real target profiles currently fail first on the A1 machine's
+inherited `printer_extruder_id`. Unclassified filament fields, including
+`circle_compensation_speed`, remain a separate unresolved gap. No
+real-profile transformation or slicer compatibility has been demonstrated.
 
 The machine profile keys `extruder_height_gap` and `print_in_clockwise` do not
 occur as exact configuration-key strings in the complete pinned source tree.
