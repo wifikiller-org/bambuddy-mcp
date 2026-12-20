@@ -703,6 +703,14 @@ bed type, selected-profile bed temperatures and actual M140/M190 setpoints
 where evidence is available. Quoted semicolon-separated filament names from
 G-code are compared semantically with the ordered JSON profile array.
 
+`preserve_process_settings: true` requests full process preservation while
+changing presets. It currently fails before any upstream request: neither
+native mode has been verified to preserve all global, plate, object and
+modifier settings while changing printer, bed and filament. It does not
+produce a preflight diff or a slice. Omitting it retains existing behavior;
+preset mode must not be interpreted as full process preservation. See the
+[BamBuddy 1.4.0 investigation](upstream-api.md#preserving-process-settings-while-retargeting-bambuddy-140).
+
 Changed: `preview_3mf_changes` and `patch_3mf_settings` accept
 `filament_changes` per filament position and make `changes` optional; the
 process allowlist adds all Bambu sparse infill patterns,

@@ -32,16 +32,17 @@ type Preset struct {
 }
 type Slice struct {
 	FolderTarget
-	ID               int              `json:"id"`
-	Plate            int              `json:"plate" jsonschema:"0 for all plates or 1-based plate index"`
-	OutputFilename   string           `json:"output_filename,omitempty" jsonschema:"Exact .gcode.3mf result basename; requires a persistent slice journal"`
-	OutputNaming     string           `json:"output_naming,omitempty" jsonschema:"Optional strategy plate: source stem followed by _P and the plate index; requires a positive plate and a persistent journal"`
-	Printer          Preset           `json:"printer"`
-	Process          Preset           `json:"process"`
-	Filaments        []Preset         `json:"filaments,omitempty"`
-	Resolution       *SpoolResolution `json:"resolution,omitempty"`
-	BedType          string           `json:"bed_type,omitempty" jsonschema:"Explicit desired BamBuddy build-plate type; never infers the physically installed plate"`
-	ProcessOverrides map[string]any   `json:"process_overrides,omitempty" jsonschema:"Typed allowlisted process settings over selected presets in spool-resolution mode. print_sequence: by layer or by object; timelapse_type: 0 (instant) or 1 (smooth); wall_generator: classic or arachne. Use get_process_profile for definitions and ranges. Sequential collision safety is not verified by configuration readback. Object overrides are preserved and reported if shadowing. tree_support_wall_count=-1 is auto; support_filament/support_interface_filament=0 is automatic, positive integers are one-based project positions, never AMS IDs."`
+	ID                      int              `json:"id"`
+	Plate                   int              `json:"plate" jsonschema:"0 for all plates or 1-based plate index"`
+	OutputFilename          string           `json:"output_filename,omitempty" jsonschema:"Exact .gcode.3mf result basename; requires a persistent slice journal"`
+	OutputNaming            string           `json:"output_naming,omitempty" jsonschema:"Optional strategy plate: source stem followed by _P and the plate index; requires a positive plate and a persistent journal"`
+	Printer                 Preset           `json:"printer"`
+	Process                 Preset           `json:"process"`
+	Filaments               []Preset         `json:"filaments,omitempty"`
+	Resolution              *SpoolResolution `json:"resolution,omitempty"`
+	BedType                 string           `json:"bed_type,omitempty" jsonschema:"Explicit desired BamBuddy build-plate type; never infers the physically installed plate"`
+	PreserveProcessSettings bool             `json:"preserve_process_settings,omitempty" jsonschema:"Require full embedded process preservation when changing presets. Currently unsupported and rejected before submission."`
+	ProcessOverrides        map[string]any   `json:"process_overrides,omitempty" jsonschema:"Typed allowlisted process settings over selected presets in spool-resolution mode. print_sequence: by layer or by object; timelapse_type: 0 (instant) or 1 (smooth); wall_generator: classic or arachne. Use get_process_profile for definitions and ranges. Sequential collision safety is not verified by configuration readback. Object overrides are preserved and reported if shadowing. tree_support_wall_count=-1 is auto; support_filament/support_interface_filament=0 is automatic, positive integers are one-based project positions, never AMS IDs."`
 }
 type Compare struct {
 	Original int `json:"original"`
@@ -140,6 +141,9 @@ func newMCPServerWithCameras(c *bambuddy.Client, gate *sliceGate, cameras []came
 		return nil, Output{v}, e
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "slice_model", Description: "Slice a library 3MF. Supply explicit references (filaments, no resolution) for embedded-settings mode, which slices with the project's own process and per-position filament values and verifies them against the G-code config block afterwards; or resolution with ordered spool IDs and optional explicit per-spool references to apply the selected machine, process and resolved filament presets. In preset mode, process_overrides supplies explicit allowlisted values and available spool colors retain their position. Returns a job ID. Optional folder_id selects the exact destination; get_slice_status verifies or places the result. Inspect the completed output with validate_slice_filament_profiles. Slicing only."}, func(ctx context.Context, _ *mcp.CallToolRequest, in Slice) (*mcp.CallToolResult, Output, error) {
+		if in.PreserveProcessSettings {
+			return nil, Output{}, fmt.Errorf("full process preservation while changing presets is unsupported: upstream may discard overrides or fall back to embedded settings; no slice was submitted")
+		}
 		if in.ID < 1 || in.Plate < 0 || !validPreset(in.Printer) || !validPreset(in.Process) || len(in.Filaments) > 32 || (in.Resolution == nil && len(in.Filaments) == 0) || (in.Resolution != nil && len(in.Filaments) != 0) {
 			return nil, Output{}, fmt.Errorf("invalid slice parameters")
 		}

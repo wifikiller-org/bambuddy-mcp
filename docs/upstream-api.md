@@ -1,5 +1,42 @@
 # BamBuddy upstream API changes
 
+## Preserving process settings while retargeting (BamBuddy 1.4.0)
+
+The native MCP `slice_library_file` calls
+`POST /api/v1/library/files/{file_id}/slice`; poll the returned job through
+`GET /api/v1/slice-jobs/{job_id}`. The
+[1.4.0 request schema](https://github.com/maziggy/bambuddy/blob/a3b38bce639bc0033e1ba58c105809531428d97c/backend/app/schemas/slicer.py#L220-L345)
+accepts printer, process and ordered filament presets, `bed_type`, `plate`,
+`design_overrides`, `process_overrides` and `use_embedded_settings`.
+The [implementation](https://github.com/maziggy/bambuddy/blob/a3b38bce639bc0033e1ba58c105809531428d97c/backend/app/api/routes/library.py#L4673-L4898)
+applies the bed to the resolved process profile and selected design overrides
+only where the source identifies them as changed.
+
+Embedded mode passes the model without the selected profiles to the slicer;
+it does not retarget the printer, filament or bed. Preset mode passes the
+selected profiles and may replace other embedded process values.
+[Override normalization](https://github.com/maziggy/bambuddy/blob/a3b38bce639bc0033e1ba58c105809531428d97c/backend/app/services/process_overrides.py)
+can discard unsupported values, and an unreadable process JSON leaves the
+preset unchanged. On certain slicer server errors the
+[fallback](https://github.com/maziggy/bambuddy/blob/a3b38bce639bc0033e1ba58c105809531428d97c/backend/app/api/routes/library.py#L5480-L5565)
+can use embedded settings for a matching source and target model; it refuses
+that fallback when models differ or cannot be established. Neither path
+establishes complete effective plate, object and modifier preservation.
+
+Read-only inspection of the connected 1.4.0 instance's file 354 confirmed
+the A1 mini preset, 0.2 mm layers, two walls, 25% grid, auto brim (5 mm,
+0.1 mm gap), tree support and Supertack plate. This is source metadata,
+not evidence of a successful retargeted slice. No live slice or project write
+was performed. Native retargeting with complete process preservation remains
+unverified. `preserve_process_settings: true` therefore fails closed; it does
+not silently substitute the preset path.
+
+Still required before supporting this workflow: a complete preflight diff,
+verified per-scope effective settings and geometry, a way to rule out
+unintended fallback, and post-slice 3MF/G-code, usage, duration and
+destination readback. A live test must use an authorized instance and the
+managed test-folder layout.
+
 ## Native suppliers and purchase cost (BamBuddy 1.3.2)
 
 | Route | Native behavior and MCP use |

@@ -133,10 +133,47 @@ func TestProjectSliceBedType(t *testing.T) {
 		if got, err := projectSliceBedType([]byte(input)); err != nil || got != want {
 			t.Errorf("%s returned %q, %v", input, got, err)
 		}
+
 	}
 	for _, input := range []string{`[]`, `{"curr_bed_type":[]}`, `{"curr_bed_type":"unrecognised"}`} {
 		if _, err := projectSliceBedType([]byte(input)); err == nil {
 			t.Errorf("accepted %s", input)
+		}
+	}
+}
+
+func TestSlicePreservationRequestFailsBeforeUpstreamAccess(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected upstream request: %s %s", r.Method, r.URL.Path)
+		http.Error(w, "unexpected request", http.StatusInternalServerError)
+	}))
+	defer upstream.Close()
+	ctx := context.Background()
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := newMCPServer(bambuddy.New(upstream.URL, "test")).Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	client, err := mcp.NewClient(&mcp.Implementation{Name: "preservation-test", Version: "1"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	for _, args := range []map[string]any{
+		{"id": 354, "plate": 1, "printer": Preset{"standard", "Bambu Lab A1 0.4 nozzle"}, "process": Preset{"standard", "0.20mm Standard @BBL A1"}, "filaments": []Preset{{"standard", "SUNLU PETG @BBL A1"}}, "preserve_process_settings": true},
+		{"id": 354, "plate": 1, "printer": Preset{"standard", "Bambu Lab A1 0.4 nozzle"}, "process": Preset{"standard", "0.20mm Standard @BBL A1"}, "resolution": SpoolResolution{PrinterModel: "A1", Nozzle: "0.4", Spools: []SpoolSelection{{ID: 11}}}, "bed_type": "Textured PEI Plate", "preserve_process_settings": true},
+	} {
+		result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "slice_model", Arguments: args})
+		if err != nil || result == nil || !result.IsError {
+			t.Fatalf("preservation request must fail: result=%+v err=%v", result, err)
+		}
+		if len(result.Content) != 1 {
+			t.Fatalf("missing fail-closed explanation: %+v", result.Content)
+		}
+		text, ok := result.Content[0].(*mcp.TextContent)
+		if !ok || !strings.Contains(text.Text, "no slice was submitted") {
+			t.Fatalf("missing fail-closed explanation: %+v", result.Content)
 		}
 	}
 }
