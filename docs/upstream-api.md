@@ -134,13 +134,17 @@ To reproduce the candidate without touching production, an administrator can:
    | `get_slice_report` | `{"id": RESULT_ID}` |
 
    Also save the exact completed `get_slice_status` response with verified
-   placement. Compare all source process values, including defaults and scoped
-   settings, not just the four keys above; examine output G-code/config and
-   scope evidence. Distinguish machine/material changes, serialization and
-   unknowns from unexpected process changes. Reject incomplete evidence. If a
-   concrete mismatch occurs, investigate the smallest supported override and
-   repeat only as a separately authorized experiment. Never infer effective
-   scoped settings merely from unchanged XML.
+   placement. Check result `printer_settings_id` is `Bambu Lab A1 0.4 nozzle`
+   and `filament_colour` is `#FF0000`; the filament-profile validator alone
+   does not verify those identities. Check `curr_bed_type` and the job's
+   G-code and layout validation for the requested bed and instance placement,
+   retaining any failures or unknowns. Compare all source process values,
+   including defaults and scoped settings, not just the four keys above;
+   examine output G-code/config and scope evidence. Distinguish machine/material
+   changes, serialization and unknowns from unexpected process changes. Reject
+   incomplete evidence. If a concrete mismatch occurs, investigate the
+   smallest supported override and repeat only as a separately authorized
+   experiment. Never infer effective scoped settings merely from unchanged XML.
 
 The current MCP accepts at most 64 allowlisted process overrides, while native
 BamBuddy can discard unsupported values; neither establishes complete
