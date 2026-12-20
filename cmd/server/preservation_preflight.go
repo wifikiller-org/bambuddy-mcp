@@ -35,9 +35,12 @@ func preservationPreflight(ctx context.Context, c *bambuddy.Client, provider ana
 		evidence["status"] = "blocked"
 		evidence["error"] = message
 		evidence["job_submitted"] = false
-		return structuredToolResult(&mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: message}}}, evidence)
+		return structuredToolResult(&mcp.CallToolResult{IsError: true}, evidence)
 	}
 	evidence := map[string]any{}
+	if in.Process != nil {
+		return blocked("process must be omitted when preserving the original process settings; no slice was submitted", evidence)
+	}
 	if provider == nil {
 		return blocked("preservation unavailable: configure a verified local profile bundle; no slice was submitted", evidence)
 	}

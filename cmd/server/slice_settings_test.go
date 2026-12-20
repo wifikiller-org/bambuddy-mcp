@@ -161,8 +161,8 @@ func TestSlicePreservationRequestFailsBeforeUpstreamAccess(t *testing.T) {
 	}
 	defer client.Close()
 	for _, args := range []map[string]any{
-		{"id": 354, "plate": 1, "printer": Preset{"standard", "Bambu Lab A1 0.4 nozzle"}, "process": Preset{"standard", "0.20mm Standard @BBL A1"}, "filaments": []Preset{{"standard", "SUNLU PETG @BBL A1"}}, "preserve_process_settings": true},
-		{"id": 354, "plate": 1, "printer": Preset{"standard", "Bambu Lab A1 0.4 nozzle"}, "process": Preset{"standard", "0.20mm Standard @BBL A1"}, "resolution": SpoolResolution{PrinterModel: "A1", Nozzle: "0.4", Spools: []SpoolSelection{{ID: 11}}}, "bed_type": "Textured PEI Plate", "preserve_process_settings": true},
+		{"id": 354, "plate": 1, "printer": Preset{"standard", "Bambu Lab A1 0.4 nozzle"}, "filaments": []Preset{{"standard", "SUNLU PETG @BBL A1"}}, "preserve_process_settings": true},
+		{"id": 354, "plate": 1, "printer": Preset{"standard", "Bambu Lab A1 0.4 nozzle"}, "resolution": SpoolResolution{PrinterModel: "A1", Nozzle: "0.4", Spools: []SpoolSelection{{ID: 11}}}, "bed_type": "Textured PEI Plate", "preserve_process_settings": true},
 	} {
 		result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "slice_model", Arguments: args})
 		if err != nil || result == nil || !result.IsError {

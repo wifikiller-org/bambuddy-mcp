@@ -19,11 +19,19 @@ type ProfileBundle struct {
 }
 
 type ResolvedProfileBundle struct {
-	SlicerVersion string                     `json:"slicer_version"`
-	Category      string                     `json:"category"`
-	Name          string                     `json:"name"`
-	Chain         []string                   `json:"inheritance_chain"`
-	Values        map[string]json.RawMessage `json:"values"`
+	SlicerVersion     string                     `json:"slicer_version"`
+	Category          string                     `json:"category"`
+	Name              string                     `json:"name"`
+	Chain             []string                   `json:"inheritance_chain"`
+	Values            map[string]json.RawMessage `json:"values"`
+	LegacyConversions []ProfileLegacyConversion  `json:"legacy_conversions,omitempty"`
+}
+
+type ProfileLegacyConversion struct {
+	Profile string `json:"profile"`
+	From    string `json:"from"`
+	To      string `json:"to"`
+	Source  string `json:"source"`
 }
 
 // ResolveProfileBundle flattens a named, version-matched profile snapshot.

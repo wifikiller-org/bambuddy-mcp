@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -90,9 +91,27 @@ func TestPreservationPreflightReadsProfilesAndSourceWithoutSubmitting(t *testing
 		t.Fatal(err)
 	}
 	defer client.Close()
+	found := false
+	for tool, err := range client.Tools(ctx, nil) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tool.Name != "slice_model" {
+			continue
+		}
+		found = true
+		schema := tool.InputSchema.(map[string]any)
+		for _, required := range schema["required"].([]any) {
+			if required == "process" {
+				t.Fatalf("process is still required by the MCP schema: %v", schema)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("slice_model not registered")
+	}
 	result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "slice_model", Arguments: map[string]any{
 		"id": 354, "plate": 1, "printer": Preset{"standard", "Bambu Lab A1 0.4 nozzle"},
-		"process":   Preset{"standard", "0.20mm Standard @BBL A1"},
 		"filaments": []Preset{{"standard", "SUNLU PETG @BBL A1"}}, "preserve_process_settings": true,
 	}})
 	if err != nil || result == nil || !result.IsError {
@@ -102,6 +121,20 @@ func TestPreservationPreflightReadsProfilesAndSourceWithoutSubmitting(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(result.Content) != 1 {
+		t.Fatalf("missing JSON text evidence: %+v", result.Content)
+	}
+	text, ok := result.Content[0].(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("expected text content: %+v", result.Content)
+	}
+	var structured, textValue any
+	if err := json.Unmarshal(raw, &structured); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(text.Text), &textValue); err != nil || !reflect.DeepEqual(structured, textValue) {
+		t.Fatalf("text and structured evidence differ: %s vs %s (%v)", raw, text.Text, err)
+	}
 	for _, expected := range []string{"administrator_attested_not_independently_verified", "Bambu Lab A1 0.4 nozzle", "SUNLU PETG @BBL A1", digest(project), `"job_submitted":false`, "post-slice verification"} {
 		if !strings.Contains(string(raw), expected) {
 			t.Errorf("preflight missing %q: %s", expected, raw)
@@ -109,5 +142,19 @@ func TestPreservationPreflightReadsProfilesAndSourceWithoutSubmitting(t *testing
 	}
 	if calls != 1 {
 		t.Fatalf("expected one read, got %d", calls)
+	}
+	for _, args := range []map[string]any{
+		{"id": 354, "plate": 1, "printer": Preset{"standard", "Bambu Lab A1 0.4 nozzle"}, "filaments": []Preset{{"standard", "SUNLU PETG @BBL A1"}}, "preserve_process_settings": true, "process": Preset{"standard", "other process"}},
+		{"id": 354, "plate": 1, "printer": Preset{"standard", "Bambu Lab A1 0.4 nozzle"}, "filaments": []Preset{{"standard", "SUNLU PETG @BBL A1"}}},
+		{"id": 354, "plate": 1, "printer": Preset{"standard", "Bambu Lab A1 0.4 nozzle"}, "resolution": SpoolResolution{PrinterModel: "A1", Nozzle: "0.4", Spools: []SpoolSelection{{ID: 11}}}},
+		{"id": 354, "plate": 1, "printer": Preset{"standard", "Bambu Lab A1 0.4 nozzle"}, "filaments": []Preset{{"standard", "SUNLU PETG @BBL A1"}}, "process": Preset{"invalid", "process"}},
+	} {
+		blocked, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "slice_model", Arguments: args})
+		if err != nil || blocked == nil || !blocked.IsError {
+			t.Fatalf("invalid process must fail: %+v %v", blocked, err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("invalid process requests accessed upstream: %d calls", calls)
 	}
 }

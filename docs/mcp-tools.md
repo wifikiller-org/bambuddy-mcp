@@ -719,6 +719,9 @@ preservation while changing presets. Without a configured profile bundle it
 fails before upstream access. With a bundle it resolves supported standard
 machine and filament references, optionally resolves spools, and reads the
 source for a **partial**, blocked preflight. It does not produce a complete
-configuration diff or submit a slice. Omitting it retains existing behavior;
+configuration diff or submit a slice. Omit `process` for preservation;
+supplying it is rejected rather than replacing the original process. Normal
+slicing still requires a valid process preset. The blocked result includes the
+same JSON evidence in structured output and text content. Omitting the flag retains existing behavior;
 preset mode must not be interpreted as full process preservation.
 See the [BamBuddy 1.4.0 investigation](upstream-api.md#preserving-process-settings-while-retargeting-bambuddy-140).

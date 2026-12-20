@@ -64,8 +64,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	var schema analysis.RetargetOwnership
-	if err := json.Unmarshal(ownershipData, &schema); err != nil {
+	schema, err := analysis.LoadOrcaOwnership(ownershipData)
+	if err != nil {
 		return err
 	}
 	data, err := os.ReadFile(*source)

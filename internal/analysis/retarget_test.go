@@ -25,6 +25,7 @@ func retargetFixture(t *testing.T) ([]byte, RetargetRequest) {
 		"brim_type": `"auto_brim"`, "brim_width": `"5"`, "brim_object_gap": `"0.1"`,
 		"enable_support": `"1"`, "support_type": `"tree(auto)"`, "support_critical_regions_only": `"1"`,
 		"support_on_build_plate_only": `"1"`, "unknown_process_key": `"preserve-me"`,
+		"ironing_expansion":            `"0.4"`,
 		"different_settings_to_system": `["unknown_process_key;wall_loops","",""]`,
 	}
 	members := testfixtures.ArrangeProject(
@@ -47,7 +48,11 @@ func retargetFixture(t *testing.T) ([]byte, RetargetRequest) {
 		}
 		return result
 	}
-	version := "02.08.02.61"
+	version := "2.5.4"
+	ownership, err := LoadOrcaOwnership(orca254Ownership)
+	if err != nil {
+		t.Fatal(err)
+	}
 	request := RetargetRequest{
 		Machine: ResolvedProfileBundle{Category: "machine", Name: "Bambu Lab A1 0.4 nozzle", SlicerVersion: version,
 			Values: values(`{"printer_model":"Bambu Lab A1","nozzle_diameter":["0.4"],"printable_area":["0x0","256x0","256x256","0x256"],"printable_height":"256","bed_exclude_area":["0x0"]}`)},
@@ -57,10 +62,7 @@ func retargetFixture(t *testing.T) ([]byte, RetargetRequest) {
 		SourceProcess: ResolvedProfileBundle{Category: "process", Name: "0.20mm Standard @BBL A1M", SlicerVersion: version,
 			Values: values(`{"layer_height":"0.2","wall_loops":"2","unknown_process_key":"preserve-me"}`)},
 		Provenance: ProfileBundleIdentity{SlicerVersion: version, BundleDigest: strings.Repeat("0", 64), Provenance: "synthetic fixture"},
-		Ownership: RetargetOwnership{SlicerVersion: version, Provenance: "synthetic fixture schema", Keys: map[string]string{
-			"printer_model": "machine", "printable_area": "machine", "printable_height": "machine", "nozzle_diameter": "machine", "bed_exclude_area": "machine",
-			"filament_type": "filament", "filament_vendor": "filament", "filament_flow_ratio": "filament",
-		}},
+		Ownership:  ownership,
 	}
 	return testfixtures.Zip(members), request
 }

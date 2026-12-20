@@ -14,11 +14,11 @@ import (
 	"strconv"
 )
 
-// RetargetOwnership must come from a version-matched configuration schema.
-// The component cannot independently authenticate the caller's schema.
+// RetargetOwnership carries pinned preset membership and caller assertions.
 type RetargetOwnership struct {
 	SlicerVersion string            `json:"slicer_version"`
 	Provenance    string            `json:"provenance"`
+	SchemaSHA256  string            `json:"schema_sha256"`
 	Keys          map[string]string `json:"keys"`
 }
 
@@ -40,17 +40,20 @@ type RetargetChange struct {
 	Transformed     json.RawMessage `json:"transformed"`
 	Classification  string          `json:"classification"`
 	Reason          string          `json:"reason"`
+	Ownership       []string        `json:"ownership,omitempty"`
+	OwnershipSource []string        `json:"ownership_source,omitempty"`
 }
 
 type RetargetResult struct {
-	SourceSHA256 string                `json:"source_sha256"`
-	OutputSHA256 string                `json:"output_sha256"`
-	Diff         []RetargetChange      `json:"diff"`
-	Geometry     LayoutValidation      `json:"geometry"`
-	Provenance   ProfileBundleIdentity `json:"profile_provenance"`
-	Ownership    RetargetOwnership     `json:"ownership"`
-	Validation   string                `json:"validation"`
-	Warnings     []string              `json:"warnings"`
+	SourceSHA256      string                    `json:"source_sha256"`
+	OutputSHA256      string                    `json:"output_sha256"`
+	Diff              []RetargetChange          `json:"diff"`
+	Geometry          LayoutValidation          `json:"geometry"`
+	Provenance        ProfileBundleIdentity     `json:"profile_provenance"`
+	Ownership         RetargetOwnership         `json:"ownership"`
+	LegacyConversions []ProfileLegacyConversion `json:"legacy_conversions,omitempty"`
+	Validation        string                    `json:"validation"`
+	Warnings          []string                  `json:"warnings"`
 }
 
 var retargetColor = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
@@ -95,9 +98,19 @@ func RetargetProject(ctx context.Context, source []byte, req RetargetRequest) (*
 		return nil, nil, fmt.Errorf(format, args...)
 	}
 	digest, digestErr := hex.DecodeString(req.Provenance.BundleDigest)
-	if req.Provenance.SlicerVersion == "" || digestErr != nil || len(digest) != sha256.Size || req.Provenance.Provenance == "" ||
-		req.Ownership.Provenance == "" || req.Ownership.SlicerVersion != req.Provenance.SlicerVersion {
+	if req.Provenance.SlicerVersion != "2.5.4" || digestErr != nil || len(digest) != sha256.Size || req.Provenance.Provenance == "" ||
+		req.Ownership.Provenance == "" || req.Ownership.SchemaSHA256 != Orca254OwnershipSHA256 || req.Ownership.SlicerVersion != req.Provenance.SlicerVersion {
 		return fail("versioned profile and ownership provenance are required")
+	}
+	authority, err := verifiedOrcaOptions()
+	if err != nil {
+		return fail("verified ownership unavailable: %v", err)
+	}
+	for key, owner := range req.Ownership.Keys {
+		option, exists := authority[key]
+		if !exists || len(option.Owners) != 1 || option.Owners[0] != owner {
+			return fail("ownership assertion for %q conflicts with verified preset membership", key)
+		}
 	}
 	if req.Machine.Category != "machine" || req.Machine.Name == "" || req.Machine.SlicerVersion != req.Provenance.SlicerVersion || !retargetProfileIdentity(req.Machine) ||
 		req.SourceProcess.Category != "process" || req.SourceProcess.Name == "" || len(req.SourceProcess.Values) == 0 || req.SourceProcess.SlicerVersion != req.Provenance.SlicerVersion || !retargetProfileIdentity(req.SourceProcess) {
@@ -217,7 +230,8 @@ func RetargetProject(ctx context.Context, source []byte, req RetargetRequest) (*
 			return nil
 		}
 		if owner != "" {
-			if IsProcessSetting(key) || protected[key] || req.Ownership.Keys[key] != owner {
+			option, verified := authority[key]
+			if !verified || len(option.Owners) != 1 || option.Owners[0] != owner || IsProcessSetting(key) || protected[key] || req.Ownership.Keys[key] != owner {
 				return fmt.Errorf("ambiguous or process-owned setting %q cannot be changed as %s", key, owner)
 			}
 		}
@@ -226,13 +240,26 @@ func RetargetProject(ctx context.Context, source []byte, req RetargetRequest) (*
 		}
 		target[key] = append(json.RawMessage(nil), value...)
 		_, originalPresent := original[key]
-		changes[key] = RetargetChange{Key: key, Scope: "project", Original: original[key], OriginalPresent: originalPresent, Transformed: value, Classification: classification, Reason: reason}
+		change := RetargetChange{Key: key, Scope: "project", Original: original[key], OriginalPresent: originalPresent, Transformed: value, Classification: classification, Reason: reason}
+		if option, exists := authority[key]; exists {
+			change.Ownership = append([]string(nil), option.Owners...)
+			change.OwnershipSource = append([]string(nil), option.Sources...)
+		} else {
+			change.Ownership = []string{"reviewed_special_case"}
+		}
+		changes[key] = change
 		return nil
 	}
-	for key, value := range req.Machine.Values {
+	machineKeys := make([]string, 0, len(req.Machine.Values))
+	for key := range req.Machine.Values {
+		machineKeys = append(machineKeys, key)
+	}
+	sort.Strings(machineKeys)
+	for _, key := range machineKeys {
 		if retargetMetadataKey(key) {
 			continue
 		}
+		value := req.Machine.Values[key]
 		if err := set(key, value, "machine", "requested_machine_change", "resolved target machine profile"); err != nil {
 			return fail("%v", err)
 		}
@@ -245,7 +272,12 @@ func RetargetProject(ctx context.Context, source []byte, req RetargetRequest) (*
 			}
 		}
 	}
+	orderedFilamentKeys := make([]string, 0, len(filamentKeys))
 	for key := range filamentKeys {
+		orderedFilamentKeys = append(orderedFilamentKeys, key)
+	}
+	sort.Strings(orderedFilamentKeys)
+	for _, key := range orderedFilamentKeys {
 		if _, exists := req.Machine.Values[key]; exists && !retargetMetadataKey(key) {
 			return fail("ambiguous overlapping target setting %q", key)
 		}
@@ -390,6 +422,10 @@ func RetargetProject(ctx context.Context, source []byte, req RetargetRequest) (*
 	result := &RetargetResult{SourceSHA256: retargetSHA(source), OutputSHA256: retargetSHA(edited), Diff: diff, Geometry: geometry,
 		Provenance: req.Provenance, Ownership: req.Ownership, Validation: "archive_and_bounding_boxes_checked_slicer_not_run",
 		Warnings: []string{"ownership and profile provenance are caller supplied", "slicer compatibility, toolpaths, supports, brim and collision clearance are not verified"}}
+	result.LegacyConversions = append(result.LegacyConversions, req.Machine.LegacyConversions...)
+	for _, profile := range req.Filaments {
+		result.LegacyConversions = append(result.LegacyConversions, profile.LegacyConversions...)
+	}
 	return result, edited, nil
 }
 

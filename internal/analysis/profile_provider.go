@@ -38,6 +38,7 @@ func ResolveProvidedProfile(ctx context.Context, provider ProfileProvider, categ
 	scope, current := "vendor", name
 	var firstAlias string
 	var firstName json.RawMessage
+	var conversions []ProfileLegacyConversion
 	for depth := 0; ; depth++ {
 		if depth >= 64 {
 			return ResolvedProfileBundle{}, fmt.Errorf("profile inheritance depth exceeds 64")
@@ -57,6 +58,18 @@ func ResolveProvidedProfile(ctx context.Context, provider ProfileProvider, categ
 		values, err := decodeProfileObject(record.Data)
 		if err != nil {
 			return ResolvedProfileBundle{}, fmt.Errorf("profile %q: %w", alias, err)
+		}
+		if identity.SlicerVersion == "2.5.4" && identity.BundleDigest == "367bec5992beb1f5c1b663c5743a7ec0ff5b7ef4e1822c595097d4f17fd66a13" && category == "machine" {
+			for _, rule := range [][2]string{{"extruder_clearance_max_radius", "extruder_clearance_radius"}, {"machine_switch_extruder_time", "machine_tool_change_time"}} {
+				if value, present := values[rule[0]]; present {
+					if _, conflict := values[rule[1]]; conflict {
+						return ResolvedProfileBundle{}, fmt.Errorf("profile %q contains both legacy %q and %q", alias, rule[0], rule[1])
+					}
+					values[rule[1]] = value
+					delete(values, rule[0])
+					conversions = append(conversions, ProfileLegacyConversion{Profile: alias, From: rule[0], To: rule[1], Source: "OrcaSlicer@74449c731fb5ebcbb13dd950aa2016feef83a76c:src/libslic3r/PrintConfig.cpp:PrintConfigDef::handle_legacy"})
+				}
+			}
 		}
 		if raw, ok := values["name"]; ok {
 			var declared string
@@ -99,6 +112,7 @@ func ResolveProvidedProfile(ctx context.Context, provider ProfileProvider, categ
 		return resolved, err
 	}
 	resolved.Name = name
+	resolved.LegacyConversions = conversions
 	if firstName != nil {
 		resolved.Values["name"] = firstName
 	}

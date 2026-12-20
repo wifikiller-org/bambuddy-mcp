@@ -37,7 +37,7 @@ type Slice struct {
 	OutputFilename          string           `json:"output_filename,omitempty" jsonschema:"Exact .gcode.3mf result basename; requires a persistent slice journal"`
 	OutputNaming            string           `json:"output_naming,omitempty" jsonschema:"Optional strategy plate: source stem followed by _P and the plate index; requires a positive plate and a persistent journal"`
 	Printer                 Preset           `json:"printer"`
-	Process                 Preset           `json:"process"`
+	Process                 *Preset          `json:"process,omitempty" jsonschema:"Required for normal slicing; forbidden when preserve_process_settings is true."`
 	Filaments               []Preset         `json:"filaments,omitempty"`
 	Resolution              *SpoolResolution `json:"resolution,omitempty"`
 	BedType                 string           `json:"bed_type,omitempty" jsonschema:"Explicit desired BamBuddy build-plate type; never infers the physically installed plate"`
@@ -162,7 +162,7 @@ func newMCPServerWithProfileProvider(c *bambuddy.Client, gate *sliceGate, camera
 		if in.PreserveProcessSettings {
 			return preservationPreflight(ctx, c, profiles, in)
 		}
-		if in.ID < 1 || in.Plate < 0 || !validPreset(in.Printer) || !validPreset(in.Process) || len(in.Filaments) > 32 || (in.Resolution == nil && len(in.Filaments) == 0) || (in.Resolution != nil && len(in.Filaments) != 0) {
+		if in.ID < 1 || in.Plate < 0 || !validPreset(in.Printer) || in.Process == nil || !validPreset(*in.Process) || len(in.Filaments) > 32 || (in.Resolution == nil && len(in.Filaments) == 0) || (in.Resolution != nil && len(in.Filaments) != 0) {
 			return nil, Output{}, fmt.Errorf("invalid slice parameters")
 		}
 		for _, p := range in.Filaments {
@@ -254,13 +254,13 @@ func newMCPServerWithProfileProvider(c *bambuddy.Client, gate *sliceGate, camera
 			}
 		}
 		plan := &sliceValidationPlan{Source: in.ID, SourceSHA: digest(data), Filaments: resolved, Expectation: expectation, DesiredBedType: desiredBedType, Warnings: warnings, ProcessOverrides: overrides,
-			ProcessProfile: sliceProfileEvidence{State: "unavailable", Reference: in.Process}}
+			ProcessProfile: sliceProfileEvidence{State: "unavailable", Reference: *in.Process}}
 		if embedded {
 			plan.ProcessProfile.State = "embedded_mode"
 		}
 		if !embedded {
 			plan.Warnings = append(plan.Warnings, "preset mode uses the selected process preset, not all embedded project values; only explicitly supplied process_overrides are verified as overrides")
-			plan.ProcessProfile = readSliceProcessProfile(ctx, c, in.Process)
+			plan.ProcessProfile = readSliceProcessProfile(ctx, c, *in.Process)
 			if err := validateSliceProcessOverrides(overrides, in.Resolution.Nozzle, plan.ProcessProfile.Values); err != nil {
 				return nil, Output{}, err
 			}
