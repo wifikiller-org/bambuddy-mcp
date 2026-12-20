@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.32.0
+
+[Geometry preview core and acceptance](docs/releases/release-0.32.0.md).
+
+- Add a pinned, pure-Go mesh Boolean backend and parametrically generated
+  box, cylinder, cone/frustum, sphere, wedge and polygon extrusion bodies.
+- Add exact multi-source Library 3MF body import, local/global affine
+  transformations and computed union/difference/intersection operations.
+- Add read-only `get_geometry_capabilities` and isolated-worker
+  `preview_geometry_edit`; report source, plan, engine configuration and
+  geometry hashes, topology, measurements and structured blockers.
+- Add configurable geometry worker, body, operation, source, temporary-file,
+  runtime and mesh limits. No Library mutation, model persistence, printer
+  action or existing tool removal.
+
 ## 0.31.0
 
 [Geometry engine roadmap and acceptance](docs/releases/release-0.31.0.md).

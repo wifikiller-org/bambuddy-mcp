@@ -28,9 +28,10 @@ native projects, inventory and filament profiles.
 - Translate mirrored or sheared instances without changing their linear
   transforms. Arrange existing instances with conservative bounding boxes or
   nest parts by their projected contours, including maximum-copy searches.
-- Inspect triangulated mesh topology and measurements; see the
-  [geometry engine roadmap and limits](docs/geometry-engine.md). Primitive
-  constructors are currently internal engine APIs, not a 3MF creation tool.
+- Inspect triangulated mesh topology and run read-only, multi-source geometry
+  previews with parametric primitives, transforms and real mesh Booleans. See
+  the [geometry engine operations, limits and evidence](docs/geometry-engine.md).
+  Geometry previews never persist or upload a model.
 - Manage library files, native project records, spools and supported profiles.
 - Read printer status, current HMS faults and print archives; reconstruct editable project copies.
   [Diagnostics limitations](docs/upstream-api.md#print-failure-diagnostics) explain incomplete history.
