@@ -711,3 +711,17 @@ process allowlist adds all Bambu sparse infill patterns,
 which object and part overrides also accept in their Bambu scope.
 `slice_model` records embedded-settings mode, and `get_slice_status`
 adds `sliced_objects`, `gcode_config` (per plate) and `additional_evidence`.
+
+## Unreleased slicing preservation guard
+
+`slice_model`'s `preserve_process_settings: true` requests full process
+preservation while changing presets. Without a configured profile bundle it
+fails before upstream access. With a bundle it resolves supported standard
+machine and filament references, optionally resolves spools, and reads the
+source for a **partial**, blocked preflight. It does not produce a complete
+configuration diff or submit a slice. Omit `process` for preservation;
+supplying it is rejected rather than replacing the original process. Normal
+slicing still requires a valid process preset. The blocked result includes the
+same JSON evidence in structured output and text content. Omitting the flag retains existing behavior;
+preset mode must not be interpreted as full process preservation.
+See the [BamBuddy 1.4.0 investigation](upstream-api.md#preserving-process-settings-while-retargeting-bambuddy-140).

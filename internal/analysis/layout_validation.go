@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -49,7 +50,11 @@ func ValidateProjectLayout(layout InstanceLayout, p *ProjectArchive, clearance f
 	bed, bedKnown := rectangularBed(cfg["printable_area"])
 	height, heightKnown := positiveConfigNumber(cfg["printable_height"])
 	exclusions, excludeKnown := bedExclusions(cfg["bed_exclude_area"])
-	if string(cfg["enable_wrapping_detection"]) == `"1"` || string(cfg["enable_wrapping_detection"]) == "true" {
+	wrappingEnabled, wrappingFlagKnown := wrappingDetection(cfg)
+	if !wrappingFlagKnown {
+		excludeKnown = false
+	}
+	if wrappingEnabled {
 		wrapping, known := bedExclusions(cfg["wrapping_exclude_area"])
 		exclusions = append(exclusions, wrapping...)
 		excludeKnown = excludeKnown && known && len(wrapping) > 0
@@ -117,6 +122,29 @@ func ValidateProjectLayout(layout InstanceLayout, p *ProjectArchive, clearance f
 		out.Checks = append(out.Checks, check)
 	}
 	return out, nil
+}
+
+func wrappingDetection(cfg map[string]json.RawMessage) (bool, bool) {
+	raw, present := cfg["enable_wrapping_detection"]
+	if !present {
+		return false, true
+	}
+	switch string(bytes.TrimSpace(raw)) {
+	case `true`, `"true"`, `"1"`:
+		return true, true
+	case `false`, `"false"`, `"0"`:
+		return false, true
+	}
+	var values []*string
+	if json.Unmarshal(raw, &values) == nil && len(values) == 1 && values[0] != nil {
+		switch *values[0] {
+		case "1", "true":
+			return true, true
+		case "0", "false":
+			return false, true
+		}
+	}
+	return false, false
 }
 
 func footprintDistance(a, b Bounds3D) float64 {

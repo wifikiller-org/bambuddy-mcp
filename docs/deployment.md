@@ -30,6 +30,91 @@ review auth, test actual API with restricted key, verify preset discovery,
 job concurrency across restarts and file transfer compatibility. The guard admits one outstanding MCP slice job. For restart recovery, configure the persistent slice journal described below.
 No automated Portainer deploy until these checks pass.
 
+### Experimental read-only slicing profile preflight
+
+The local profile provider supplies only a partial preflight. **Preservation
+slicing is not implemented**: `preserve_process_settings: true` remains
+blocked before upload or submission, even when profiles resolve.
+
+The reviewed BamBuddy 1.4.0
+[sidecar compose](https://github.com/maziggy/bambuddy/blob/a3b38bce639bc0033e1ba58c105809531428d97c/slicer-api/docker-compose.yml)
+uses a separately updated sidecar image. The reviewed
+[sidecar Dockerfile](https://github.com/maziggy/orca-slicer-api/blob/a6357139e4d952186fd00983264db28d378d4e12/Dockerfile)
+sets `BUNDLED_PROFILES_PATH=/app/bundled-profiles/BBL`. In some images
+`/app/bundled-profiles` is a symlink to the AppImage's profile directory;
+in newer images it is a directory assembled from a version-matched source.
+Do not assume that this reviewed revision or its default version matches
+the image actually deployed.
+
+An administrator can inspect the sidecar's image ID and immutable image digest,
+confirm the installed slicer version and provenance from that image's release
+or build records, and export the **resolved** profile directory containing
+`BBL.json`, `BBL/` and, when present, `OrcaFilamentLibrary.json` and
+`OrcaFilamentLibrary/`. First identify the container configured as the active
+slicer in BamBuddy, not merely a container that happens to be running. For
+example, on the Docker host:
+
+```sh
+set -eu
+SLICER_CONTAINER='<active BamBuddy slicer container>'
+EXPORT_DIR='/path/to/new/profile-export'
+SLICER_VERSION='<version verified from image release or build records>'
+IMAGE_ID="$(docker inspect --format '{{.Image}}' "$SLICER_CONTAINER")"
+docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "$IMAGE_ID"
+PROFILE_DIR="$(docker exec "$SLICER_CONTAINER" printenv BUNDLED_PROFILES_PATH)"
+test -n "$PROFILE_DIR" && test "$PROFILE_DIR" != /
+PROFILE_VENDOR="$(docker exec "$SLICER_CONTAINER" readlink -f "$PROFILE_DIR")"
+PROFILE_PATH="$(docker exec "$SLICER_CONTAINER" readlink -f "$PROFILE_DIR/..")"
+test -n "$PROFILE_PATH" && test "$PROFILE_PATH" != /
+test "$PROFILE_VENDOR" = "$PROFILE_PATH/BBL"
+docker exec "$SLICER_CONTAINER" test -f "$PROFILE_PATH/BBL.json"
+docker exec "$SLICER_CONTAINER" test -d "$PROFILE_PATH/BBL"
+docker exec "$SLICER_CONTAINER" sh -c 'test ! -e "$1/OrcaFilamentLibrary.json" || test -d "$1/OrcaFilamentLibrary"' sh "$PROFILE_PATH"
+printf 'Resolved profile root: %s\n' "$PROFILE_PATH"
+mkdir "$EXPORT_DIR" # must not already exist
+docker cp "$SLICER_CONTAINER:$PROFILE_PATH/." "$EXPORT_DIR/"
+printf 'Record image ID %s, repository digest(s) above, slicer version %s and bundle digest below.\n' "$IMAGE_ID" "$SLICER_VERSION"
+```
+
+Inspect the export for completeness and symlinks; the provider rejects
+symlinks. Never reuse an export directory across image versions. Use an immutable, access-controlled directory readable by UID/GID
+65532. Calculate its local digest with the candidate MCP image:
+
+```sh
+docker run --rm -v "$EXPORT_DIR:/profiles:ro" "$MCP_IMAGE" \
+  --profile-bundle-digest /profiles BBL "$SLICER_VERSION" "$PROVENANCE"
+```
+
+On Podman hosts replace `docker` with `podman`; use
+`podman cp --archive=false` if ownership preservation is undesirable.
+
+The reported `bundle_sha256` covers every regular file in the export, including
+its relative path, with deterministic length framing. Record it independently
+and configure the existing `bambuddy-mcp` service, preserving all its existing
+environment and volumes:
+
+```yaml
+services:
+  bambuddy-mcp:
+    environment:
+      MCP_PROFILE_BUNDLE_DIR: /profiles
+      MCP_PROFILE_VENDOR: BBL
+      MCP_PROFILE_SLICER_VERSION: "2.5.3" # replace with the actual installed version
+      MCP_PROFILE_BUNDLE_SHA256: "<recorded lowercase sha256>"
+      MCP_PROFILE_PROVENANCE: "<sidecar image digest and export record>"
+    volumes:
+      - /path/to/immutable/profile-export:/profiles:ro
+```
+
+An incomplete configuration, changed bundle, missing vendor manifest,
+symlink, unsafe manifest path or oversized bundle prevents startup. The
+digest establishes local integrity relative to the configured value, **not**
+the identity of the running sidecar. Version and provenance are administrator
+attestations; repeat the export and digest verification whenever the sidecar
+changes. No container socket, host-wide filesystem, SSH or direct sidecar API
+access is granted to MCP. Do not deploy this experimental preflight as a
+completed solution to #75.
+
 ### Read-only cameras
 
 The [camera tools](cameras.md) use the existing `/mcp` endpoint, shared

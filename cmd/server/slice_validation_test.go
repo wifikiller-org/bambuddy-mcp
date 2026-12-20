@@ -210,7 +210,7 @@ func TestSliceReadbackWithJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	in := Slice{ID: 45, Plate: 0, Printer: Preset{"standard", "Bambu Lab A1 0.4 nozzle"}, Process: Preset{"standard", "process"}, Filaments: []Preset{{"standard", "PETG"}}}
+	in := Slice{ID: 45, Plate: 0, Printer: Preset{"standard", "Bambu Lab A1 0.4 nozzle"}, Process: &Preset{"standard", "process"}, Filaments: []Preset{{"standard", "PETG"}}}
 	for id, want := range map[int]string{45: "lacks a recognized Bambu Studio Application", 44: "lacks a recognized Bambu Studio Application", 43: "pre-slice layout verification failed"} {
 		in.ID = id
 		result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "slice_model", Arguments: in})

@@ -224,7 +224,11 @@ func resolveArrangeArea(archive *ProjectArchive, opts ArrangeOptions, printerPro
 	for _, e := range exclusions {
 		area.Exclusions = append(area.Exclusions, Rect{e.Min.X, e.Min.Y, e.Max.X, e.Max.Y})
 	}
-	if enabled(stringValue(cfg, "enable_wrapping_detection")) {
+	wrappingEnabled, wrappingKnown := wrappingDetection(cfg)
+	if !wrappingKnown {
+		return area, fmt.Errorf("wrapping detection flag is unreadable")
+	}
+	if wrappingEnabled {
 		wrapping, ok := bedExclusions(cfg["wrapping_exclude_area"])
 		if !ok {
 			return area, fmt.Errorf("wrapping detection is enabled but wrapping_exclude_area is unreadable")
