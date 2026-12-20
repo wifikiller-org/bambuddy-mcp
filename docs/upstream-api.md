@@ -42,6 +42,45 @@ source printer, not necessarily the requested target. Consequently, these
 APIs cannot establish a complete target printer and filament configuration
 or target-bed compatibility for a transformed embedded project.
 
+Additional profile sources were investigated:
+
+* BamBuddy's [standard preset resolver](https://github.com/maziggy/bambuddy/blob/a3b38bce639bc0033e1ba58c105809531428d97c/backend/app/services/preset_resolver.py#L280-L302)
+  sends a name and inheritance stub to the sidecar, rather than returning a
+  flattened printer or filament profile to the API client.
+* The sidecar's [profile index](https://github.com/maziggy/orca-slicer-api/blob/a6357139e4d952186fd00983264db28d378d4e12/src/routes/slicing/profile-index.ts)
+  uses vendor manifests and subpaths, with separate vendor and Orca filament
+  library lookup scopes. Its [resolver](https://github.com/maziggy/orca-slicer-api/blob/a6357139e4d952186fd00983264db28d378d4e12/src/routes/slicing/profile-resolver.ts)
+  merges parent and child values and loads machine companion templates, but
+  silently drops missing parents. Its
+  [slicing path](https://github.com/maziggy/orca-slicer-api/blob/a6357139e4d952186fd00983264db28d378d4e12/src/routes/slicing/slicing.service.ts)
+  materializes profiles for the slicer's `--load-settings` and
+  `--load-filaments` options. Direct unauthenticated sidecar access would not
+  preserve the shared BamBuddy API-key boundary.
+* Versioned [Bambu Studio profiles and configuration definitions](https://github.com/bambulab/BambuStudio/tree/5b343460213bc727baa66b34008751083d38da7b/resources/profiles)
+  are an alternative input, but choosing a repository tag does not establish
+  that it matches the deployed sidecar's slicer and installed profile bundle.
+  The slicer CLI can consume profiles; that alone does not provide an
+  authenticated export of the exact running bundle or prove scoped settings
+  preservation.
+
+`internal/analysis` includes an isolated profile-bundle inheritance primitive
+that rejects missing parents, cycles, category/version mismatches and ambiguous
+companion values while retaining unknown keys. It accepts a supplied snapshot;
+its version is a provider claim, not proof of the running sidecar's identity.
+It does not load vendor manifests or resolve vendor/library scope, establish
+compatibility, transform a project, or enable preservation slicing. Reproduce
+the missing-parent and other checks with
+`go test ./internal/analysis -run TestResolveProfileBundle -count=1`.
+
+The smallest useful additional integration is an authenticated BamBuddy API
+that identifies the running slicer and installed profile bundle by immutable
+version and digest, and exports the exact profile graph, scope and companion
+data under the existing API key. A separately configured immutable bundle
+could also work if its identity is independently verified against the
+running sidecar. Either approach still needs authoritative configuration
+ownership, temporary-project construction and end-to-end verification;
+profile export alone is not sufficient.
+
 Still required before supporting this workflow: a complete preflight diff,
 verified per-scope effective settings and geometry, a way to rule out
 unintended fallback, and post-slice 3MF/G-code, usage, duration and
