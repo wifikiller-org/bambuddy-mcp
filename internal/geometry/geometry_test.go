@@ -269,6 +269,28 @@ func TestCavityOrientationFollowsImmediateParent(t *testing.T) {
 	}
 }
 
+func TestBooleanValidationChecksSameWoundNestedShells(t *testing.T) {
+	outer := mustMesh(t, func() (Mesh, error) {
+		return Box(Vec3{10, 10, 10}, Vec3{})
+	})
+	inner := mustMesh(t, func() (Mesh, error) {
+		return Box(Vec3{2, 2, 2}, Vec3{4, 4, 4})
+	})
+	mesh := appendShell(outer, inner, false)
+
+	report, err := Inspect(context.Background(), mesh)
+	if err != nil || report.VolumeMM3 == nil || math.Abs(*report.VolumeMM3-1008) > 1e-9 {
+		t.Fatalf("ordinary inspection semantics changed: %+v, %v", report, err)
+	}
+	report, err = inspect(context.Background(), mesh, true)
+	if err != nil || report.VolumeMM3 != nil || report.VolumeStatus != "unknown_mixed_component_orientation" {
+		t.Fatalf("Boolean-mode validation accepted nested same-wound shells: %+v, %v", report, err)
+	}
+	if _, err := validateBooleanInput(context.Background(), mesh); err == nil {
+		t.Fatal("Boolean input validation accepted nested same-wound shells")
+	}
+}
+
 func TestInspectLargeCavity(t *testing.T) {
 	outer := mustMesh(t, func() (Mesh, error) { return Sphere(10, 250, 101, Vec3{}) })
 	inner := mustMesh(t, func() (Mesh, error) { return Sphere(5, 250, 101, Vec3{}) })
@@ -280,12 +302,50 @@ func TestInspectLargeCavity(t *testing.T) {
 }
 
 func withCavity(mesh, reversed Mesh) Mesh {
+	return appendShell(mesh, reversed, true)
+}
+
+func appendShell(mesh, shell Mesh, reverse bool) Mesh {
 	offset := uint32(len(mesh.Vertices))
-	mesh.Vertices = append(mesh.Vertices, reversed.Vertices...)
-	for _, face := range reversed.Faces {
-		mesh.Faces = append(mesh.Faces, Face{face[0] + offset, face[2] + offset, face[1] + offset})
+	mesh.Vertices = append(mesh.Vertices, shell.Vertices...)
+	for _, face := range shell.Faces {
+		if reverse {
+			face[1], face[2] = face[2], face[1]
+		}
+		mesh.Faces = append(mesh.Faces, Face{face[0] + offset, face[1] + offset, face[2] + offset})
 	}
 	return mesh
+}
+
+func TestHashSeparatesVertexAndFaceSections(t *testing.T) {
+	pair := func(a, b uint32) float64 {
+		return math.Float64frombits(uint64(a) | uint64(b)<<32)
+	}
+	vertices := []Vec3{{X: -4}, {X: -3}, {X: -2, Y: 1}, {X: -1, Z: 1}}
+	oneFace := Mesh{
+		Vertices: append(append([]Vec3(nil), vertices...), Vec3{X: pair(0, 1), Y: pair(2, 0), Z: pair(2, 3)}),
+		Faces:    []Face{{1, 2, 3}},
+	}
+	threeFaces := Mesh{
+		Vertices: vertices,
+		Faces:    []Face{{0, 1, 2}, {0, 2, 3}, {1, 2, 3}},
+	}
+	for _, mesh := range []Mesh{oneFace, threeFaces} {
+		if err := mesh.Validate(); err != nil {
+			t.Fatalf("collision fixture is invalid: %v", err)
+		}
+	}
+	first, err := Hash(oneFace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := Hash(threeFaces)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == second {
+		t.Fatal("meshes with different geometry streams have the same hash")
+	}
 }
 
 func TestInspectAllowMixedRejectsDisjointShellEvenWhenEnabled(t *testing.T) {

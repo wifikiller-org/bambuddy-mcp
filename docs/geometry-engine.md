@@ -115,8 +115,10 @@ polygon area tolerance is `1e-12 mm²`. Circular surfaces are inscribed
 polygons: for radius `r` and `n` segments, maximum radial deviation is
 `r * (1 - cos(pi/n))`; sphere UV tessellation is controlled by its slices and
 stacks and likewise approximates a sphere. These settings are explicit in the
-plan. The geometry hash is SHA-256 over sorted canonical vertex coordinates
-and oriented, cyclically normalized triangles. It is stable for equivalent
+plan. The geometry hash is SHA-256 over the canonical vertex and triangle counts,
+sorted canonical vertex coordinates, and oriented, cyclically normalized
+triangles. Counts delimit the two sections and prevent ambiguous encodings. It
+is stable for equivalent
 index/face-order representations under this engine's float representation,
 but is not promised across engine versions, platforms, or different
 triangulations.

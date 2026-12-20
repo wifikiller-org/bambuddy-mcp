@@ -325,7 +325,8 @@ func inspect(ctx context.Context, m Mesh, allowMixedShellOrientation bool) (Insp
 		case out.VolumeStatus == "unknown_zero_component_volume":
 		case positive && negative && !allowMixedShellOrientation:
 			out.VolumeStatus = "unknown_mixed_component_orientation"
-		case positive && negative:
+		case positive && negative ||
+			allowMixedShellOrientation && out.PositiveVolumeShellCount+out.NegativeVolumeShellCount > 1:
 			mixedShellsNested, err := shellsNested(ctx, m, parent, componentVolume, componentBoundsMin, componentBoundsMax)
 			if err != nil {
 				return Inspection{}, err
@@ -336,14 +337,14 @@ func inspect(ctx context.Context, m Mesh, allowMixedShellOrientation bool) (Insp
 			}
 			volume := math.Abs(out.SignedVolumeMM3)
 			out.VolumeMM3 = &volume
-			out.VolumeStatus = "computed_from_boolean_backend_oriented_shells"
+			out.VolumeStatus = "computed_from_closed_oriented_mesh"
+			if negative {
+				out.VolumeStatus = "computed_from_boolean_backend_oriented_shells"
+			}
 		default:
 			volume := math.Abs(out.SignedVolumeMM3)
 			out.VolumeMM3 = &volume
 			out.VolumeStatus = "computed_from_closed_oriented_mesh"
-			if positive && negative {
-				out.VolumeStatus = "computed_from_boolean_backend_oriented_shells"
-			}
 		}
 	}
 	if out.VolumeMM3 != nil {

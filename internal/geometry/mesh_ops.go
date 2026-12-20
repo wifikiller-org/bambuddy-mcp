@@ -265,6 +265,10 @@ func Hash(mesh Mesh) (string, error) {
 	})
 	hash := sha256.New()
 	var raw [8]byte
+	binary.LittleEndian.PutUint64(raw[:], uint64(len(vertexKeys)))
+	_, _ = hash.Write(raw[:])
+	binary.LittleEndian.PutUint64(raw[:], uint64(len(faces)))
+	_, _ = hash.Write(raw[:])
 	for _, key := range vertexKeys {
 		for _, value := range key {
 			binary.LittleEndian.PutUint64(raw[:], value)
