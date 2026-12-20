@@ -7,13 +7,21 @@ import (
 	"github.com/wifikiller-org/bambuddy-mcp/internal/bambuddy"
 )
 
+var geometryInspectionSlot = make(chan struct{}, 1)
+
 func registerGeometry(s *mcp.Server, c *bambuddy.Client) {
-	mcp.AddTool(s, &mcp.Tool{Name: "inspect_geometry", Description: "Read mesh dimensions and candidate vertical circular bore measurements from 3MF geometry; not CAD exact. Returns warnings for unsupported geometry."}, func(ctx context.Context, _ *mcp.CallToolRequest, in ID) (*mcp.CallToolResult, Output, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "inspect_geometry", Description: "Read global millimetre bounds, candidate vertical circular bores and triangulated-mesh topology/mass properties for exact object and zero-based instance references. Closed-volume results require edge closure, edge manifoldness and consistent winding; resource-limit skips and unsupported proofs are explicit. Measurements are mesh-derived, not analytic CAD."}, func(ctx context.Context, _ *mcp.CallToolRequest, in ID) (*mcp.CallToolResult, Output, error) {
 		b, e := c.Download(ctx, in.ID)
 		if e != nil {
 			return nil, Output{}, e
 		}
-		v, e := analysis.Geometry(b)
+		select {
+		case geometryInspectionSlot <- struct{}{}:
+			defer func() { <-geometryInspectionSlot }()
+		case <-ctx.Done():
+			return nil, Output{}, ctx.Err()
+		}
+		v, e := analysis.GeometryContext(ctx, b)
 		return nil, Output{v}, e
 	})
 }

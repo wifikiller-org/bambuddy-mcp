@@ -1,8 +1,9 @@
 # MCP tools
 
-Version 0.29.0 registers 146 tools. `get_server_info` reports the exact
-runtime list and count, local-preset read evidence and configured write mode.
-It does not log in or attempt writes; write permissions remain `unverified`.
+Version 0.31.0 retains the existing tool catalog. `get_server_info` reports
+the exact runtime list and count, local-preset read evidence and configured
+write mode. It does not log in or attempt writes; write permissions remain
+`unverified`.
 
 Both camera image tools accept optional `include_base64` (boolean, default
 false). Only true adds `base64` (standard Base64 string, no data-URI prefix)
@@ -87,6 +88,37 @@ unchanged. See [camera client examples, evidence and limits](cameras.md#tools-an
 - `validate_sequential_print`
 - `validate_project_geometry`
 - `verify_filament_profile_import`
+
+## Geometry inspection
+
+`inspect_geometry` takes an exact library file or job `id` and preserves its
+existing dimensions, five XY section samples and vertical circular-bore
+candidates. Each returned build instance additionally has:
+
+- `object_id` and zero-based `instance_id` (plus `build_index`) for identifying
+  the exact expanded instance.
+- `coordinate_system: "global_model_mm"` and transformed bounds.
+- `mesh_inspection.status` and, when computed, `metrics` including face/edge
+  counts, boundary and non-manifold edges, edge-connected surface components,
+  edge winding, Euler characteristic, surface area, volume status and
+  centroid method.
+
+Volume is not asserted for open, non-manifold, inconsistently oriented,
+degenerate or ambiguous mixed-shell meshes. Topology uses shared vertex
+indices; it does not weld coincident vertices or prove vertex manifoldness.
+Values are mesh-derived, not analytic CAD results. `MCP_GEOMETRY_MAX_FACES`
+defaults to 300,000 (maximum 2,000,000); over-limit instances retain the prior
+dimensions/sections and report an explicit topology skip.
+
+Example read-only request:
+
+```json
+{"id":123}
+```
+
+See the [geometry engine roadmap](geometry-engine.md) for tolerances,
+unsupported operations, dependency evaluation and planned phases. Primitive
+constructors are not exposed as MCP tools and do not yet create a 3MF.
 
 See [managed library operations](library-folders.md#renames-and-cleanup)
 for tool arguments, dry-run examples, named output and capability states.

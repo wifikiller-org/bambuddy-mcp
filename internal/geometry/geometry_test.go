@@ -1,0 +1,201 @@
+package geometry
+
+import (
+	"context"
+	"math"
+	"testing"
+)
+
+func TestPrimitiveMeshesAreClosedAndHaveExpectedMeasures(t *testing.T) {
+	tests := []struct {
+		name              string
+		mesh              Mesh
+		wantVolume        float64
+		relativeTolerance float64
+	}{
+		{
+			name:       "box",
+			mesh:       mustMesh(t, func() (Mesh, error) { return Box(Vec3{X: 2, Y: 3, Z: 4}, Vec3{}) }),
+			wantVolume: 24,
+		},
+		{
+			name:       "cylinder",
+			mesh:       mustMesh(t, func() (Mesh, error) { return Cylinder(2, 5, 64, Vec3{}) }),
+			wantVolume: 64 * 2 * math.Sin(2*math.Pi/64) * 5,
+		},
+		{
+			name:       "cone",
+			mesh:       mustMesh(t, func() (Mesh, error) { return Cone(2, 5, 64, Vec3{}) }),
+			wantVolume: (64 * 2 * math.Sin(2*math.Pi/64) * 5) / 3,
+		},
+		{
+			name:              "sphere",
+			mesh:              mustMesh(t, func() (Mesh, error) { return Sphere(2, 64, 32, Vec3{}) }),
+			wantVolume:        4 * math.Pi * math.Pow(2, 3) / 3,
+			relativeTolerance: 0.01,
+		},
+		{
+			name: "concave polygon extrusion",
+			mesh: mustMesh(t, func() (Mesh, error) {
+				return ExtrudePolygon([]Vec2{{0, 0}, {4, 0}, {4, 1}, {1, 1}, {1, 4}, {0, 4}}, 2, Vec3{})
+			}),
+			wantVolume: 14,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			inspection, err := Inspect(context.Background(), test.mesh)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !inspection.Closed || !inspection.EdgeManifold || !inspection.ConsistentlyOriented ||
+				inspection.BoundaryEdgeCount != 0 || inspection.NonManifoldEdgeCount != 0 {
+				t.Fatalf("primitive is not a closed oriented manifold mesh: %+v", inspection)
+			}
+			if inspection.EulerCharacteristic != 2 {
+				t.Fatalf("Euler characteristic = %d, want 2", inspection.EulerCharacteristic)
+			}
+			tolerance := test.relativeTolerance
+			if tolerance == 0 {
+				tolerance = 0.002
+			}
+			if inspection.VolumeMM3 == nil || math.Abs(*inspection.VolumeMM3-test.wantVolume) > math.Max(1e-9, test.wantVolume*tolerance) {
+				if inspection.VolumeMM3 == nil {
+					t.Fatalf("volume is unavailable (%s), want %.9g", inspection.VolumeStatus, test.wantVolume)
+				}
+				t.Fatalf("volume = %.9g, want %.9g", *inspection.VolumeMM3, test.wantVolume)
+			}
+			if test.name == "box" && (inspection.CentroidMM == nil ||
+				math.Abs(inspection.CentroidMM.X-1) > 1e-12 ||
+				math.Abs(inspection.CentroidMM.Y-1.5) > 1e-12 ||
+				math.Abs(inspection.CentroidMM.Z-2) > 1e-12) {
+				t.Fatalf("box centroid is incorrect: %+v", inspection.CentroidMM)
+			}
+		})
+	}
+}
+
+func TestInspectReportsOpenAndDisconnectedMeshes(t *testing.T) {
+	open := Mesh{
+		Vertices: []Vec3{{}, {X: 1}, {Y: 1}},
+		Faces:    []Face{{0, 1, 2}},
+	}
+	inspection, err := Inspect(context.Background(), open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspection.Closed || inspection.BoundaryEdgeCount != 3 || inspection.VolumeMM3 != nil ||
+		inspection.VolumeStatus != "unknown_open_mesh" || inspection.CentroidMethod != "triangle_surface_area_weighted" {
+		t.Fatalf("unexpected open mesh report: %+v", inspection)
+	}
+	if inspection.CentroidMM == nil || math.Abs(inspection.CentroidMM.X-1.0/3) > 1e-12 ||
+		math.Abs(inspection.CentroidMM.Y-1.0/3) > 1e-12 {
+		t.Fatalf("open-mesh surface centroid is incorrect: %+v", inspection.CentroidMM)
+	}
+
+	first := mustMesh(t, func() (Mesh, error) { return Box(Vec3{X: 1, Y: 1, Z: 1}, Vec3{}) })
+	second := mustMesh(t, func() (Mesh, error) { return Box(Vec3{X: 1, Y: 1, Z: 1}, Vec3{X: 3}) })
+	offset := uint32(len(first.Vertices))
+	first.Vertices = append(first.Vertices, second.Vertices...)
+	for _, face := range second.Faces {
+		first.Faces = append(first.Faces, Face{face[0] + offset, face[1] + offset, face[2] + offset})
+	}
+	inspection, err = Inspect(context.Background(), first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspection.SurfaceComponents != 2 || inspection.VolumeMM3 == nil || math.Abs(*inspection.VolumeMM3-2) > 1e-12 {
+		t.Fatalf("unexpected disconnected mesh report: %+v", inspection)
+	}
+	if inspection.EulerCharacteristic != 4 || inspection.CentroidMM == nil || math.Abs(inspection.CentroidMM.X-2) > 1e-12 {
+		t.Fatalf("unexpected disconnected mesh topology or centroid: %+v", inspection)
+	}
+}
+
+func TestInspectWithholdsVolumeForMixedShellOrientation(t *testing.T) {
+	mesh := mustMesh(t, func() (Mesh, error) { return Box(Vec3{X: 2, Y: 2, Z: 2}, Vec3{}) })
+	reversed := mustMesh(t, func() (Mesh, error) { return Box(Vec3{X: 1, Y: 1, Z: 1}, Vec3{X: 4}) })
+	offset := uint32(len(mesh.Vertices))
+	mesh.Vertices = append(mesh.Vertices, reversed.Vertices...)
+	for _, face := range reversed.Faces {
+		mesh.Faces = append(mesh.Faces, Face{face[0] + offset, face[2] + offset, face[1] + offset})
+	}
+	inspection, err := Inspect(context.Background(), mesh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !inspection.Closed || !inspection.EdgeManifold || !inspection.ConsistentlyOriented ||
+		inspection.VolumeMM3 != nil || inspection.VolumeStatus != "unknown_mixed_component_orientation" {
+		t.Fatalf("mixed shell signs were not withheld: %+v", inspection)
+	}
+}
+
+func TestTransformReflectionPreservesOutwardWinding(t *testing.T) {
+	mesh := mustMesh(t, func() (Mesh, error) { return Box(Vec3{X: 2, Y: 3, Z: 4}, Vec3{}) })
+	reflected, err := Transform(mesh, [12]float64{-1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 0, 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspection, err := Inspect(context.Background(), reflected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspection.VolumeMM3 == nil || *inspection.VolumeMM3 != 24 || inspection.Bounds.Min.X != 8 || inspection.Bounds.Max.X != 10 {
+		t.Fatalf("reflection was not handled correctly: %+v", inspection)
+	}
+	translated, err := Transform(mesh, [12]float64{1, 0, 0, 0, 1, 0, 0, 0, 1, 1e9, -1e9, 1e9})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspection, err = Inspect(context.Background(), translated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspection.VolumeMM3 == nil || math.Abs(*inspection.VolumeMM3-24) > 1e-8 ||
+		math.Abs(inspection.CentroidMM.X-(1e9+1)) > 1e-6 {
+		t.Fatalf("translation affected mass properties: %+v", inspection)
+	}
+}
+
+func TestPolygonExtrusionRejectsSelfIntersection(t *testing.T) {
+	_, err := ExtrudePolygon([]Vec2{{0, 0}, {2, 2}, {0, 2}, {2, 0}}, 1, Vec3{})
+	if err == nil {
+		t.Fatal("self-intersecting polygon was accepted")
+	}
+}
+
+func TestInspectReportsNonManifoldEdgesAndInvalidMesh(t *testing.T) {
+	mesh := Mesh{
+		Vertices: []Vec3{{}, {X: 1}, {Y: 1}, {Z: 1}, {X: 1, Z: 1}},
+		Faces:    []Face{{0, 1, 2}, {1, 0, 3}, {0, 1, 4}},
+	}
+	inspection, err := Inspect(context.Background(), mesh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspection.EdgeManifold || inspection.NonManifoldEdgeCount != 1 || inspection.Closed {
+		t.Fatalf("non-manifold edge was not reported: %+v", inspection)
+	}
+	mesh.Faces[0][2] = 100
+	if _, err := Inspect(context.Background(), mesh); err == nil {
+		t.Fatal("out-of-range face index was accepted")
+	}
+}
+
+func TestInspectHonorsCancellation(t *testing.T) {
+	mesh := mustMesh(t, func() (Mesh, error) { return Box(Vec3{X: 1, Y: 1, Z: 1}, Vec3{}) })
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Inspect(ctx, mesh); err == nil {
+		t.Fatal("cancelled geometry inspection succeeded")
+	}
+}
+
+func mustMesh(t *testing.T, construct func() (Mesh, error)) Mesh {
+	t.Helper()
+	mesh, err := construct()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mesh
+}

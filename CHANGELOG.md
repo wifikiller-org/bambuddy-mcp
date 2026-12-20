@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.31.0
+
+[Geometry engine roadmap and acceptance](docs/releases/release-0.31.0.md).
+
+- Add a headless Go mesh core for topology, mesh-derived measurements, basic
+  primitives, simple polygon extrusion and reflection-safe affine transforms.
+- Extend `inspect_geometry` with exact object/instance identity, topology and
+  guarded volume/centroid evidence while retaining its previous output.
+- Add `MCP_GEOMETRY_MAX_FACES` to bound topology workspace. No new tools,
+  external dependencies, 3MF write path or printer operations.
+
 ## 0.30.0
 
 [Release notes and acceptance](docs/releases/release-0.30.0.md).

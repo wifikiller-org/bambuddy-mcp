@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/xml"
 	"fmt"
-	"github.com/wifikiller-org/bambuddy-mcp/internal/limits"
 	"math"
 	"path"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/wifikiller-org/bambuddy-mcp/internal/geometry"
+	"github.com/wifikiller-org/bambuddy-mcp/internal/limits"
 )
 
 type vertex struct {
@@ -453,8 +455,13 @@ func componentPath(parent, reference string) string {
 }
 
 func Geometry(data []byte) (any, error) {
+	return GeometryContext(context.Background(), data)
+}
+
+func GeometryContext(ctx context.Context, data []byte) (any, error) {
 	objects := []any{}
-	err := walkGeometry(data, func(in expandedInstance) error {
+	warnings := []string{"Circular hole candidates are fitted from five XY sections of triangulated meshes. Only vertical holes detected; bore depths and through/blind status are not established. Faceting, non-manifold meshes and overlapping components can affect results.", "Mesh measures are calculated from expanded triangulated geometry in global model millimetres. Topology uses shared vertex indices only; coincident but separately indexed vertices are not welded. Volume is withheld when closure, edge manifoldness, face orientation or shell signs are ambiguous. Local-coordinate measurements, self-intersection detection and vertex-manifold proof are unsupported."}
+	err := walkGeometryContext(ctx, data, func(in expandedInstance) error {
 		v, t := in.vertices, in.triangles
 		lo, hi := geometryBounds(v)
 		sections := []any{}
@@ -462,13 +469,42 @@ func Geometry(data []byte) (any, error) {
 			z := lo.Z + (hi.Z-lo.Z)*fraction
 			sections = append(sections, map[string]any{"z_mm": z, "circular_hole_candidates": section(v, t, z)})
 		}
-		objects = append(objects, map[string]any{"object_id": in.item.ID, "dimensions_mm": map[string]float64{"x": hi.X - lo.X, "y": hi.Y - lo.Y, "z": hi.Z - lo.Z}, "sections": sections})
+		object := map[string]any{
+			"object_id":         in.item.ID,
+			"instance_id":       in.ordinal,
+			"build_index":       in.index,
+			"coordinate_system": "global_model_mm",
+			"dimensions_mm":     map[string]float64{"x": hi.X - lo.X, "y": hi.Y - lo.Y, "z": hi.Z - lo.Z},
+			"sections":          sections,
+		}
+		if int64(len(t)) > limits.GeometryFaces.Value() {
+			object["mesh_inspection"] = map[string]any{
+				"status":        "not_computed_resource_limit",
+				"face_count":    len(t),
+				"maximum_faces": limits.GeometryFaces.Value(),
+			}
+			warnings = append(warnings, fmt.Sprintf("object %d instance %d: mesh topology and mass properties were not computed because the face limit was exceeded", in.item.ID, in.ordinal))
+		} else {
+			mesh := geometry.Mesh{Vertices: make([]geometry.Vec3, len(v)), Faces: make([]geometry.Face, len(t))}
+			for i, point := range v {
+				mesh.Vertices[i] = geometry.Vec3{X: point.X, Y: point.Y, Z: point.Z}
+			}
+			for i, face := range t {
+				mesh.Faces[i] = geometry.Face{uint32(face.A), uint32(face.B), uint32(face.C)}
+			}
+			inspection, err := geometry.Inspect(ctx, mesh)
+			if err != nil {
+				return err
+			}
+			object["mesh_inspection"] = map[string]any{"status": "computed", "metrics": inspection}
+		}
+		objects = append(objects, object)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"objects": objects, "warnings": []string{"Circular hole candidates are fitted from five XY sections of triangulated meshes. Only vertical holes detected; bore depths and through/blind status are not established. Faceting, non-manifold meshes and overlapping components can affect results."}}, nil
+	return map[string]any{"objects": objects, "warnings": warnings}, nil
 }
 
 func geometryBounds(v []vertex) (vertex, vertex) {
