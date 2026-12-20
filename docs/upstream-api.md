@@ -2,6 +2,101 @@
 
 ## Preserving process settings while retargeting (BamBuddy 1.4.0)
 
+### Tent Stake: isolated native-slice experiment
+
+**Status: not yet sliced as an experiment.** Read-only inspection of library
+file 354 (`Tent Stake.3mf`, folder 78, SHA-256
+`c69d557bed425babbd8f829594878707817b046bad3c56efa8b6e1e82ab4a825`)
+found four process keys in `different_settings_to_system`:
+`enable_support=1`, `sparse_infill_density=25%`,
+`support_critical_regions_only=1`, and `support_on_build_plate_only=1`.
+The MCP's read-only preview accepted the equivalent typed values below; this
+is not evidence that the slicer applies them or preserves other settings.
+Spool 11 resolves read-only to standard `SUNLU PETG @BBL A1`, red `#FF0000`.
+
+The existing sliced library file 356 is **not this experiment**: its origin is
+unknown and it records gray Bambu PETG Basic, not the requested SUNLU filament.
+Its recorded printer and plate are A1 0.4 mm and Textured PEI; its report says
+7,120 seconds and 43.26 g. Comparing 354 and 356 shows 225 changed project
+entries (168 added, three removed, 54 present in both); these include machine,
+filament, metadata and representation differences, not 225 process changes.
+For example `elefant_foot_compensation` changed from `0` to `0.075`,
+`enable_prime_tower` from `1` to `0`, and `wall_filament`,
+`solid_infill_filament`, and `sparse_infill_filament` from `1` to `0`.
+Layer height, wall count, sparse infill, the recorded wall/infill speeds,
+brim and support settings did not appear in the project-settings diff.
+The model-settings comparison matched five object IDs and found added source
+file/UUID metadata and plate `filament_volume_maps`, but no reported changed
+object/part process overrides. This is recorded metadata, not proof of
+effective per-object or per-plate slice behavior.
+
+To reproduce the candidate without touching production, an administrator can:
+
+1. Use an isolated BamBuddy and matching slicer/profile bundle with no printer
+   connection. Export file 354 through the authenticated transport, check the
+   hash above, and import a copy into an isolated test project/version folder.
+   Record its **new** file ID and folder ID and verify filename, size and hash.
+   Recreate/resolve the SUNLU spool and preset in that environment; IDs are
+   environment-specific. Confirm the A1 process preset in its catalog.
+2. With the isolated server's existing MCP `slice_model`, submit the following
+   **once** after replacing the three placeholders with verified isolated IDs.
+   This is preset mode, not `preserve_process_settings`; it does not establish
+   full preservation and must not be used to bypass that production guard.
+
+   ```json
+   {
+     "id": 0,
+     "folder_id": 0,
+     "plate": 1,
+     "printer": {"source": "standard", "id": "Bambu Lab A1 0.4 nozzle"},
+     "process": {"source": "standard", "id": "0.20mm Standard @BBL A1"},
+     "resolution": {
+       "printer_model": "A1",
+       "nozzle_diameter": "0.4",
+       "spools": [{"spool_id": 0, "preset": {"source": "standard", "id": "SUNLU PETG @BBL A1"}}]
+     },
+     "bed_type": "Textured PEI Plate",
+     "process_overrides": {
+       "enable_support": true,
+       "sparse_infill_density": 25,
+       "support_critical_regions_only": true,
+       "support_on_build_plate_only": true
+     },
+     "output_filename": "Tent_Stake_Rot_PETG_0.4_Original.gcode.3mf"
+   }
+   ```
+
+   The zeroes are placeholders, not production IDs. Configure the persistent
+   slice journal, check the isolated destination for collisions first, and
+   poll the returned exact job until the output's ID, name and folder are
+   verified. Never repeat an uncertain submission automatically.
+3. Use `compare_settings` and `compare_model_settings` on the isolated source
+   and result IDs, `validate_slice_filament_profiles` for the SUNLU preset and
+   nozzle, and `get_slice_report` for plate, duration and grams. Compare all
+   source process values, including defaults and scoped settings, not just
+   the four keys above; examine output G-code/config and scope evidence.
+   Distinguish machine/material changes, serialization and unknowns from
+   unexpected process changes. Reject incomplete evidence. If a concrete
+   mismatch occurs, investigate the smallest supported override and repeat only
+   as a separately authorized experiment. Never infer effective scoped settings
+   merely from unchanged XML.
+
+The current MCP accepts at most 64 allowlisted process overrides, while native
+BamBuddy can discard unsupported values; neither establishes complete
+preservation. Bambu Studio 02.09.02.65 is installed locally and exposes
+`--datadir`, `--load-settings`, `--load-filaments` and `--slice`, but the
+authenticated library resource could not be materialized by this client and
+that application is not the deployed OrcaSlicer sidecar. No local acceptance
+slice or new production slice was performed.
+
+If the isolated experiment succeeds, the minimum production change must be
+determined from the observed diff and include verification before unblocking the
+preservation guard. The experimental `cmd/retarget-project`, `retarget.go`,
+profile-provider/bundle and ownership-generation machinery are candidates for
+removal if the simple path proves sufficient; shared inspection and validation
+must remain. Do not extend or remove them on the assumption that this experiment
+has succeeded.
+
 The native MCP `slice_library_file` calls
 `POST /api/v1/library/files/{file_id}/slice`; poll the returned job through
 `GET /api/v1/slice-jobs/{job_id}`. The
