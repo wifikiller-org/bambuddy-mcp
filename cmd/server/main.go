@@ -117,7 +117,7 @@ func main() {
 	if addr == "" {
 		addr = ":8080"
 	}
-	srv := &http.Server{Addr: addr, Handler: outer, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 120 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 60 * time.Second}
+	srv := &http.Server{Addr: addr, Handler: outer, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 115 * time.Second, WriteTimeout: 115 * time.Second, IdleTimeout: 60 * time.Second}
 	log.Fatal(srv.ListenAndServe())
 }
 func newMCPServer(c *bambuddy.Client) *mcp.Server {

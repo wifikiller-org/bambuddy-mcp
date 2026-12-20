@@ -41,14 +41,16 @@ func registerGeometry(s *mcp.Server, c *bambuddy.Client) {
 		Description: "Compute a declarative, multi-source 3MF mesh-edit plan in an isolated worker process. Supports exact body imports, bounded primitives, affine transforms and mesh Booleans. Read-only: never creates, updates or deletes BamBuddy Library files.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in geometry.EditPlan) (*mcp.CallToolResult, Output, error) {
+		previewCtx, cancelPreview := context.WithTimeout(ctx, time.Duration(limits.GeometryRuntimeSeconds.Value())*time.Second)
+		defer cancelPreview()
 		select {
 		case geometryEditSlots <- struct{}{}:
 			defer func() { <-geometryEditSlots }()
-		case <-ctx.Done():
-			return nil, Output{}, ctx.Err()
+		case <-previewCtx.Done():
+			return nil, Output{}, previewCtx.Err()
 		}
 		started := time.Now()
-		result, err := previewGeometryEdit(ctx, c, in)
+		result, err := previewGeometryEdit(previewCtx, c, in)
 		if err != nil {
 			return nil, Output{}, err
 		}

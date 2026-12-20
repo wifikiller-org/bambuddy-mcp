@@ -129,6 +129,9 @@ func inspect(ctx context.Context, m Mesh, allowMixedShellOrientation bool) (Insp
 	componentCentroidNumerator := make([]Vec3, len(m.Faces))
 	componentReference := make([]Vec3, len(m.Faces))
 	componentReferenceSet := make([]bool, len(m.Faces))
+	componentBoundsMin := make([]Vec3, len(m.Faces))
+	componentBoundsMax := make([]Vec3, len(m.Faces))
+	componentBoundsSet := make([]bool, len(m.Faces))
 	areaCentroidOffset := Vec3{}
 	usedVertices := make([]bool, len(m.Vertices))
 	reference := m.Vertices[0]
@@ -241,6 +244,20 @@ func inspect(ctx context.Context, m Mesh, allowMixedShellOrientation bool) (Insp
 			}
 		}
 		root := find(parent, uint32(i))
+		for _, vertexIndex := range f {
+			vertex := m.Vertices[vertexIndex]
+			if !componentBoundsSet[root] {
+				componentBoundsMin[root], componentBoundsMax[root] = vertex, vertex
+				componentBoundsSet[root] = true
+			} else {
+				componentBoundsMin[root].X = math.Min(componentBoundsMin[root].X, vertex.X)
+				componentBoundsMin[root].Y = math.Min(componentBoundsMin[root].Y, vertex.Y)
+				componentBoundsMin[root].Z = math.Min(componentBoundsMin[root].Z, vertex.Z)
+				componentBoundsMax[root].X = math.Max(componentBoundsMax[root].X, vertex.X)
+				componentBoundsMax[root].Y = math.Max(componentBoundsMax[root].Y, vertex.Y)
+				componentBoundsMax[root].Z = math.Max(componentBoundsMax[root].Z, vertex.Z)
+			}
+		}
 		ref := componentReference[root]
 		a := subtract(m.Vertices[f[0]], ref)
 		b := subtract(m.Vertices[f[1]], ref)
@@ -308,6 +325,38 @@ func inspect(ctx context.Context, m Mesh, allowMixedShellOrientation bool) (Insp
 		case out.VolumeStatus == "unknown_zero_component_volume":
 		case positive && negative && !allowMixedShellOrientation:
 			out.VolumeStatus = "unknown_mixed_component_orientation"
+		case positive && negative:
+			mixedShellsNested := true
+			for i := range parent {
+				if find(parent, uint32(i)) != uint32(i) {
+					continue
+				}
+				if componentVolume[i] < -zeroVolumeMM3 {
+					nested := false
+					for j := range parent {
+						if find(parent, uint32(j)) != uint32(j) || componentVolume[j] <= zeroVolumeMM3 {
+							continue
+						}
+						if componentBoundsMin[i].X >= componentBoundsMin[j].X &&
+							componentBoundsMin[i].Y >= componentBoundsMin[j].Y &&
+							componentBoundsMin[i].Z >= componentBoundsMin[j].Z &&
+							componentBoundsMax[i].X <= componentBoundsMax[j].X &&
+							componentBoundsMax[i].Y <= componentBoundsMax[j].Y &&
+							componentBoundsMax[i].Z <= componentBoundsMax[j].Z {
+							nested = true
+							break
+						}
+					}
+					mixedShellsNested = mixedShellsNested && nested
+				}
+			}
+			if !mixedShellsNested {
+				out.VolumeStatus = "unknown_mixed_component_orientation"
+				break
+			}
+			volume := math.Abs(out.SignedVolumeMM3)
+			out.VolumeMM3 = &volume
+			out.VolumeStatus = "computed_from_boolean_backend_oriented_shells"
 		default:
 			volume := math.Abs(out.SignedVolumeMM3)
 			out.VolumeMM3 = &volume
@@ -315,25 +364,27 @@ func inspect(ctx context.Context, m Mesh, allowMixedShellOrientation bool) (Insp
 			if positive && negative {
 				out.VolumeStatus = "computed_from_boolean_backend_oriented_shells"
 			}
-			var centroidNumerator Vec3
-			for i := range parent {
-				if find(parent, uint32(i)) == uint32(i) {
-					centroidNumerator = add(
-						centroidNumerator,
-						add(
-							scale(componentReference[i], componentVolume[i]),
-							componentCentroidNumerator[i],
-						),
-					)
-				}
-			}
-			centroid := scale(centroidNumerator, 1/out.SignedVolumeMM3)
-			if !finite(centroid.X) || !finite(centroid.Y) || !finite(centroid.Z) {
-				return Inspection{}, errors.New("mesh centroid exceeds numeric range")
-			}
-			out.CentroidMM = &centroid
-			out.CentroidMethod = "signed_tetrahedral_volume"
 		}
+	}
+	if out.VolumeMM3 != nil {
+		var centroidNumerator Vec3
+		for i := range parent {
+			if find(parent, uint32(i)) == uint32(i) {
+				centroidNumerator = add(
+					centroidNumerator,
+					add(
+						scale(componentReference[i], componentVolume[i]),
+						componentCentroidNumerator[i],
+					),
+				)
+			}
+		}
+		centroid := scale(centroidNumerator, 1/out.SignedVolumeMM3)
+		if !finite(centroid.X) || !finite(centroid.Y) || !finite(centroid.Z) {
+			return Inspection{}, errors.New("mesh centroid exceeds numeric range")
+		}
+		out.CentroidMM = &centroid
+		out.CentroidMethod = "signed_tetrahedral_volume"
 	}
 	if out.CentroidMM == nil && out.SurfaceAreaMM2 > 0 {
 		centroid := add(reference, scale(areaCentroidOffset, 1/out.SurfaceAreaMM2))

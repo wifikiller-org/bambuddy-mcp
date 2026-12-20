@@ -235,17 +235,20 @@ func ExecutePlan(ctx context.Context, plan EditPlan, sources map[string]SourceBo
 		if err != nil {
 			return PreviewResult{}, err
 		}
-		inspection, err := Inspect(ctx, mesh)
-		if isBooleanOperation(operation.Op) {
+		booleanValidatedOutput := isBooleanOperation(operation.Op) ||
+			(isTransformOperation(operation.Op) && booleanValidated[operation.Input])
+		var inspection Inspection
+		if booleanValidatedOutput {
 			inspection, err = inspect(ctx, mesh, true)
+		} else {
+			inspection, err = Inspect(ctx, mesh)
 		}
 		if err != nil {
 			return PreviewResult{}, err
 		}
 		bodies[operation.Output] = mesh
 		frames[operation.Output] = frame
-		booleanValidated[operation.Output] = isBooleanOperation(operation.Op) ||
-			(isTransformOperation(operation.Op) && booleanValidated[operation.Input])
+		booleanValidated[operation.Output] = booleanValidatedOutput
 		outputRefs[operation.Output] = true
 		status.Status = "computed"
 		status.BodyID = operation.Output
@@ -280,9 +283,11 @@ func ExecutePlan(ctx context.Context, plan EditPlan, sources map[string]SourceBo
 		result.ElapsedMS = time.Since(started).Milliseconds()
 		return result, nil
 	}
-	inspection, err := Inspect(ctx, final)
+	var inspection Inspection
 	if booleanValidated[plan.Result] {
 		inspection, err = inspect(ctx, final, true)
+	} else {
+		inspection, err = Inspect(ctx, final)
 	}
 	if err != nil {
 		return PreviewResult{}, err

@@ -215,6 +215,23 @@ func TestInspectWithholdsVolumeForMixedShellOrientation(t *testing.T) {
 	}
 }
 
+func TestInspectAllowMixedRejectsDisjointShellEvenWhenEnabled(t *testing.T) {
+	mesh := mustMesh(t, func() (Mesh, error) { return Box(Vec3{X: 2, Y: 2, Z: 2}, Vec3{}) })
+	reversed := mustMesh(t, func() (Mesh, error) { return Box(Vec3{X: 1, Y: 1, Z: 1}, Vec3{X: 4}) })
+	offset := uint32(len(mesh.Vertices))
+	mesh.Vertices = append(mesh.Vertices, reversed.Vertices...)
+	for _, face := range reversed.Faces {
+		mesh.Faces = append(mesh.Faces, Face{face[0] + offset, face[2] + offset, face[1] + offset})
+	}
+	inspection, err := inspect(context.Background(), mesh, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspection.VolumeMM3 != nil || inspection.VolumeStatus != "unknown_mixed_component_orientation" {
+		t.Fatalf("disjoint reversed shell was accepted: %+v", inspection)
+	}
+}
+
 func TestTransformReflectionPreservesOutwardWinding(t *testing.T) {
 	mesh := mustMesh(t, func() (Mesh, error) { return Box(Vec3{X: 2, Y: 3, Z: 4}, Vec3{}) })
 	reflected, err := Transform(mesh, [12]float64{-1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 0, 0})
