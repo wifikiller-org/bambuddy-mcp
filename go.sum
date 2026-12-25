@@ -16,8 +16,8 @@ github.com/unixpickle/essentials v1.3.0 h1:H258Z5Uo1pVzFjxD2rwFWzHPN3s0J0jLs5kux
 github.com/unixpickle/essentials v1.3.0/go.mod h1:dQ1idvqrgrDgub3mfckQm7osVPzT3u9rB6NK/LEhmtQ=
 github.com/unixpickle/meshbool v0.1.14 h1:9uFddY7tyZhO2qsLSVgZ6ySTXS7wXRGmlbyJqZcQfPU=
 github.com/unixpickle/meshbool v0.1.14/go.mod h1:OfuUINKAnMcLLSMkGigR8spNUyAle+5uqBMFmubKBhw=
-github.com/unixpickle/model3d v0.4.20 h1:5IqZvtrQjnwAck4KLWzp0oByfP2De8zq8EKlldBcPKc=
-github.com/unixpickle/model3d v0.4.20/go.mod h1:bk9rFuX4Lc0Bii9rVzfTd/+E/eKJnqe21QZfhcxUGsM=
+github.com/unixpickle/model3d v0.4.23 h1:+UDPsSo+BChLZ+V8ZwViqMoXasLgEPExpC+B5MwML60=
+github.com/unixpickle/model3d v0.4.23/go.mod h1:bk9rFuX4Lc0Bii9rVzfTd/+E/eKJnqe21QZfhcxUGsM=
 github.com/unixpickle/splaytree v1.2.0 h1:GCXr7opRXvTfMCIONcx3z4ST66LIe13bNGWaDCeTq+c=
 github.com/unixpickle/splaytree v1.2.0/go.mod h1:Wmzeu7zl1qJVgZXlOdWib73pZlFOsFVgYo3k/72bYDw=
 github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zIM+UJPGz4=
