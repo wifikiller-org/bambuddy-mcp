@@ -7,7 +7,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/segmentio/encoding v0.5.4
 	github.com/unixpickle/meshbool v0.1.14
-	github.com/unixpickle/model3d v0.4.20
+	github.com/unixpickle/model3d v0.4.23
 )
 
 require (
